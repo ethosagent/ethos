@@ -219,9 +219,16 @@ describe('createMissionActBinding', () => {
     expect(b.codingAgents.has('codex')).toBe(false);
   });
 
-  it('a mission goal gets git_push and pr_open added; other goals keep their toolset', () => {
+  it('a mission goal gets the mission tools added; other goals keep their toolset', () => {
     const b = createMissionActBinding({ sandbox, hooks: new DefaultHookRegistry() });
-    expect(b.toolset('mission:m1', ['read_file'])).toEqual(['read_file', 'git_push', 'pr_open']);
+    expect(b.toolset('mission:m1', ['read_file'])).toEqual([
+      'read_file',
+      'git_push',
+      'pr_open',
+      'pr_merge',
+      'deploy',
+      'rollback',
+    ]);
     expect(b.toolset('web', ['read_file'])).toEqual(['read_file']);
     expect(b.toolset('mission:m1', undefined)).toBeUndefined();
   });

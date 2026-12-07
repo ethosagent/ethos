@@ -2,13 +2,16 @@ import type { SandboxConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
 import { UnresolvedSessionError } from '@ethosagent/mission-runner';
 import {
+  createDeployTool,
   createGitPushTool,
   createMissionDefineTool,
   createMissionReportTool,
   createMissionScheduleTool,
   createMissionStatusTool,
+  createPrMergeTool,
   createPrOpenTool,
   createRepoCreateTool,
+  createRollbackTool,
   createServiceCreateTool,
   type MissionCallRef,
 } from '@ethosagent/tools-missions';
@@ -33,6 +36,9 @@ import type { MissionActBinding } from './mission-act-binding';
 import {
   createMissionPosturePorts,
   goalOfSessionKey,
+  type MissionHostPorts,
+  ownPrOf,
+  UNBOUND_DEPLOY,
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { createMissionReportTurn } from './mission-report-turn';
@@ -140,10 +146,10 @@ const ownMission = <M extends { personalityId: string }>(
   ctx: Pick<ToolContext, 'personalityId'>,
 ): M | null => (mission !== null && mission.personalityId === ctx.personalityId ? mission : null);
 
-/** `git_push`, `pr_open`, `mission_define`, `mission_status` and `mission_report` over the runtime's ports. */
+/** `git_push`, `pr_open`, `pr_merge`, `deploy`, `rollback`, `mission_define`, `mission_status` and `mission_report` over the runtime's ports. */
 function missionTools(
   runtime: MissionsRuntime,
-  base: Pick<ComposeMissionsDeps, 'storage' | 'dataDir'>,
+  base: Pick<ComposeMissionsDeps, 'storage' | 'dataDir' | 'ports' | 'goalStore' | 'githubTokens'>,
   act: LoopMissionsAct,
 ): Tool[] {
   const resolveMission = async (ctx: ToolContext): Promise<MissionCallRef | null> => {
@@ -176,10 +182,53 @@ function missionTools(
       enabled: settings.enabled === true,
     });
   };
+  // Levels 2 and 3 (`pr_merge`; `deploy`, `rollback`). Each tool re-checks the level itself and the
+  // grant gate refuses them `above_level` first. Ports: the GitHub token port is the one the undo
+  // ports and the probe use (`ComposeMissionsDeps.githubTokens`, unbound today); the deploy ports
+  // are `UNBOUND_DEPLOY` unless the host binds `ports.deploy`.
+  const ports = base.ports;
+  const levelOf = async (missionId: string): Promise<number> => {
+    const mission = (await runtime.open()).view.getMission(missionId);
+    if (mission === null) throw new Error('mission_unknown');
+    return mission.level;
+  };
+  const verificationOf: NonNullable<MissionHostPorts['verificationOf']> =
+    ports?.verificationOf ??
+    (async ({ goalId }) => {
+      const level = base.goalStore.get(goalId)?.verificationLevel;
+      return level ? { level } : null;
+    });
+  const deployLedger = {
+    run: (...a: Parameters<typeof runtime.act.ledger.run>) => runtime.act.ledger.run(...a),
+    actions: async (missionId: string) => (await runtime.open()).view.listActions(missionId),
+  };
   // The tool factories are typed by their own argument shapes; the registry holds `Tool<unknown>`.
   const tools: unknown[] = [
     createGitPushTool({ ledger: runtime.act.ledger, exec: act.binding.gitExec, resolveMission }),
     createPrOpenTool({ ledger: runtime.act.ledger, tokens: UNBOUND_GITHUB_TOKENS, resolveMission }),
+    createPrMergeTool({
+      ledger: runtime.act.ledger,
+      tokens: base.githubTokens ?? UNBOUND_GITHUB_TOKENS,
+      resolveMission,
+      levelOf,
+      verificationOf,
+      ownPr: async (pr) => {
+        const { view } = await runtime.open();
+        return ownPrOf((id) => view.listActions(id))(pr);
+      },
+      ...(ports?.githubNet ? { net: ports.githubNet } : {}),
+    }),
+    ...[createDeployTool, createRollbackTool].map((make) =>
+      make({
+        ...UNBOUND_DEPLOY,
+        ...ports?.deploy,
+        ledger: deployLedger,
+        resolveMission,
+        levelOf,
+        // A deploy takes a hold on the mission's budget before its intent row (`deploy.ts` HOLD_USD).
+        budget: runtime.act.budget,
+      }),
+    ),
     // Level 4 (the guard's MAX_AVAILABLE_LEVEL keeps them out of reach today); no credential or
     // provider is bound, so both answer not_available and record nothing.
     createRepoCreateTool({

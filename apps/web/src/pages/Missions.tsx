@@ -66,6 +66,7 @@ export function Missions() {
   const base = detailBase(pathname);
   const choices = {
     levels: settings.data?.levels ?? [],
+    maxAvailableLevel: settings.data?.maxAvailableLevel,
     modes: settings.data?.modes ?? [],
   };
   const names = new Map((personalities.data?.items ?? []).map((p) => [p.id, p.name]));

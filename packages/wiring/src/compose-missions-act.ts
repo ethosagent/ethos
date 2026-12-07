@@ -22,8 +22,11 @@ import {
   type UndoPorts,
 } from '@ethosagent/mission-runner';
 import {
+  createDeployUndoPort,
   createGitMergeUndoPort,
   createGitPushUndoPort,
+  createPrMergeProbe,
+  createPrMergeUndoPort,
   createPrOpenUndoPort,
   createRepoCreateProbe,
   createRepoCreateUndoPort,
@@ -52,7 +55,9 @@ import {
   createMissionSessionResolver,
   isMissionOrigin,
   MISSION_TOOL_META,
+  type MissionHostPorts,
   missionTagOf,
+  UNBOUND_DEPLOY,
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { createMissionAcpWrap } from './register-acp-job-runners';
@@ -87,6 +92,8 @@ export interface ActPartsDeps {
   onStale: (missionId: string, code: string) => void;
   tokens: GitHubTokenPort;
   gitExec: GitExec | undefined;
+  /** The L2/L3 host ports; absent fields are `UNBOUND_*` (`mission-act-wiring.ts`). */
+  ports?: MissionHostPorts | undefined;
   now?: () => Date;
   timeZone?: () => string;
   maxAvailableLevel?: number;
@@ -131,9 +138,20 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     ...(d.timeZone ? { timeZone: d.timeZone } : {}),
     ...(d.maxAvailableLevel !== undefined ? { maxAvailableLevel: d.maxAvailableLevel } : {}),
   });
+  const gh = { tokens: d.tokens, ...(d.ports?.githubNet ? { net: d.ports.githubNet } : {}) };
   const undoPorts: UndoPorts = {
-    pr_open: createPrOpenUndoPort({ tokens: d.tokens }),
-    repo_create: createRepoCreateUndoPort({ tokens: d.tokens }),
+    pr_open: createPrOpenUndoPort(gh),
+    // Opens a revert PR (never merges it); the SAME token port the `pr_merge` tool uses.
+    pr_merge: createPrMergeUndoPort(gh),
+    // The deploy undo IS the rollback: `deploy` and `rollback` are bound to the SAME host ports
+    // (`compose-loop-missions.ts`); unbound today, so it answers `no_docker_host` or
+    // `no_deploy_credential` (pinned by mission-merge-deploy-ports.test.ts).
+    deploy: createDeployUndoPort({
+      ...UNBOUND_DEPLOY,
+      ...d.ports?.deploy,
+      actions: (missionId) => d.view.listActions(missionId),
+    }),
+    repo_create: createRepoCreateUndoPort(gh),
     // The SAME provider binding the `service_create` tool uses (`compose-loop-missions.ts`): unbound
     // today, so an undo answers `no_service_provider` (pinned by `mission-l4-wiring.test.ts`).
     service_create: createServiceCreateUndoPort({ services: UNBOUND_SERVICES }),
@@ -159,7 +177,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     audit: d.audit,
     budget,
     undoPorts,
-    probes: { repo_create: createRepoCreateProbe({ tokens: d.tokens }) },
+    probes: { repo_create: createRepoCreateProbe(gh), pr_merge: createPrMergeProbe(gh) },
     guard: async (missionId) => {
       const r = await guard.check(missionId);
       return r.ok ? { ok: true } : { ok: false, code: r.code };

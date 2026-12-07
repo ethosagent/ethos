@@ -467,6 +467,11 @@ export const MissionsSettingsOutputSchema = z.object({
   sha256: z.string(),
   /** The five levels in the server's words, for the ceiling's choices. */
   levels: z.array(z.object({ level: MissionLevelSchema, label: z.string(), means: z.string() })),
+  /**
+   * The highest level this release lets a mission have (`MAX_AVAILABLE_LEVEL`, enforced by the
+   * charter check as `level_unavailable`). A level above it is shown but not selectable.
+   */
+  maxAvailableLevel: MissionLevelSchema,
   /** Who decides, in the server's words. */
   modes: z.array(z.object({ mode: MissionModeSchema, label: z.string(), means: z.string() })),
 });

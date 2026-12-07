@@ -63,7 +63,9 @@ export {
 export {
   createGitMergeTool,
   createGitMergeUndoPort,
+  createPrMergeProbe,
   createPrMergeTool,
+  createPrMergeUndoPort,
   type GitMergeDeps,
   type GitMergeRecipe,
   type GitMergeUndoResult,
@@ -71,6 +73,7 @@ export {
   type MergeRecordInput,
   type PrMergeDeps,
   type PrMergeRecipe,
+  type PrMergeUndoResult,
 } from './merge';
 export type { CiState } from './merge-ci';
 export {

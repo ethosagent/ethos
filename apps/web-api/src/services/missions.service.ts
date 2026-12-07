@@ -35,6 +35,7 @@ import {
   createMissionEnvironment,
   LEVEL_LABELS,
   listLocalReports,
+  MAX_AVAILABLE_LEVEL,
   type MissionChange,
   type MissionEnvironment,
   type MissionsReadView,
@@ -607,6 +608,7 @@ export class MissionsService {
       settings: await readMissionsSettings(this.opts.storage, this.opts.dataDir),
       sha256: await readMissionsSettingsSha256(this.opts.storage, this.opts.dataDir),
       levels: ([0, 1, 2, 3, 4] as const).map((level) => ({ level, ...LEVEL_LABELS[level] })),
+      maxAvailableLevel: MAX_AVAILABLE_LEVEL,
       modes: (['standard', 'yolo'] as const).map((mode) => ({ mode, ...MODE_LABELS[mode] })),
     });
   }

@@ -339,6 +339,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         onStale: scheduleRevalidate,
         tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
         gitExec: deps.gitExec,
+        ports: deps.ports,
         ...(deps.now ? { now: deps.now } : {}),
         ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
         ...(deps.maxAvailableLevel !== undefined

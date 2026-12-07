@@ -7,11 +7,14 @@ import {
   missionErrorText,
 } from '../../features/missions/conflict';
 import { CHARTER_CONTROLS, type CharterControl } from '../../features/missions/controls';
+import { levelOption } from '../../features/missions/levels';
 import { widenRefusalDiff } from '../../features/missions/widen';
 import { PreflightRows } from './PreflightRows';
 
 export interface CharterChoices {
   levels: Array<{ level: number; label: string; means: string }>;
+  /** The release ceiling from the server; a level above it is listed but not selectable. */
+  maxAvailableLevel?: number | undefined;
   modes: Array<{ mode: string; label: string; means: string }>;
 }
 
@@ -36,11 +39,14 @@ function Field(props: {
   if (control.kind === 'level') {
     return (
       <select {...common}>
-        {choices.levels.map((l) => (
-          <option key={l.level} value={String(l.level)}>
-            {l.label}. {l.means}
-          </option>
-        ))}
+        {choices.levels.map((l) => {
+          const o = levelOption(l, choices.maxAvailableLevel);
+          return (
+            <option key={l.level} value={String(l.level)} disabled={!o.available}>
+              {o.label}
+            </option>
+          );
+        })}
       </select>
     );
   }

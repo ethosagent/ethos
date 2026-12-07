@@ -47,12 +47,9 @@ import { MISSION_TOOL_META } from '../mission-act-wiring';
 const NOT_COMPOSED: Record<string, string> = {
   git_merge:
     'classified (class git_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
-  pr_merge:
-    'classified (class pr_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
-  deploy:
-    'classified (class deploy, level 3); not composed until the level, workspace, docker exec and credential ports are bound (plan H1)',
-  rollback:
-    'classified (class rollback, level 3); not composed until the level, workspace, docker exec and credential ports are bound (plan H1)',
+  // `pr_merge`, `deploy` and `rollback` ARE composed on the mission loop (compose-loop-missions.ts;
+  // pinned by mission-merge-deploy-loop.test.ts). Their production ports are unbound (UNBOUND_*),
+  // so they refuse with a code and record nothing until a host binds `ComposeMissionsDeps.ports`.
 };
 
 const PROFILES: WiringProfile[] = ['cli', 'tui', 'web', 'acp', 'mcp'];

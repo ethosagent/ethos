@@ -20,6 +20,7 @@ import {
   missionErrorText,
   SETTINGS_RELOAD_TEXT,
 } from '../../../features/missions/conflict';
+import { levelSelectOptions } from '../../../features/missions/levels';
 import { SectionHeading } from '../components/section-heading';
 import { SelfSaveMarker } from '../components/self-save-marker';
 import { SettingRow } from '../components/setting-row';
@@ -173,7 +174,7 @@ export function MissionsSection() {
             style={{ minWidth: 280 }}
             value={d.maxLevel ?? undefined}
             onChange={(v) => patch({ maxLevel: v ?? null })}
-            options={data.levels.map((l) => ({ value: l.level, label: `${l.label}. ${l.means}` }))}
+            options={levelSelectOptions(data.levels, data.maxAvailableLevel)}
             aria-label="Highest level a mission may have"
           />
         </SettingRow>

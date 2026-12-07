@@ -227,6 +227,11 @@ export interface DeployDeps {
   composeConfigExec: ComposeConfigExec;
   /** `up`, `ps`, `down`, `inspect`, `tag` OUTSIDE the box (binding contract: deploy-local.ts). */
   dockerHostExec: DockerHostExec;
+  /**
+   * `false`: `dockerHostExec` is a stand-in (production has no host docker binding), so a `local`
+   * target is refused `no_docker_host` before anything is read or recorded. Absent means bound.
+   */
+  dockerHostBound?: boolean;
   /** The mission's workspace in the box; `null` when there is none. */
   workspaceOf(w: {
     missionId: string;
@@ -317,6 +322,7 @@ async function prepare(
       },
     };
   }
+  if (deps.dockerHostBound === false) return refusal('no_docker_host');
   const ws = await deps.workspaceOf({
     missionId: mission.missionId,
     ...(mission.goalId !== undefined ? { goalId: mission.goalId } : {}),
@@ -394,6 +400,7 @@ async function performRollback(
     if (local === null || local.compose !== t.compose || local.port !== t.port) {
       return { ok: false, error: 'invalid_recipe' };
     }
+    if (deps.dockerHostBound === false) return { ok: false, error: 'no_docker_host' };
     const ws = await deps.workspaceOf({
       missionId: mission.missionId,
       ...(mission.goalId !== undefined ? { goalId: mission.goalId } : {}),
@@ -652,6 +659,7 @@ const notRun = (error: string): DeployUndoResult => ({ ok: false, error, attempt
 export interface DeployUndoDeps {
   composeConfigExec: ComposeConfigExec;
   dockerHostExec: DockerHostExec;
+  dockerHostBound?: DeployDeps['dockerHostBound'];
   workspaceOf: DeployDeps['workspaceOf'];
   readFile: DeployDeps['readFile'];
   realpath: DeployDeps['realpath'];
@@ -690,6 +698,7 @@ export function createDeployUndoPort(
     const stale = staleDeploy(rows, a.id, a.target);
     if (stale !== null) return notRun(stale);
     if (r.kind === 'local') {
+      if (d.dockerHostBound === false) return notRun('no_docker_host');
       const local = parseLocalRecipe(r);
       if (local === null || `deploy:local:${local.port}:${local.compose}` !== a.target) {
         return notRun('invalid_recipe');

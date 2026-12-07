@@ -121,6 +121,9 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   // initiative run does none of that
   'git_push',
   'pr_open',
+  'pr_merge',
+  'deploy',
+  'rollback',
   'repo_create',
   'service_create',
   'mission_define',

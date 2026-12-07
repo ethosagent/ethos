@@ -10,6 +10,7 @@ import { type AgentLoop, DefaultHookRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import { FsStorage } from '@ethosagent/storage-fs';
+import type { GitHubTokenPort } from '@ethosagent/tools-missions';
 import type {
   ExecutionPosture,
   Logger,
@@ -22,6 +23,7 @@ import type { MissionsRuntime } from '../compose-missions';
 import { DisposerStack } from '../disposer-stack';
 import { createLazyInitiativeStore, type LazyInitiativeStore } from '../initiatives';
 import { createMissionActBinding } from '../mission-act-binding';
+import type { MissionHostPorts } from '../mission-act-wiring';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} } as unknown as Logger;
 
@@ -48,6 +50,10 @@ export interface ActRigOptions {
   constitution?: string;
   bare?: string;
   startGoal?: (id: string) => Promise<void>;
+  /** The L2/L3 host ports (`ComposeMissionsDeps.ports`). */
+  ports?: MissionHostPorts;
+  /** `ComposeMissionsDeps.githubTokens`. */
+  githubTokens?: GitHubTokenPort;
 }
 
 export function actRig(opts: ActRigOptions = {}): ActRig {
@@ -83,6 +89,8 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
       personalities: { get: (id) => (id === 'engineer' ? { id } : undefined) },
       goalStore: goals,
       disposers: stack,
+      ...(opts.ports ? { ports: opts.ports } : {}),
+      ...(opts.githubTokens ? { githubTokens: opts.githubTokens } : {}),
     },
     {
       loop: {} as AgentLoop,

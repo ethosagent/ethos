@@ -59,10 +59,17 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  * - "A remote other than the granted path is out of grant": the gate matches `GIT_MERGE_META`
  *   exactly (`gitCovers`, logged `tool_blocked`, never asked; `merge-gate.test.ts`); this tool also
  *   refuses a non-path remote (`normalizeGitRemotePath`), so a URL never reaches `git`.
- * Limitation: the `pr_merge` revert recipe is recorded but no `undoPorts.pr_merge` runner exists
- *   (GitHub's REST API has no revert; it is a GraphQL mutation), so `MissionActionLedger.undo`
- *   answers `no_undo_port` for it until one is bound. `git_merge` has its undo port
- *   (`createGitMergeUndoPort`).
+ * - "A `pr_merge` that got no answer is not settled failed": a timeout or a 5xx on the merge PUT
+ *   leaves the intent open (`pr_merge_unconfirmed`) and `createPrMergeProbe` settles it at reconcile
+ *   (mission-merge-deploy-ports.test.ts).
+ * Limitation: the `pr_merge` undo (`createPrMergeUndoPort`) OPENS a revert pull request through
+ *   GitHub's GraphQL `revertPullRequest` mutation; it never merges it, so the owner (or a later
+ *   `pr_merge`) lands the revert. The mutation name and its input are written from GitHub's GraphQL
+ *   schema as remembered and were not run against the live API: a wrong name answers a GraphQL
+ *   error, which the port reports as `revert_failed` (nothing changed). `git_merge` has its undo
+ *   port (`createGitMergeUndoPort`).
+ * Limitation: the probe cannot tell "the PUT is still in flight" from "never sent": an open,
+ *   unmerged PR at reconcile settles `failed`.
  * Limitation: `git_merge` moves the ref with `update-ref`, which does not run the bare repo's
  *   post-receive hook, so the CI script does not run for a merge made this way.
  * Limitation: `git_merge` has no CI result to read yet. The `ciOf` port has no production binding,
@@ -242,6 +249,7 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
       }
 
       let outcome: { sha: string } | { status: number | null } | { refused: string } | null = null;
+      let unconfirmed = false;
       try {
         const out = await deps.ledger.run(
           {
@@ -279,7 +287,14 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
               outcome = { sha };
               return { result: { number, repo, sha } };
             }
-            outcome = { status: res?.status ?? null };
+            // No answer (timeout) or a 5xx: the PR may be merged, so the intent row stays open for
+            // `createPrMergeProbe` at reconcile instead of settling failed (pinned by
+            // mission-merge-deploy-ports.test.ts "a merge PUT that never answers").
+            if (res === null || res.status >= 500) {
+              unconfirmed = true;
+              throw new Error('pr_merge_unconfirmed');
+            }
+            outcome = { status: res.status };
             return { state: 'failed', result: { code: res === null ? 'unreachable' : res.status } };
           },
         );
@@ -288,7 +303,13 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
         if (out.status !== 'ran') return refusal(`ledger_${out.status}`);
       } catch {
         // A fixed text: the thrown message (a ledger refusal, a store error) is not for the model.
-        return { ok: false, code: 'execution_failed', error: 'pr_merge_not_recorded' };
+        return {
+          ok: false,
+          code: 'execution_failed',
+          error: unconfirmed
+            ? 'pr_merge_unconfirmed: the PR may be merged; the action stays open and is checked at reconcile'
+            : 'pr_merge_not_recorded',
+        };
       }
       const done = outcome as
         | { sha: string }
@@ -460,5 +481,97 @@ export function createGitMergeUndoPort(
     return out.code === 0
       ? { ok: true, result: { restored: r.branch, to: r.from } }
       : { ok: false, error: `branch_moved: ${out.stderr.trim().slice(0, 300)}` };
+  };
+}
+
+export type PrMergeUndoResult =
+  | { ok: true; result?: unknown }
+  | { ok: false; error: string; attempted?: false };
+
+/** The recipe `pr_merge` records, re-validated: it is parsed JSON from the store. */
+function prRecipeOf(recipe: unknown): { repo: string; number: number; headSha: string } | null {
+  const r = asRecord(recipe);
+  const repo = parseRepo(r.repo);
+  const number = num(r, 'number');
+  return repo === null || number === null || typeof r.headSha !== 'string' || !SHA.test(r.headSha)
+    ? null
+    : { repo, number, headSha: r.headSha };
+}
+
+const REVERT_MUTATION =
+  'mutation($id: ID!) { revertPullRequest(input: { pullRequestId: $id }) { revertPullRequest { url } } }';
+
+/**
+ * The `undoPorts.pr_merge` runner: opens a revert pull request for the merged PR (GraphQL
+ * `revertPullRequest`, see the limitation in the file header). It runs only for a PR that GitHub
+ * reports merged at the recorded head; anything else answers `attempted: false` (nothing changed,
+ * the merge stays `done`). Pinned by mission-merge-deploy-ports.test.ts "pr_merge undo".
+ */
+export function createPrMergeUndoPort(deps: {
+  tokens: GitHubTokenPort;
+  net?: PrNetSeams;
+}): (recipe: unknown, action: { missionId: string }) => Promise<PrMergeUndoResult> {
+  return async (recipe, action) => {
+    const r = prRecipeOf(recipe);
+    if (r === null) return { ok: false, error: 'invalid_recipe', attempted: false };
+    const token = await tokenOrNull(deps.tokens, action.missionId, r.repo);
+    if (token === null) return { ok: false, error: 'no_github_credential', attempted: false };
+    try {
+      const pr = await github(deps.net, token, 'GET', `/repos/${r.repo}/pulls/${r.number}`);
+      const nodeId = str(pr?.json, 'node_id');
+      if (pr === null || pr.status !== 200 || nodeId === null) {
+        return { ok: false, error: 'github_unreachable', attempted: false };
+      }
+      if (asRecord(pr.json).merged !== true || str(asRecord(pr.json).head, 'sha') !== r.headSha) {
+        return { ok: false, error: 'not_merged_at_recorded_head', attempted: false };
+      }
+      const res = await github(deps.net, token, 'POST', '/graphql', {
+        query: REVERT_MUTATION,
+        variables: { id: nodeId },
+      });
+      if (res === null) return { ok: false, error: 'github_unreachable' };
+      // GraphQL answers 200 with `errors` and no `data` when the mutation is refused.
+      const data = asRecord(asRecord(res.json).data);
+      const reverted = str(asRecord(data.revertPullRequest).revertPullRequest, 'url');
+      return res.status >= 200 && res.status < 300 && reverted !== null
+        ? { ok: true, result: { revertPr: reverted } }
+        : { ok: false, error: `revert_failed: github returned ${res.status}` };
+    } catch {
+      return { ok: false, error: 'github_unreachable' };
+    }
+  };
+}
+
+/**
+ * The `probes.pr_merge` runner for reconcile: `GET /repos/{repo}/pulls/{n}`; merged at the recorded
+ * head is `done`, a PR that is not merged is `failed`, anything else (no credential, no answer, 5xx,
+ * a different head, an unreadable recipe) is `unknown`. Structurally an `ActionProbe`.
+ */
+export function createPrMergeProbe(deps: {
+  tokens: GitHubTokenPort;
+  net?: PrNetSeams;
+}): (action: {
+  missionId: string;
+  undoRecipeJson: string | null;
+}) => Promise<'done' | 'failed' | 'unknown'> {
+  return async (action) => {
+    let r: ReturnType<typeof prRecipeOf> = null;
+    try {
+      r = prRecipeOf(JSON.parse(action.undoRecipeJson ?? 'null'));
+    } catch {
+      r = null;
+    }
+    if (r === null) return 'unknown';
+    try {
+      const token = await tokenOrNull(deps.tokens, action.missionId, r.repo);
+      if (token === null) return 'unknown';
+      const pr = await github(deps.net, token, 'GET', `/repos/${r.repo}/pulls/${r.number}`);
+      if (pr === null || pr.status !== 200) return 'unknown';
+      const rec = asRecord(pr.json);
+      if (rec.merged === true) return str(rec.head, 'sha') === r.headSha ? 'done' : 'unknown';
+      return rec.merged === false ? 'failed' : 'unknown';
+    } catch {
+      return 'unknown';
+    }
   };
 }

@@ -39,6 +39,7 @@ import type { SendQuestionCard, UndoneAction } from './compose-missions-question
 import type { WakeTurnPort } from './compose-missions-wake-drain';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
+import type { MissionHostPorts } from './mission-act-wiring';
 
 // The public types of `composeMissions`. `compose-missions.ts` re-exports every name here, so
 // importers keep using `./compose-missions`.
@@ -55,7 +56,7 @@ export interface ComposeMissionsDeps {
     create(input: CreateGoalInput): { id: string };
     list: GoalStore['list'];
     findBySourceSession?: GoalStore['findBySourceSession'];
-    get(id: string): Pick<Goal, 'origin'> | null;
+    get(id: string): Pick<Goal, 'origin' | 'verificationLevel'> | null;
   };
   /**
    * The session row id to its key (`SessionStore.getSession`). The grant gate and the decider read
@@ -67,6 +68,8 @@ export interface ComposeMissionsDeps {
   githubTokens?: GitHubTokenPort;
   /** `git` in the mission's box, for the `git_push` undo port. Absent: no `git_push` undo. */
   gitExec?: GitExec;
+  /** The L2/L3 ports (`pr_merge`, `deploy`, `rollback`, their undo ports and probe). Absent: all unbound. */
+  ports?: MissionHostPorts;
   disposers: DisposerStack;
   /**
    * Environment probes. A save and a tick call only `personalityExists` (`environment: false`);

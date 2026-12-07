@@ -8,6 +8,7 @@ export {
   type ListLocalReportsInput,
   type LocalReport,
   listLocalReports,
+  MAX_AVAILABLE_LEVEL,
   type MissionChange,
   MissionCharterSchema,
   type MissionRuntimeView,

@@ -407,7 +407,11 @@ export function MissionDetail() {
           key={`${mission.updatedAt}:${charterFileSha256 ?? ''}`}
           initial={draftFromCharter(charter)}
           expectedFileSha256={charterFileSha256}
-          choices={{ levels: settings.data?.levels ?? [], modes: settings.data?.modes ?? [] }}
+          choices={{
+            levels: settings.data?.levels ?? [],
+            maxAvailableLevel: settings.data?.maxAvailableLevel,
+            modes: settings.data?.modes ?? [],
+          }}
           lockedId={mission.id}
         />
       ) : null}

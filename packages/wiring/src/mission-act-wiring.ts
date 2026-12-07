@@ -9,10 +9,12 @@ import {
 } from '@ethosagent/mission-runner';
 import {
   DEPLOY_META,
+  type DeployDeps,
   type GitExec,
   PR_MERGE_META,
   PR_OPEN_META,
   type PrMergeDeps,
+  type PrNetSeams,
   REPO_CREATE_META,
   ROLLBACK_META,
   SERVICE_CREATE_META,
@@ -88,6 +90,46 @@ export const UNBOUND_SERVICES: ServicePort = {
   archive: async () => ({ ok: false, code: 'no_service_provider' }),
 };
 
+/** What `deploy`, `rollback` and the deploy undo port need from the host (`DeployDeps` minus the ledger and gate). */
+export type DeployHostPorts = Pick<
+  DeployDeps,
+  | 'composeConfigExec'
+  | 'dockerHostExec'
+  | 'dockerHostBound'
+  | 'workspaceOf'
+  | 'readFile'
+  | 'realpath'
+  | 'remote'
+  | 'canary'
+>;
+
+/**
+ * The deploy ports production binds today: none. A `local` target is refused `no_docker_host` (there
+ * is no trusted host docker exec to bind, deploy-local.ts header), a `vercel` target
+ * `no_deploy_credential` (no `remote`), and nothing is recorded in either case. The undo port gets
+ * the same binding, so an undo of a deploy answers the same codes, not `no_undo_port`.
+ */
+export const UNBOUND_DEPLOY: DeployHostPorts = {
+  composeConfigExec: async () => ({ code: 127, stdout: '', stderr: 'no_docker_host' }),
+  dockerHostExec: async () => ({ code: 127, stdout: '', stderr: 'no_docker_host' }),
+  dockerHostBound: false,
+  workspaceOf: async () => null,
+  readFile: async () => null,
+  realpath: async () => null,
+};
+
+/** Ports a host may bind for the L2/L3 tools; each absent one is the unbound default above. */
+export interface MissionHostPorts {
+  /** Seams for the `api.github.com` requests of `pr_merge` and the GitHub undo ports and probes. */
+  githubNet?: PrNetSeams;
+  deploy?: DeployHostPorts;
+  /**
+   * `PrMergeDeps.verificationOf`. Absent: the goal's `verificationLevel` with no commit sha, so
+   * `pr_merge` refuses `verified_sha_mismatch` (nothing records the commit a goal was verified at).
+   */
+  verificationOf?: PrMergeDeps['verificationOf'];
+}
+
 export interface MissionInitiativeOpenerDeps {
   /** `InitiativeConfigService` (the L10 single writer of `initiatives/*.yaml`), as its port. */
   config: InitiativeConfigPort;
@@ -151,8 +193,18 @@ export async function openMissionInitiative(
 export const isMissionOrigin = (origin: string | undefined): boolean =>
   origin?.startsWith('mission:') === true;
 
-/** The two a mission goal's own turns may call (they act, inside the grant). */
-export const MISSION_GOAL_TOOLS = ['git_push', 'pr_open'] as const;
+/**
+ * The ones a mission goal's own turns may call (they act, inside the grant). `pr_merge` (level 2),
+ * `deploy` and `rollback` (level 3) are listed so a goal of such a mission can reach them; the grant
+ * gate refuses them `above_level` below their level.
+ */
+export const MISSION_GOAL_TOOLS = [
+  'git_push',
+  'pr_open',
+  'pr_merge',
+  'deploy',
+  'rollback',
+] as const;
 
 export type MissionSessionTag =
   | { kind: 'mission'; missionId: string }
