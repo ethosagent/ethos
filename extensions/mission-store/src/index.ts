@@ -35,6 +35,16 @@ import type {
   NewMissionWakeup,
   ReserveBudgetResult,
 } from '@ethosagent/types';
+import { claimReportRow, insertReportRow, selectReport, settleReportRow } from './reports';
+import {
+  DAY,
+  finiteNonNegative,
+  releaseReservationRow,
+  reserveBudgetRow,
+  selectReservation,
+  settleReservationRow,
+  sumReservations,
+} from './reservations';
 import {
   ACTION_COLS,
   type ActionDbRow,
@@ -90,12 +100,6 @@ function pidAlive(pid: number): boolean {
 function userVersion(db: Database.Database): number {
   return (db.pragma('user_version') as Array<{ user_version: number }>)[0]?.user_version ?? 0;
 }
-
-const EPSILON = 1e-9;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-const finiteNonNegative = (n: unknown): n is number =>
-  typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 /** Mission patch columns, in the order the UPDATE sets them. */
 const MISSION_PATCH_COLS = {
@@ -727,215 +731,50 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   getReservation(id: string): MissionReservation | null {
-    return this.selectOne<MissionReservation>(RESERVATION_COLS, 'mission_reservations', 'id = ?', [
-      id,
-    ]);
-  }
-
-  /**
-   * Committed spend and counted holds for a scope. A hold counts while unexpired, or while any
-   * `intent` or `unresolved` action references it (the effect may still be running or may have
-   * happened): expiry and a dead holder never free money an in-doubt action may have spent.
-   */
-  private sums(
-    scope: { missionId?: string; day?: string },
-    now: string,
-  ): { spentUsd: number; heldUsd: number } {
-    const conds: string[] = [];
-    const params: string[] = [];
-    if (scope.missionId !== undefined) {
-      conds.push('mission_id = ?');
-      params.push(scope.missionId);
-    }
-    if (scope.day !== undefined) {
-      conds.push('day = ?');
-      params.push(scope.day);
-    }
-    const and = conds.length > 0 ? ` AND ${conds.join(' AND ')}` : '';
-    const held = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(reserved_usd), 0) AS n FROM mission_reservations
-         WHERE state = 'held' AND (expires_at > ? OR EXISTS (SELECT 1 FROM mission_actions a
-           WHERE a.reservation_id = mission_reservations.id AND a.state IN ('intent','unresolved')))${and}`,
-      )
-      .get(now, ...params) as { n: number };
-    const spent = this.db
-      .prepare(
-        `SELECT COALESCE(SUM(spent_usd), 0) AS n FROM mission_reservations WHERE state = 'spent'${and}`,
-      )
-      .get(...params) as { n: number };
-    return { spentUsd: spent.n, heldUsd: held.n };
+    return selectReservation(this.db, id);
   }
 
   reserveBudget(i: NewBudgetReservation): ReserveBudgetResult {
-    return this.write((): ReserveBudgetResult => {
-      const { caps } = i;
-      const usd = i.reservedUsd;
-      if (!finiteNonNegative(usd)) throw new Error('invalid_reservation');
-      if (
-        !finiteNonNegative(caps.dayUsd) ||
-        [caps.totalUsd, caps.globalDayUsd, caps.oneOffMaxUsd].some(
-          (c) => c !== undefined && !finiteNonNegative(c),
-        )
-      )
-        throw new Error('invalid_caps');
-      if (!Number.isFinite(Date.parse(i.expiresAt))) throw new Error('invalid_expiry');
-      const now = this.iso();
-      const today = now.slice(0, 10);
-      if (i.day !== undefined && i.day !== today) throw new Error('reservation_day_mismatch');
-      const refuse = (
-        code: 'one_off_cap' | 'day_cap' | 'total_cap' | 'global_day_cap' | 'no_global_ceiling',
-        capUsd: number,
-        usedUsd: number,
-      ): ReserveBudgetResult => ({ ok: false, code, capUsd, usedUsd });
-      const used = (scope: { missionId?: string; day?: string }): number => {
-        const r = this.sums(scope, now);
-        return r.spentUsd + r.heldUsd;
-      };
-      // Fail closed: with no constitution ceiling configured there is nothing to enforce it against.
-      if (usd > 0 && caps.globalDayUsd === undefined) return refuse('no_global_ceiling', 0, 0);
-      if (caps.oneOffMaxUsd !== undefined && usd > caps.oneOffMaxUsd + EPSILON)
-        return refuse('one_off_cap', caps.oneOffMaxUsd, 0);
-      const dayUsed = used({ missionId: i.missionId, day: today });
-      if (dayUsed + usd > caps.dayUsd + EPSILON) return refuse('day_cap', caps.dayUsd, dayUsed);
-      if (caps.totalUsd !== undefined) {
-        const totalUsed = used({ missionId: i.missionId });
-        if (totalUsed + usd > caps.totalUsd + EPSILON)
-          return refuse('total_cap', caps.totalUsd, totalUsed);
-      }
-      if (caps.globalDayUsd !== undefined) {
-        const globalUsed = used({ day: today });
-        if (globalUsed + usd > caps.globalDayUsd + EPSILON)
-          return refuse('global_day_cap', caps.globalDayUsd, globalUsed);
-      }
-      this.db
-        .prepare(
-          `INSERT INTO mission_reservations (id, mission_id, day, reserved_usd, holder, created_at, expires_at,
-             state, holder_pid, holder_token) VALUES (?,?,?,?,?,?,?,'held',?,?)`,
-        )
-        .run(
-          i.id,
-          i.missionId,
-          today,
-          usd,
-          `pid:${process.pid}:${this.holderToken}`,
-          now,
-          i.expiresAt,
-          process.pid,
-          this.holderToken,
-        );
-      const reservation = this.getReservation(i.id);
-      if (!reservation) throw new Error(`reservation not found: ${i.id}`);
-      return { ok: true, reservation };
-    });
+    return this.write(() =>
+      reserveBudgetRow(this.db, i, this.iso(), { pid: process.pid, token: this.holderToken }),
+    );
   }
 
   settleReservation(id: string, spentUsd: number): MissionReservation | null {
     if (!finiteNonNegative(spentUsd)) throw new Error('invalid_spend');
-    const { changes } = this.write(() =>
-      this.db
-        .prepare(
-          "UPDATE mission_reservations SET state = 'spent', spent_usd = ? WHERE id = ? AND state = 'held'",
-        )
-        .run(spentUsd, id),
-    );
+    const changes = this.write(() => settleReservationRow(this.db, id, spentUsd));
     return changes === 0 ? null : this.getReservation(id);
   }
 
   releaseReservation(id: string): MissionReservation | null {
-    // A linked action that is in doubt (`intent`, `unresolved`) or happened (`done`) keeps the hold.
-    const { changes } = this.write(() =>
-      this.db
-        .prepare(
-          `UPDATE mission_reservations SET state = 'released' WHERE id = ? AND state = 'held'
-           AND NOT EXISTS (SELECT 1 FROM mission_actions a WHERE a.reservation_id = ?
-             AND a.state IN ('intent','unresolved','done'))`,
-        )
-        .run(id, id),
-    );
+    const changes = this.write(() => releaseReservationRow(this.db, id));
     return changes === 0 ? null : this.getReservation(id);
   }
 
   spentToday(day: string, missionId?: string): MissionDaySpend {
     if (!DAY.test(day)) throw new Error('invalid_day');
-    return this.sums({ day, ...(missionId !== undefined ? { missionId } : {}) }, this.iso());
+    return sumReservations(
+      this.db,
+      { day, ...(missionId !== undefined ? { missionId } : {}) },
+      this.iso(),
+    );
   }
 
   insertReport(i: NewMissionReport): MissionReport {
-    this.write(() =>
-      this.db
-        .prepare(
-          `INSERT INTO reports (id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,
-             body_md, delivery_ref, state, owner_channel, audience, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        )
-        .run(
-          i.id,
-          i.missionId,
-          i.kind,
-          i.periodStart ?? null,
-          i.periodEnd ?? null,
-          i.factsJson,
-          i.factsSha256,
-          i.bodyMd ?? null,
-          i.deliveryRef ?? null,
-          i.state,
-          i.ownerChannel ?? null,
-          i.audience ?? null,
-          this.iso(),
-        ),
-    );
-    const r = this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [i.id]);
+    this.write(() => insertReportRow(this.db, i, this.iso()));
+    const r = selectReport(this.db, i.id);
     if (!r) throw new Error(`report not found: ${i.id}`);
     return r;
   }
 
   settleReport(id: string, patch: MissionReportSettle): MissionReport | null {
-    const changed = this.write(
-      () =>
-        this.db
-          .prepare(
-            `UPDATE reports SET state = ?, body_md = COALESCE(?, body_md),
-               delivery_ref = COALESCE(?, delivery_ref), sent_at = COALESCE(?, sent_at),
-               attempts = COALESCE(?, attempts),
-               owner_channel = COALESCE(?, owner_channel), audience = COALESCE(?, audience),
-               claim_token = CASE WHEN ? IS NULL THEN NULL ELSE claim_token END, claimed_until = ?
-             WHERE id = ? AND state = 'composed' AND (? IS NULL OR claim_token = ?)`,
-          )
-          .run(
-            patch.state,
-            patch.bodyMd ?? null,
-            patch.deliveryRef ?? null,
-            patch.sentAt ?? null,
-            patch.attempts ?? null,
-            patch.ownerChannel ?? null,
-            patch.audience ?? null,
-            patch.renewUntil ?? null,
-            patch.renewUntil ?? null,
-            id,
-            patch.claimToken ?? null,
-            patch.claimToken ?? null,
-          ).changes,
-    );
-    return changed === 0
-      ? null
-      : this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
+    const changed = this.write(() => settleReportRow(this.db, id, patch));
+    return changed === 0 ? null : selectReport(this.db, id);
   }
 
   claimReport(id: string, claim: MissionReportClaim): MissionReport | null {
-    const changed = this.write(
-      () =>
-        this.db
-          .prepare(
-            `UPDATE reports SET claim_token = ?, claimed_until = ?, attempts = attempts + ?
-             WHERE id = ? AND state = 'composed'
-               AND (claimed_until IS NULL OR claimed_until <= ? OR claim_token = ?)`,
-          )
-          .run(claim.token, claim.until, claim.countAttempt ? 1 : 0, id, claim.now, claim.token)
-          .changes,
-    );
-    return changed === 0
-      ? null
-      : this.selectOne<MissionReport>(REPORT_COLS, 'reports', 'id = ?', [id]);
+    const changed = this.write(() => claimReportRow(this.db, id, claim));
+    return changed === 0 ? null : selectReport(this.db, id);
   }
 
   listReports(missionId: string, kind?: MissionReportKind): MissionReport[] {
