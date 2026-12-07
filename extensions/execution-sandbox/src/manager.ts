@@ -3,11 +3,10 @@
 // writer of the ledger. The backend, the reapers, the goal port, the seeder and the CLI ask it.
 // Pinned by `__tests__/single-owner.test.ts`.
 //
-// Per workspace key, lifecycle steps run on one promise chain, so a create,
-// a restore and a hibernate never interleave; execs are counted in flight
-// and a hibernate drains them first. A goal key whose box is gone becomes
-// `lost` (`workspace_lost`) and is never recreated empty; other keys are
-// recreated and the next tool result says so.
+// Per workspace key, lifecycle steps run on one promise chain, so a create, a restore and a
+// hibernate never interleave; execs are counted in flight and a hibernate drains them first. A goal
+// key whose box is gone becomes `lost` (`workspace_lost`) and is never recreated empty; other keys
+// are recreated and the next tool result says so.
 
 import type { ComputeUsage } from '@ethosagent/pricing';
 import {
@@ -29,6 +28,7 @@ import {
   type SandboxActivityEntry,
 } from './activity-feed';
 import { boxSpec, handleOfRow, type ManagerSpec } from './box-spec';
+import { BudgetHibernate } from './budget-hibernate';
 import { ExecEndCheckpoints } from './checkpoint';
 import { intervalsCostUsd, activeSeconds as sumActive } from './cost';
 import {
@@ -107,6 +107,7 @@ export class SandboxLifecycleManager {
   private readonly clock: () => number;
   private readonly staleMs: number;
   private readonly lanes = new KeyLanes();
+  private readonly budget: BudgetHibernate;
   private readonly verified = new Set<string>();
   private readonly notes = new Map<string, string>();
   private readonly held = new Map<string, string>();
@@ -121,6 +122,7 @@ export class SandboxLifecycleManager {
     this.ledger = opts.ledger;
     this.capabilities = opts.provider.capabilities;
     this.clock = opts.clock ?? Date.now;
+    this.budget = new BudgetHibernate(this.hibernate.bind(this), opts.logger);
     this.staleMs = opts.holderStaleMs ?? 90_000;
     this.feed = opts.activity ?? new ActivityFeed({ clock: this.clock });
     const snapshot = this.provider.snapshot?.bind(this.provider);
@@ -184,10 +186,10 @@ export class SandboxLifecycleManager {
   }
 
   /**
-   * A read against the key's box (inspect.ts). One lane step restores a `hibernated` row only
-   * with `wake`, then enters the lease: the read is in flight like an exec, so a hibernate or
-   * destroy waits for it; it never creates, writes `lastExecAt` or waits for another exec. A
-   * `goal:` key this lease woke is hibernated again after (a failure is logged, never thrown).
+   * A read against the key's box (inspect.ts). One lane step restores a `hibernated` row only with
+   * `wake`, then enters the lease: in flight like an exec, so a hibernate or destroy waits for it;
+   * it never creates, writes `lastExecAt` or waits for another exec. A `goal:` key it woke is
+   * hibernated again after (a failure is logged, never thrown).
    */
   async withReadLease<T>(
     key: string,
@@ -243,9 +245,8 @@ export class SandboxLifecycleManager {
   }
 
   /**
-   * Run one command in the key's box. Refusals (stdin, the cost cap) happen
-   * before any provider call. `note` is the one-line restore/recreate note
-   * owed to this tool result, if any.
+   * Run one command in the key's box. Refusals (stdin, the cost cap) happen before any provider
+   * call. `note` is the one-line restore/recreate note owed to this tool result, if any.
    */
   async exec(
     key: string,
@@ -264,14 +265,7 @@ export class SandboxLifecycleManager {
     if (cap !== undefined) {
       const spent = this.workspaceCostUsd(key);
       if (spent > cap) {
-        if (this.lanes.count(key) === 0) {
-          await this.hibernate(key, 'budget', ctx.holder);
-        } else {
-          // An exec is in flight (a long ACP relay exec): `hibernate` drains it, and it may be
-          // waiting on THIS exec's write, so awaiting here would deadlock. Refuse now; the
-          // hibernate runs, unawaited, once the lane drains. Pinned by manager-budget-inflight.test.ts.
-          this.requestBudgetHibernate(key, ctx.holder);
-        }
+        await this.budget.onOverBudget(key, ctx.holder, this.lanes.count(key));
         throw new SandboxBudgetError(key, cap, spent);
       }
     }
@@ -322,26 +316,12 @@ export class SandboxLifecycleManager {
   // Hibernate / destroy
 
   /**
-   * Hibernate a running box after draining its in-flight execs. False (and no
-   * provider call) when it is not running, the provider cannot hibernate, or
-   * `holder` no longer holds it; false after a refused pause, which is retried
-   * on the next sweep. A park releases the holder, so a restarted process can claim it.
+   * Hibernate a running box after draining its in-flight execs. False (and no provider call) when
+   * it is not running, the provider cannot hibernate, or `holder` no longer holds it; false after a
+   * refused pause, retried on the next sweep. A park releases the holder, so a restart can claim it.
    */
   hibernate(key: string, reason: string, holder?: string): Promise<boolean> {
     return this.step(key, () => this.doHibernate(key, reason, holder));
-  }
-
-  /** Keys with an unawaited budget hibernate queued, so repeated refused execs queue one. */
-  private readonly budgetHibernating = new Set<string>();
-
-  private requestBudgetHibernate(key: string, holder?: string): void {
-    if (this.budgetHibernating.has(key)) return;
-    this.budgetHibernating.add(key);
-    this.hibernate(key, 'budget', holder)
-      .catch((err: unknown) => {
-        this.opts.logger?.warn('sandbox: budget hibernate failed', { key, error: errText(err) });
-      })
-      .finally(() => this.budgetHibernating.delete(key));
   }
 
   /** Hibernate every running key this process holds, 4 at a time, within `budgetMs`. */

@@ -33,6 +33,12 @@ import {
   IMPLIED,
   reactionClockRow,
 } from './lifecycle';
+import {
+  selectBriefsForMission,
+  selectInitiativesLinkedTo,
+  selectMissionLink,
+  setMissionLinkRow,
+} from './mission-link';
 import type { SQLiteInitiativeStoreOptions } from './options';
 import { pidAlive, releaseWindow, reserveWindow, touchWindow } from './reservations';
 import {
@@ -47,7 +53,6 @@ import {
   type InitiativeDbRow,
   inClause,
   type QuestionDbRow,
-  snippet,
   toBrief,
   toDecision,
   toExploration,
@@ -64,6 +69,7 @@ import {
   MISSION_ID_INDEX_SQL,
   SCHEMA,
 } from './schema';
+import { type SearchHit, searchInitiatives } from './search';
 
 export type { SQLiteInitiativeStoreOptions } from './options';
 
@@ -184,12 +190,7 @@ export class SQLiteInitiativeStore implements InitiativeStore {
    * initiative.
    */
   setMissionLink(initiativeId: string, missionId: string | null): boolean {
-    return this.write(
-      () =>
-        this.db
-          .prepare('UPDATE initiatives SET mission_id = ? WHERE id = ?')
-          .run(missionId, initiativeId).changes > 0,
-    );
+    return this.write(() => setMissionLinkRow(this.db, initiativeId, missionId));
   }
 
   /**
@@ -197,36 +198,17 @@ export class SQLiteInitiativeStore implements InitiativeStore {
    * link reconciler in `composeMissions` uses it to refuse stealing a link (`compose-missions.test.ts`).
    */
   missionLinkOf(initiativeId: string): string | null {
-    const row = this.db
-      .prepare('SELECT mission_id FROM initiatives WHERE id = ?')
-      .get(initiativeId) as { mission_id: string | null } | undefined;
-    return row?.mission_id ?? null;
+    return selectMissionLink(this.db, initiativeId);
   }
 
-  /** Ids of the initiatives linked to `missionId`, by `idx_initiatives_mission_id`, rowid order. */
+  /** Ids of the initiatives linked to `missionId`, rowid order (`mission-link.ts`). */
   initiativesLinkedTo(missionId: string): string[] {
-    const rows = this.db
-      .prepare('SELECT id FROM initiatives WHERE mission_id = ? ORDER BY rowid')
-      .all(missionId) as Array<{ id: string }>;
-    return rows.map((r) => r.id);
+    return selectInitiativesLinkedTo(this.db, missionId);
   }
 
-  /**
-   * Briefs of the initiatives linked to `missionId`, oldest first, rowid tie-break. Uses
-   * `idx_initiatives_mission_id` for the link; the briefs and explorations joins are by primary key
-   * and `exploration_id`, so the cost grows with the mission's briefs, not the ledger.
-   */
+  /** Briefs of the initiatives linked to `missionId`, oldest first (`mission-link.ts`). */
   listBriefsForMission(missionId: string): BriefRow[] {
-    const rows = this.db
-      .prepare(
-        `SELECT b.id, b.exploration_id, b.version, b.body_md, b.recommended_option, b.partial
-         FROM briefs b
-         JOIN explorations e ON e.id = b.exploration_id
-         JOIN initiatives i ON i.id = e.initiative_id
-         WHERE i.mission_id = ? ORDER BY b.created_at, b.rowid`,
-      )
-      .all(missionId) as BriefDbRow[];
-    return rows.map(toBrief);
+    return selectBriefsForMission(this.db, missionId);
   }
 
   getInitiative(id: string): InitiativeRow | null {
@@ -758,47 +740,8 @@ export class SQLiteInitiativeStore implements InitiativeStore {
    * `\` in `q` match literally. LIKE is ASCII case-insensitive; FTS5 is deferred
    * because FTS5 tables cannot be STRICT.
    */
-  search(
-    personalityId: string,
-    q: string,
-    limit: number,
-  ): Array<{ kind: 'finding' | 'brief' | 'exploration'; id: string; snippet: string }> {
-    const needle = q.trim();
-    if (needle === '' || limit <= 0) return [];
-    const pattern = `%${needle.replace(/[\\%_]/g, '\\$&')}%`;
-    const sources = [
-      {
-        kind: 'finding',
-        col: 'x.claim',
-        sql: 'findings x JOIN explorations e ON e.id = x.exploration_id',
-      },
-      {
-        kind: 'brief',
-        col: 'x.body_md',
-        sql: 'briefs x JOIN explorations e ON e.id = x.exploration_id',
-      },
-      {
-        kind: 'exploration',
-        col: 'x.question',
-        sql: 'explorations x JOIN explorations e ON e.id = x.id',
-      },
-    ] as const;
-    const out: Array<{ kind: 'finding' | 'brief' | 'exploration'; id: string; snippet: string }> =
-      [];
-    for (const src of sources) {
-      const rows = this.db
-        .prepare(
-          `SELECT x.id AS id, ${src.col} AS text FROM ${src.sql}
-           JOIN initiatives i ON i.id = e.initiative_id
-           WHERE i.personality_id = ? AND ${src.col} LIKE ? ESCAPE '\\'
-           ORDER BY x.created_at, x.rowid LIMIT ?`,
-        )
-        .all(personalityId, pattern, limit - out.length) as Array<{ id: string; text: string }>;
-      for (const r of rows)
-        out.push({ kind: src.kind, id: r.id, snippet: snippet(r.text, needle) });
-      if (out.length >= limit) break;
-    }
-    return out;
+  search(personalityId: string, q: string, limit: number): SearchHit[] {
+    return searchInitiatives(this.db, personalityId, q, limit);
   }
 
   /**
