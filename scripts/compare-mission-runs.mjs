@@ -13,7 +13,7 @@ import { z } from 'zod';
 const NA = 'not in export';
 const Str = z.string();
 const Time = z.string().refine((s) => !Number.isNaN(Date.parse(s)));
-const Row = (shape) => z.object(shape);
+const Row = z.object;
 const SCHEMAS = {
   events: Row({
     id: Str,
@@ -70,6 +70,7 @@ function load(label, path) {
       }
     });
   }
+  run.versions.sort((a, b) => (a.versionId < b.versionId ? -1 : 1));
   run.payloads = new Map(run.events.map((e) => [e.id, payloadOf(e)]));
   return run;
 }
@@ -112,20 +113,17 @@ function summarize(run) {
   for (const [a, n] of tally(decisions.map((e) => e.actor))) add(`decisions by actor: ${a}`, n);
   const questions = evs(run, 'question');
   add('approval prompts (question events)', questions.length);
-  for (const [c, n] of tally(
-    decisions.flatMap((e) => (typeof pl(run, e).code === 'string' ? [pl(run, e).code] : [])),
-  ))
-    add(`decision payload code=${c}`, n);
+  const strings = (key) =>
+    decisions.flatMap((e) => (typeof pl(run, e)[key] === 'string' ? [pl(run, e)[key]] : []));
+  for (const [c, n] of tally(strings('code'))) add(`decision payload code=${c}`, n);
   const blocked = evs(run, 'tool_blocked');
   for (const [g, n] of tally(blocked.map((e) => String(pl(run, e).gate))))
     add(`refusals: tool_blocked gate=${g}`, n);
   add('refusals: tool_blocked (total)', blocked.length);
-  for (const [v, n] of tally(
-    decisions.flatMap((e) => (typeof pl(run, e).verdict === 'string' ? [pl(run, e).verdict] : [])),
-  ))
+  for (const [v, n] of tally(strings('verdict')))
     add(`${v === 'refuse' || v === 'deny' ? 'refusals: ' : ''}decision verdict=${v}`, n);
 
-  for (const v of [...run.versions].sort((a, b) => (a.versionId < b.versionId ? -1 : 1)))
+  for (const v of run.versions)
     add(
       `version ${v.versionId}`,
       `${v.state}${v.lockedAt ? `, locked ${v.lockedAt}` : ''}${v.achievedAt ? `, achieved ${v.achievedAt}` : ''}`,
@@ -136,7 +134,6 @@ function summarize(run) {
     'validator_passed / validator_failed events',
     `${evs(run, 'validator_passed').length} / ${evs(run, 'validator_failed').length}`,
   );
-
   const spent = evs(run, 'fyi').filter((e) =>
     ['budget_spent', 'budget_overspent'].includes(pl(run, e).code),
   );
@@ -190,19 +187,20 @@ function gateRows(run, add, questions, decisions, blocked) {
   add('3 retry: milestones failed then passed', failedThenPassed.size);
   add('3 retry: check fail then pass per goal attempt', NA);
   // 4 Pre-mortem
-  for (const v of [...run.versions].sort((a, b) => (a.versionId < b.versionId ? -1 : 1))) {
-    const pm = evs(run, 'premortem').filter((e) => pl(run, e).version_id === v.versionId);
-    const parsed = pm.flatMap((e) => {
-      const r = Risks.safeParse(pl(run, e));
-      return r.success ? [{ e, risks: r.data.risks }] : [];
-    });
-    const last = parsed.at(-1);
-    const mapped = last?.risks.filter(
+  for (const v of run.versions) {
+    const risks = evs(run, 'premortem')
+      .filter((e) => pl(run, e).version_id === v.versionId)
+      .flatMap((e) => {
+        const r = Risks.safeParse(pl(run, e));
+        return r.success ? [r.data.risks] : [];
+      })
+      .at(-1);
+    const mapped = risks?.filter(
       (r) => r.checkIds.length > 0 && r.checkIds.every((c) => (v.specJson ?? '').includes(c)),
     ).length;
     add(
       `4 pre-mortem: ${v.versionId} risks with a check id`,
-      last === undefined ? 'no premortem' : `${mapped} of ${last.risks.length}`,
+      risks === undefined ? 'no premortem' : `${mapped} of ${risks.length}`,
     );
     const lock = locked.find((e) => pl(run, e).version_id === v.versionId);
     const pmId = lock === undefined ? undefined : pl(run, lock).premortem_event_id;
