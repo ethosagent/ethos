@@ -29,6 +29,7 @@ const base = {
 const BUILTINS = [
   ['agentcore', 'builtin', false],
   ['daytona', 'builtin', false],
+  ['docker', 'builtin', false],
   ['e2b', 'builtin', false],
   ['fly-machines', 'builtin', false],
   ['modal', 'builtin', false],
@@ -45,9 +46,9 @@ describe('execution.sandboxProviders over the wiring catalog', () => {
       'fake',
     ]).sandboxProviders();
     expect(on.map((e) => [e.name, e.source, e.available])).toEqual([
-      ...BUILTINS.slice(0, 3),
+      ...BUILTINS.slice(0, 4),
       ['fake', 'dev', true],
-      ...BUILTINS.slice(3),
+      ...BUILTINS.slice(4),
     ]);
   });
 

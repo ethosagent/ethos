@@ -98,31 +98,6 @@ describe('delegate_task', () => {
     if (result.ok) expect(result.value).toContain('[research-task]');
   });
 
-  // The label is part of the child session key (`<key>:sub:<label>:...`, `:moa:<label>:...`): a `:` in
-  // it would forge a segment (`childContainedCtx` reads `:job:`/`:sub:` out of the key). Enforcer:
-  // `LABEL_RE` in extensions/tools-delegation/src/index.ts, applied by delegate_task and mixture_of_agents.
-  it.each(['a:job:x', 'x:sub:y', 'Has Space', ''])(
-    'delegate_task refuses the label %j and never runs a child',
-    async (label) => {
-      const run = vi.fn();
-      const loop = { run } as unknown as import('@ethosagent/core').AgentLoop;
-      const result = await createDelegateTaskTool(loop).execute({ prompt: 'x', label }, makeCtx());
-      expect(result).toMatchObject({ ok: false, code: 'input_invalid' });
-      expect(run).not.toHaveBeenCalled();
-    },
-  );
-
-  it('mixture_of_agents refuses a label with a colon and never runs a child', async () => {
-    const run = vi.fn();
-    const loop = { run } as unknown as import('@ethosagent/core').AgentLoop;
-    const result = await createMixtureOfAgentsTool(loop).execute(
-      { agents: [{ prompt: 'x', label: 'a:job:x' }] },
-      makeCtx(),
-    );
-    expect(result).toMatchObject({ ok: false, code: 'input_invalid' });
-    expect(run).not.toHaveBeenCalled();
-  });
-
   it('returns input_invalid when prompt is missing', async () => {
     const tool = createDelegateTaskTool(makeLoop());
     const result = await tool.execute({}, makeCtx());

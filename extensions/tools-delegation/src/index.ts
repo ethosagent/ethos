@@ -21,6 +21,7 @@ import type {
 } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
 import { BACKGROUND_ROUTING_PROPERTIES, validateBackgroundRouting } from './background-args';
+import { labelRefusal } from './label';
 
 // ---------------------------------------------------------------------------
 // Depth tracking — stored in ToolContext.agentId as "depth:<n>"
@@ -273,8 +274,6 @@ export interface BackgroundToolDeps {
 
 /** The runner a background job runs on when `runner` is omitted. */
 const DEFAULT_RUNNER = 'ethos';
-
-const LABEL_RE = /^[a-z0-9-]{1,32}$/;
 
 const TERMINAL_STATUSES: ReadonlySet<BackgroundJob['status']> = new Set([
   'done',
@@ -562,11 +561,8 @@ export function createDelegateTaskTool(loop: AgentLoop, background?: BackgroundT
           };
         }
 
-        // Slug-restrict the label so the derived child session key is
-        // unspoofable — a label cannot smuggle a `:` segment separator.
-        if (label !== undefined && !LABEL_RE.test(label)) {
-          return { ok: false, code: 'input_invalid', error: 'label must match [a-z0-9-]{1,32}' };
-        }
+        const badLabel = labelRefusal(label); // a slug, so the child key is unspoofable
+        if (badLabel) return badLabel;
         const jobLabel = label ?? 'task';
 
         // Spawn-time concurrency caps.
@@ -668,12 +664,8 @@ export function createDelegateTaskTool(loop: AgentLoop, background?: BackgroundT
       if (delegationError) {
         return { ok: false, error: delegationError, code: 'input_invalid' };
       }
-
-      // The label is a segment of the child session key: slug-restrict it (as the job spawn does).
-      if (label !== undefined && !LABEL_RE.test(label)) {
-        return { ok: false, code: 'input_invalid', error: 'label must match [a-z0-9-]{1,32}' };
-      }
-
+      const badLabel = labelRefusal(label);
+      if (badLabel) return badLabel;
       const depth = getDepth(ctx);
       if (depth >= MAX_SPAWN_DEPTH) {
         return {
@@ -796,11 +788,8 @@ export function createMixtureOfAgentsTool(loop: AgentLoop): Tool {
         }
       }
 
-      for (const agent of agents) {
-        if (agent.label !== undefined && !LABEL_RE.test(agent.label)) {
-          return { ok: false, code: 'input_invalid', error: 'label must match [a-z0-9-]{1,32}' };
-        }
-      }
+      const badLabel = agents.map((a) => labelRefusal(a.label)).find((r) => r !== null);
+      if (badLabel) return badLabel;
 
       const depth = getDepth(ctx);
       if (depth >= MAX_SPAWN_DEPTH) {
