@@ -125,7 +125,7 @@ const REVALIDATE_ATTEMPTS = 3;
  * `revalidate` is the load-time check the tick runs; it also pauses a mission whose file no longer
  * matches the row (`charter_changed_outside_service`).
  * Events go through `MissionAudit.append` (the single writer; payloads are redacted there).
- * Limitation: the mutex is per process, so two processes rely on `expectedCharterSha256`.
+ * Composed, every `save` runs under the cross-process `missions.write.lock` (`withWriteLock` in `composeMissions`); this mutex only orders saves per mission id, so a caller outside `composeMissions` relies on `expectedCharterSha256`.
  * Pinned by `charter-schema`, `charter-yolo-gate`, `charter-widening-owner`, `charter-review-fixes`
  * and `mission-preflight` tests.
  */

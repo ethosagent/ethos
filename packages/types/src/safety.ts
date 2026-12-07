@@ -211,6 +211,7 @@ export const GUARANTEE_IDS = [
   'G-MSN-YOLO',
   'G-MSN-APPROVE',
   'G-MSN-OWNER',
+  'G-MSN-CHARTER',
   'G-MSN-SURFACE',
   'G-MSN-TAP',
   'G-MSN-LEDGER',

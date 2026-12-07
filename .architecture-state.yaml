@@ -248,6 +248,11 @@ register_anchors:
     - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
     - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
 
+  G-MSN-CHARTER:
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 172, contains: "private async saveLocked(input: SaveCharterInput)" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 478, contains: "async load(missionId: string)" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 499, contains: "async revalidate(missionId: string" }
+
   G-MSN-SURFACE:
     - { path: apps/web-api/src/middleware/dual-auth.ts, line: 132, contains: "missions: {" }
     - { path: apps/web-api/src/rpc/missions.ts, line: 16, contains: "function requireAdminSession" }

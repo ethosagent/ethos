@@ -1,6 +1,6 @@
 ---
 title: "What does the mission safety envelope guarantee, and where does each guarantee stop?"
-description: "The 19 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
+description: "The 20 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
 kind: explanation
 audience: shared
 updated: 2026-12-07
@@ -8,7 +8,7 @@ updated: 2026-12-07
 
 ## Context
 
-A [mission](../../using/explanation/missions.md) is a long-running, owner-chartered job that acts on its own, so a bypass of its limits is a vulnerability Ethos owns. These 19 rows are part of the register on [What does Ethos guarantee?](../security-boundary.md#register) and follow it in document order. They use the same fields: claim, enforcing code, what is not covered, the tests that pin it, and what to add yourself. Mission limits that are not rows are listed in the mission section of [Gaps, disclosed](beyond-the-register.md#gaps).
+A [mission](../../using/explanation/missions.md) is a long-running, owner-chartered job that acts on its own, so a bypass of its limits is a vulnerability Ethos owns. These 20 rows are part of the register on [What does Ethos guarantee?](../security-boundary.md#register) and follow it in document order. They use the same fields: claim, enforcing code, what is not covered, the tests that pin it, and what to add yourself. Mission limits that are not rows are listed in the mission section of [Gaps, disclosed](beyond-the-register.md#gaps).
 
 ## Discussion
 
@@ -83,6 +83,14 @@ A [mission](../../using/explanation/missions.md) is a long-running, owner-charte
 - **Explicitly not covered.** The CLI tells an agent's shell from the owner's by an environment tripwire (`agentShellGuard`), which `env -u` defeats; an external coding agent in the owner's own terminal acts as the owner there. The box, not the tripwire, is the boundary.
 - **Verify it yourself.** `extensions/mission-runner/src/__tests__/charter-widening-owner.test.ts`, `charter-review-fixes.test.ts`, `state-machine-hardening.test.ts`, `single-owner.test.ts` and `action-ledger-undo-codes.test.ts`.
 - **If you need more.** Keep coding agents out of the terminal where you run `ethos missions`.
+
+### G-MSN-CHARTER — The charter file has one writer, and an outside edit pauses the mission {#g-msn-charter}
+
+- **Claim.** Only `MissionCharterService` writes `missions/<id>/charter.yaml`, through Storage. A turn's Storage cannot read or write it. If the file changes any other way, the mission pauses with `charter_changed_outside_service` at the next check, and the edited file grants nothing until the owner re-saves.
+- **Enforced at.** [`charter-service.ts:172`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/charter-service.ts#L172) (`saveLocked`, the only write), [`charter-service.ts:478`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/charter-service.ts#L478) (`load`, which returns `null` for a file whose SHA-256 is not the row's) and [`charter-service.ts:499`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/charter-service.ts#L499) (`revalidate`, which pauses on the mismatch). The turn boundary is `STATE_DIR_DENY_ENTRIES` (`'missions'`) in `packages/storage-fs/src/sensitive-paths.ts`; the record is [ADR 0014](https://github.com/ethosagent/ethos/blob/main/docs/decisions/0014-mission-charter-single-writer.md).
+- **Explicitly not covered.** A write by a turn's `terminal` tool, another process tool or a hand edit is detected at the next `revalidate` or `load`, not prevented, because those writes do not go through Storage. The file is on disk until that check runs. The write lock `missions.write.lock` is advisory and covers one machine.
+- **Verify it yourself.** `extensions/mission-runner/src/__tests__/single-owner.test.ts` ("only MissionCharterService writes missions/<id>/charter.yaml"), `charter-review-fixes.test.ts` ("a hand edit that widens pauses with charter_changed_outside_service and an event"), `charter-cas.test.ts` and `packages/storage-fs/src/__tests__/state-dir-deny.test.ts`.
+- **If you need more.** Keep coding agents out of the terminal where you run `ethos missions`, and keep the data directory writable only by the account that runs Ethos.
 
 ### G-MSN-SURFACE — Each surface may do only what it is scoped to {#g-msn-surface}
 

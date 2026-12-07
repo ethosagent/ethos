@@ -106,3 +106,68 @@ describe('single owner of mission state', () => {
     ]);
   });
 });
+
+/**
+ * A source names the charter FILE when it holds the `'charter.yaml'` literal or a
+ * `missions/${id}/charter.yaml` template. A file-writing verb beside that name makes it a writer.
+ * Comments that say "charter.yaml" in prose (no quote, no template) do not count.
+ */
+const NAMES_CHARTER_FILE =
+  /['"]charter\.yaml['"]|missions\/\$\{[^}]*\}\/charter\.yaml|['"]missions\/[^'"\s<]*charter\.yaml/;
+const FILE_WRITE_VERB =
+  /\b(?:writeAtomic|writeFile(?:Sync)?|appendFile(?:Sync)?|mkdir(?:Sync)?|rename(?:Sync)?|copyFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|truncate(?:Sync)?|createWriteStream)\b/;
+
+/** Files in `files` that name the charter file AND carry a file-write verb. Pure, so a fixture can drive it. */
+const charterWriters = (files: { file: string; text: string }[]): string[] =>
+  files
+    .filter((f) => NAMES_CHARTER_FILE.test(f.text) && FILE_WRITE_VERB.test(f.text))
+    .map((f) => f.file)
+    .sort();
+
+describe('single writer of the mission charter file (ADR 0014, G-MSN-CHARTER)', () => {
+  it('the scan flags a second writer: fixtures a writer must trip', () => {
+    const fixtures = [
+      {
+        file: 'x/storage-writer.ts',
+        text: "await storage.writeAtomic(join(dir, 'missions', id, 'charter.yaml'), yaml);",
+      },
+      {
+        file: 'x/template-writer.ts',
+        text: `await writeFile(\`\${dataDir}/missions/\${id}/charter.yaml\`, yaml);`,
+      },
+      {
+        file: 'x/mkdir-writer.ts',
+        text: "const p = join(home, 'missions', id, 'charter.yaml'); mkdirSync(dirname(p));",
+      },
+    ];
+    expect(charterWriters(fixtures)).toEqual(fixtures.map((f) => f.file).sort());
+  });
+
+  it('the scan passes a reader, a prose mention and a writer of something else', () => {
+    expect(
+      charterWriters([
+        {
+          file: 'x/reader.ts',
+          text: "await storage.read(join(d, 'missions', id, 'charter.yaml'));",
+        },
+        {
+          file: 'x/prose.ts',
+          text: '// the file `missions/<id>/charter.yaml` is written by save\nwriteAtomic(p, y);',
+        },
+        { file: 'x/other.ts', text: "await storage.writeAtomic(join(d, 'missions.json'), y);" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('only MissionCharterService writes missions/<id>/charter.yaml', () => {
+    const files = scanned().map((file) => ({
+      file: file.slice(ROOT.length + 1),
+      text: readFileSync(file, 'utf8'),
+    }));
+    // Not vacuous: the service names the file, so the scan can see it.
+    expect(files.filter((f) => NAMES_CHARTER_FILE.test(f.text)).map((f) => f.file)).toContain(
+      `${RUNNER}/charter-service.ts`,
+    );
+    expect(charterWriters(files)).toEqual([`${RUNNER}/charter-service.ts`]);
+  }, 120_000);
+});
