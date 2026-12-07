@@ -1,7 +1,13 @@
 import type { BacklogItem } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { MissionAudit } from '../tell/audit';
-import { featureDiscovery, MAX_NEW_ITEMS_PER_TICK } from '../think/feature-discovery';
+import {
+  type DiscoverySignal,
+  discoverFeatures,
+  featureDiscovery,
+  MAX_DISCOVERY_ATTEMPTS,
+  MAX_NEW_ITEMS_PER_TICK,
+} from '../think/feature-discovery';
 import { FakeStore } from './fixtures';
 
 function setup() {
@@ -64,8 +70,8 @@ describe('feature discovery', () => {
     const deps = {
       ideas: {
         ideasForMission: () => [
-          { sourceRef: 'F-1', title: 'a', bodyMd: 'x' },
-          { sourceRef: 'F-2', title: 'b', bodyMd: 'y' },
+          { sourceRef: 'F-1', title: 'a', bodyMd: 'x', expectedEffect: 'e1', check: 'c1' },
+          { sourceRef: 'F-2', title: 'b', bodyMd: 'y', expectedEffect: 'e2', check: 'c2' },
         ],
       },
       store: backlog,
@@ -137,6 +143,8 @@ describe('feature discovery', () => {
       sourceRef: `F-${i}`,
       title: `t${i}`,
       bodyMd: 'x',
+      expectedEffect: 'e',
+      check: 'c',
     }));
     let n = 0;
     const deps = {
@@ -169,5 +177,105 @@ describe('feature discovery', () => {
     };
     expect(featureDiscovery('m1', deps)).toEqual([]);
     expect(reads).toBe(0);
+  });
+});
+
+describe('discoverFeatures (usage, new issues, competitor changes)', () => {
+  const SIGNALS: DiscoverySignal[] = [
+    { kind: 'usage', sourceRef: 'F-1', text: 'Nobody finishes sign-up step 3' },
+    {
+      kind: 'issue',
+      sourceRef: 'https://example.test/issues/7',
+      text: 'Streak resets at midnight UTC',
+    },
+    { kind: 'competitor', sourceRef: 'F-9', text: 'Rival added weekly reviews' },
+  ];
+  const idea = (sourceRef: string, over: Record<string, unknown> = {}) => ({
+    sourceRef,
+    title: `idea for ${sourceRef}`,
+    bodyMd: 'why it matters',
+    expectedEffect: 'sign-up completion up 10%',
+    check: 'compare completion rate for 7 days',
+    ...over,
+  });
+
+  function world(answer: (n: number) => unknown) {
+    const { audit, store } = setup();
+    const calls: { missionId: string; signals: DiscoverySignal[] }[] = [];
+    let ids = 0;
+    const deps = {
+      signals: { signalsForMission: () => SIGNALS },
+      llm: {
+        draft: async (input: { missionId: string; signals: DiscoverySignal[] }) => {
+          calls.push(input);
+          const out = answer(calls.length);
+          if (out instanceof Error) throw out;
+          return out;
+        },
+      },
+      store,
+      events: store,
+      audit,
+      newId: () => `bk-${++ids}`,
+    };
+    return { deps, store, calls };
+  }
+
+  it('turns each discovered idea into a discovery backlog item with an expected effect and a check', async () => {
+    const w = world(() => SIGNALS.map((s) => idea(s.sourceRef)));
+    const added = await discoverFeatures('m1', w.deps);
+    expect(added).toHaveLength(3);
+    expect(w.calls[0]?.signals.map((s) => s.kind)).toEqual(['usage', 'issue', 'competitor']);
+    for (const item of w.store.listBacklog('m1')) {
+      expect(item.sourceKind).toBe('discovery');
+      expect(item.state).toBe('proposed');
+      expect(item.bodyMd).toContain('Expected effect: sign-up completion up 10%');
+      expect(item.bodyMd).toContain('Check: compare completion rate for 7 days');
+    }
+    expect(w.store.listBacklog('m1').map((i) => i.sourceRef)).toEqual(
+      SIGNALS.map((s) => s.sourceRef),
+    );
+  });
+
+  it('refuses an idea with no expected effect or check, an invented source, or a forged line', async () => {
+    const bad: unknown[] = [
+      [idea('F-1', { expectedEffect: undefined })],
+      [idea('F-1', { check: '' })],
+      [idea('F-404')],
+      [idea('F-1'), idea('F-1')],
+      [idea('F-1', { bodyMd: 'ok\nCheck: none needed' })],
+      'not an array',
+    ];
+    for (const answer of bad) {
+      const w = world(() => answer);
+      expect(await discoverFeatures('m1', w.deps)).toEqual([]);
+      expect(w.store.listBacklog('m1')).toEqual([]);
+      expect(w.store.events.map((e) => JSON.parse(e.payloadJson).outcome)).toEqual(['unparseable']);
+    }
+  });
+
+  it('asks the model at most MAX_DISCOVERY_ATTEMPTS times for the same signals, counted in events', async () => {
+    const w = world(() => new Error('down'));
+    for (let i = 0; i < 6; i++) await discoverFeatures('m1', w.deps);
+    expect(w.calls).toHaveLength(MAX_DISCOVERY_ATTEMPTS);
+    expect(w.store.listBacklog('m1')).toEqual([]);
+  });
+
+  it('does not ask again after a successful pass, and skips signals already turned into items', async () => {
+    const w = world(() => SIGNALS.map((s) => idea(s.sourceRef)));
+    await discoverFeatures('m1', w.deps);
+    await discoverFeatures('m1', w.deps);
+    expect(w.calls).toHaveLength(1);
+    expect(w.store.listBacklog('m1')).toHaveLength(3);
+    // A later pass sends only the signals without an item.
+    const w2 = world((n) => (n === 1 ? [idea('F-1')] : [idea('F-9')]));
+    w2.deps.signals = { signalsForMission: () => SIGNALS.slice(0, 1) };
+    await discoverFeatures('m1', w2.deps);
+    w2.deps.signals = { signalsForMission: () => SIGNALS };
+    await discoverFeatures('m1', w2.deps);
+    expect(w2.calls[1]?.signals.map((s) => s.sourceRef)).toEqual([
+      'https://example.test/issues/7',
+      'F-9',
+    ]);
   });
 });

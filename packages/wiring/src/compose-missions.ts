@@ -242,6 +242,10 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           sourceRef: `finding:${f.id}`,
           title: f.claim.length > 120 ? `${f.claim.slice(0, 117)}...` : f.claim,
           bodyMd: `${f.claim}\n\nSource: ${f.sourceRef} (confidence ${f.confidence})`,
+          // Fixed text, not the finding's: a finding is untrusted and these become their own body lines.
+          // `discoverFeatures` (think/feature-discovery.ts) is what drafts a real effect and check.
+          expectedEffect: 'Not estimated: this idea is a raw finding, not a drafted proposal.',
+          check: 'The owner reads the finding and its source before adopting.',
         })),
       ),
   };
