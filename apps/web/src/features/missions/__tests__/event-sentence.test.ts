@@ -18,6 +18,18 @@ describe('eventSentence', () => {
     expect(eventSentence(ev('report', 'mission:m1abc'), 'Coach')).toBe('Report sent');
   });
 
+  it('says in words what the version events mean', () => {
+    expect(eventSentence(ev('premortem', 'mission:auto'), 'Coach')).toBe(
+      'Coach listed what could go wrong with the next version',
+    );
+    expect(eventSentence(ev('version_scoped', 'system'), 'Coach')).toBe(
+      'Ethos agreed what the next version covers',
+    );
+    expect(eventSentence(ev('version_achieved', 'system'), 'Coach')).toBe(
+      'Ethos finished a version',
+    );
+  });
+
   it('says in words what the network audit rows mean', () => {
     expect(eventSentence(ev('network_exempt', 'mission:m1abc'), 'Coach')).toBe(
       'Coach used a local port you allowed',

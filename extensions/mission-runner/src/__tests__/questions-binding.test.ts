@@ -286,6 +286,13 @@ function versionWorld(mode: 'standard' | 'yolo', doneWhen = V1.done_when) {
       questions: w.questions,
       constitution: async () => OPEN_CONSTITUTION,
       atomic: (fn) => w.h.store.atomic(fn),
+      // v1 is after v0, so it needs a premortem to lock (`version-premortem.test.ts`).
+      premortem: {
+        draft: async () => ({
+          risks: [{ id: 'r1', text: 'payments double charge', checkIds: ['c1'] }],
+          checks: [{ id: 'c1', text: 'a retried payment charges once' }],
+        }),
+      },
     });
   };
   return { ...w, versions };

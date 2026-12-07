@@ -5,26 +5,62 @@ import type {
   MissionCharter,
   MissionStoreNoUpdate,
   MissionVersion,
+  VerificationLevel,
 } from '@ethosagent/types';
 import { missionActor } from '../actor';
-import { canonicalJson } from '../charter';
+import { canonicalJson, MAX_AVAILABLE_LEVEL } from '../charter';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
+import {
+  describePremortem,
+  ensurePremortem,
+  type Premortem,
+  type PremortemPort,
+  type PremortemRecord,
+  premortemsOf,
+  unmappedRisks,
+} from '../think/premortem';
 import { yoloActive } from '../yolo-active';
 import type { ActBridgeResult } from './bridge';
+
+/** The verifier behind `achieve`: plan 03's goal verifier running the locked version suite in its sandbox. */
+export interface VersionVerifierPort {
+  verify(input: {
+    missionId: string;
+    versionId: string;
+    specJson: string;
+    specSha256: string;
+  }): Promise<{ passed: boolean; level: VerificationLevel }>;
+}
 
 export interface MissionVersionsDeps {
   store: Pick<
     MissionStoreNoUpdate,
-    'listVersions' | 'insertVersion' | 'lockVersionSpec' | 'setVersionState' | 'listBacklog'
+    | 'listVersions'
+    | 'insertVersion'
+    | 'lockVersionSpec'
+    | 'setVersionState'
+    | 'listBacklog'
+    | 'listEvents'
   >;
   audit: Pick<MissionAudit, 'append'>;
-  questions: Pick<MissionDecisionService, 'ask' | 'takeApproval' | 'answerOf' | 'closeOpenIfYolo'>;
+  questions: Pick<
+    MissionDecisionService,
+    'ask' | 'takeApproval' | 'answerOf' | 'closeOpenIfYolo' | 'open'
+  >;
   /** Read per call, so turning `missions.allowYolo` off takes effect on the next tick. */
   constitution: () => Promise<Constitution>;
   /** One write transaction on the handle the audit appends to; absent, `fn` just runs. */
   atomic?: <T>(fn: () => T) => T;
+  /** Writes the pre-mortem every version after v0 needs; absent, such a version never locks. */
+  premortem?: PremortemPort | undefined;
+  /** Runs a locked version's suite; absent, no version is ever achieved. */
+  verifier?: VersionVerifierPort | undefined;
+  /** The clock of the level-4 silence rule. Default: the system clock. */
+  now?: () => Date;
+  /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
+  maxAvailableLevel?: number | undefined;
 }
 
 export interface AdvanceResult {
@@ -34,9 +70,53 @@ export interface AdvanceResult {
   asked?: string;
 }
 
-/** What a lock freezes: the version id and its done-when, and the hash the owner is asked to approve. */
-function specOf(v: MissionVersion): { specJson: string; specSha256: string } {
-  const specJson = canonicalJson({ version: v.versionId, done_when: v.doneWhenMd });
+/** Who approved a version's scope: the owner, 24 hours of silence at level 4, or the mission under YOLO. */
+export type ScopeBy = 'owner' | 'silence' | 'auto';
+export type ScopeCode =
+  | 'not_found'
+  | 'not_lockable'
+  | 'premortem_missing'
+  | 'premortem_unmapped'
+  | 'awaiting_owner'
+  | 'declined';
+export type ScopeResult =
+  | { ok: true; by: ScopeBy; specSha256: string }
+  | { ok: false; code: ScopeCode };
+export type LockResult =
+  | { ok: true; by: ScopeBy; specSha256: string }
+  | { ok: false; code: ScopeCode | 'already_locked' | 'spec_changed' | 'approval_used' };
+export type AchieveResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code:
+        | 'not_found'
+        | 'not_achievable'
+        | 'no_verifier'
+        | 'spec_mismatch'
+        | 'verifier_error'
+        | 'suite_failed'
+        | 'not_verified';
+    };
+
+/** Level-4 silence: an open scope question this old is consent. */
+export const SILENCE_CONSENT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What a lock freezes: the version id and its done-when and, after v0, the pre-mortem risks with
+ * their checks (so a changed risk check is a changed hash), and the hash the owner is asked to approve.
+ */
+function specOf(
+  v: MissionVersion,
+  premortem: Premortem | null,
+): { specJson: string; specSha256: string } {
+  const specJson = canonicalJson({
+    version: v.versionId,
+    done_when: v.doneWhenMd,
+    ...(premortem === null
+      ? {}
+      : { premortem: { risks: premortem.risks, checks: premortem.checks } }),
+  });
   return { specJson, specSha256: sha256(specJson) };
 }
 
@@ -47,33 +127,44 @@ function specOf(v: MissionVersion): { specJson: string; specSha256: string } {
 export const versionKey = (versionId: string, specSha256: string): string =>
   `version:${versionId.slice(0, 24)}:${sha256(`${versionId}\n${specSha256}`).slice(0, 16)}`;
 
+const lockable = (v: MissionVersion): boolean => v.state === 'draft' || v.state === 'scoped';
+
 /**
- * Version progression (plan D9), the minimal part Task 2.6a needs. The current version is the
- * lowest-ordinal one not `achieved` or `parked` (`scopeOpen` reads the same rule). `advance`, run by
- * `MissionRunner.tick` before the Act bridge:
- * - closes the open questions of a mission that is now in YOLO (`closeOpenIfYolo`);
- * - makes sure a row exists for every version the charter names (idempotent);
- * - leaves the FIRST version alone: its sign-off is the owner's, at activation;
- * - when the current version is not the first and is still `draft` or `scoped` (the one before it is
- *   `achieved`), locks it: under YOLO (mission mode AND `missions.allowYolo`) at once, as `mission:auto`,
- *   with an FYI the owner may override (once: the FYI is written once per spec, not every tick; an
- *   override to "Not yet" un-locks a version that has not started, `MissionDecisionService.decide`);
- *   in standard mode it asks ONE question per version spec (`MissionDecisionService.ask`, key
- *   `versionKey`) and locks only after an approving answer. A declined or skipped question is not
- *   asked again.
- * - the question carries the spec hash (`spec_sha256`) and its full text; the lock happens only if the
- *   version's spec still hashes to the asked one, in the SAME transaction that records the approval
- *   as used, so a failed lock never strands an approval. A text too long for a card is approved on
- *   the web page or in the CLI only. Pinned by `__tests__/questions-binding.test.ts`.
- * Locking is `lockVersionSpec` (spec = canonical JSON of the version id and its done-when) plus the
- * `locked` state and a `version_locked` event. `markStarted` moves a locked version to `in_progress`
- * once one of its items has a goal.
+ * Version progression (plan D9). The current version is the lowest-ordinal one not `achieved` or
+ * `parked` (`scopeOpen` reads the same rule).
  *
- * Not built here, and said plainly: nothing marks a version `achieved` (the milestone validators are
- * Task 3.x), the pre-mortem (`premortem_unmapped`) is not required before a lock, and the level-4 "24
- * hours of silence is consent" clock is only the sentence (`renderClockSentence`); L4 is unavailable
- * (`MAX_AVAILABLE_LEVEL`). The version row is written once from the charter (`#ensureRows`), so an
- * edited charter done-when does not reach an existing row. Pinned by `mission-yolo-never-waits.test.ts`.
+ * - `scope(mission, versionId)` decides whether the version's scope is accepted, by level: the mission
+ *   at once under YOLO (mission mode AND `missions.allowYolo`, actor `mission:auto`, with an FYI the
+ *   owner may override); the owner at level 3 and below (ONE question per spec, `MissionDecisionService.ask`,
+ *   key `versionKey`); at level 4, 24 hours of silence on that question is consent
+ *   (`SILENCE_CONSENT_MS`; only when the level cap lets a mission reach 4, `maxAvailableLevel`, so it is
+ *   unreachable while `MAX_AVAILABLE_LEVEL` is 1). It writes `version_scoped` and moves the version to
+ *   `scoped`. After v0 it first ensures the pre-mortem (`think/premortem.ts`), whose risks and checks
+ *   the owner sees in the question and which are part of the spec being approved.
+ * - `lock(mission, versionId)` scopes, then freezes the spec: canonical JSON and its SHA-256 written once
+ *   (`lockVersionSpec`; the store trigger refuses a second), the `locked` state and a `version_locked`
+ *   event. v0 follows the same path, so it needs the owner in standard mode and is locked by
+ *   `mission:auto` under YOLO. After v0 it refuses `premortem_missing` (no premortem event for the
+ *   version) and `premortem_unmapped` (a risk with no check that exists), inside the same transaction
+ *   that locks, so no caller can skip it. The question carries the spec hash (`spec_sha256`) and its
+ *   full text; the lock happens only if the version's spec still hashes to the approved one, in the
+ *   SAME transaction that records the approval as used, so a failed lock never strands an approval.
+ *   Pinned by `version-lock.test.ts`, `version-premortem.test.ts`, `questions-binding.test.ts`.
+ * - `achieve(mission, versionId)` marks a locked version `achieved` only when `VersionVerifierPort`
+ *   reports its suite passed at level `verified` (`version-achieved.test.ts`).
+ * - `advance`, run by `MissionRunner.tick` before the Act bridge, closes the open questions of a mission
+ *   that is now in YOLO, makes sure a row exists for every charter version (idempotent), leaves the FIRST
+ *   version alone (its sign-off is the owner's, at activation) and locks the current later one.
+ *   An override to "Not yet" un-locks a version that has not started (`MissionDecisionService.decide`).
+ *   `markStarted` moves a locked version to `in_progress` once one of its items has a goal.
+ *
+ * Not built here, and said plainly: nothing calls `achieve` yet and `composeMissions` binds neither the
+ * `PremortemPort` nor the `VersionVerifierPort`, so in production a version after v0 does not lock until
+ * they are; the version suite is the spec's text, not yet a `VerifierSpec`; `mission_versions.scope_decided_by`
+ * is not written (the `version_scoped` event carries who); the level-4 "24 hours of silence is consent"
+ * sender (`renderClockSentence`) is only the sentence; the silent consent leaves the question open on the
+ * web page. The version row is written once from the charter (`#ensureRows`), so an edited charter
+ * done-when does not reach an existing row. Pinned by `mission-yolo-never-waits.test.ts`.
  */
 export class MissionVersions {
   readonly #deps: MissionVersionsDeps;
@@ -89,41 +180,73 @@ export class MissionVersions {
     const versions = [...store.listVersions(mission.id)].sort((a, b) => a.ordinal - b.ordinal);
     const current = versions.find((v) => v.state !== 'achieved' && v.state !== 'parked');
     if (current === undefined || current === versions[0]) return {};
-    if (current.state !== 'draft' && current.state !== 'scoped') return {};
-    const spec = specOf(current);
-    const key = versionKey(current.versionId, spec.specSha256);
-    const yolo = yoloActive(mission.mode, await this.#deps.constitution());
-    const ask = () =>
-      questions.ask({
-        missionId: mission.id,
-        text: `Start ${current.title}? Done when: ${current.doneWhenMd}\nSpec sha: ${spec.specSha256.slice(0, 12)}`,
-        options: [{ label: 'Start it', approve: true }, { label: 'Not yet' }],
-        recommended: 0,
-        key,
-        version: { id: current.versionId, specSha256: spec.specSha256 },
-      });
-    if (yolo) {
-      let state = questions.answerOf(mission.id, key);
-      if (state === 'none') {
-        if ((await ask()).kind !== 'fyi') return {};
-        state = 'decided';
-      }
-      // The FYI is written once; a lock that did not happen is retried from it, not re-announced.
-      if (state !== 'decided' && state !== 'approved') return {};
-      return this.#lock(mission, current, 'mission:auto') ? { locked: current.versionId } : {};
+    if (!lockable(current)) return {};
+    const { result, created } = await this.#decide(mission, current.versionId);
+    if (!result.ok) return created ? { asked: current.versionId } : {};
+    return (await this.lock(mission, current.versionId)).ok ? { locked: current.versionId } : {};
+  }
+
+  /** Decides the version's scope (see the class comment) and records it: `scoped` plus a `version_scoped` event. */
+  async scope(mission: Mission, versionId: string): Promise<ScopeResult> {
+    const { result } = await this.#decide(mission, versionId);
+    if (!result.ok) return result;
+    const fresh = this.#find(mission.id, versionId);
+    if (fresh === undefined || !lockable(fresh)) return { ok: false, code: 'not_lockable' };
+    this.#run(() => this.#markScoped(mission, fresh, result));
+    return result;
+  }
+
+  /** Scopes, then freezes the spec once. See the class comment for the refusals. */
+  async lock(mission: Mission, versionId: string): Promise<LockResult> {
+    const v = this.#find(mission.id, versionId);
+    if (v === undefined) return { ok: false, code: 'not_found' };
+    if (v.state === 'locked') return { ok: false, code: 'already_locked' };
+    if (!lockable(v)) return { ok: false, code: 'not_lockable' };
+    const { result } = await this.#decide(mission, versionId);
+    if (!result.ok) return result;
+    return this.#lock(mission, v, result);
+  }
+
+  /** Marks a locked version achieved once its suite passed at level `verified`; see the class comment. */
+  async achieve(mission: Mission, versionId: string): Promise<AchieveResult> {
+    const { store, audit, verifier } = this.#deps;
+    const v = this.#find(mission.id, versionId);
+    if (v === undefined) return { ok: false, code: 'not_found' };
+    if (
+      (v.state !== 'locked' && v.state !== 'in_progress') ||
+      v.specJson === null ||
+      v.specSha256 === null
+    )
+      return { ok: false, code: 'not_achievable' };
+    if (verifier === undefined) return { ok: false, code: 'no_verifier' };
+    const { specJson, specSha256 } = v;
+    if (sha256(specJson) !== specSha256) return { ok: false, code: 'spec_mismatch' };
+    let verdict: { passed: boolean; level: VerificationLevel };
+    try {
+      verdict = await verifier.verify({ missionId: mission.id, versionId, specJson, specSha256 });
+    } catch {
+      return { ok: false, code: 'verifier_error' };
     }
-    const answer = questions.answerOf(mission.id, key);
-    if (answer === 'approved') {
-      const claim = { specSha256: spec.specSha256 };
-      return this.#lock(mission, current, missionActor(mission.id), () =>
-        questions.takeApproval(mission.id, key, claim),
+    if (!verdict.passed) return { ok: false, code: 'suite_failed' };
+    if (verdict.level !== 'verified') return { ok: false, code: 'not_verified' };
+    return this.#run((): AchieveResult => {
+      const fresh = this.#find(mission.id, versionId);
+      if (
+        fresh?.specSha256 !== specSha256 ||
+        (fresh.state !== 'locked' && fresh.state !== 'in_progress')
       )
-        ? { locked: current.versionId }
-        : {};
-    }
-    if (answer !== 'none') return {};
-    const res = await ask();
-    return res.kind === 'asked' && res.created ? { asked: current.versionId } : {};
+        return { ok: false, code: 'not_achievable' };
+      store.setVersionState(mission.id, versionId, 'achieved');
+      audit.append({
+        missionId: mission.id,
+        kind: 'version_achieved',
+        actor: 'system',
+        refStore: 'missions',
+        refId: versionId,
+        payload: { version_id: versionId, spec_sha256: specSha256, level: verdict.level },
+      });
+      return { ok: true };
+    });
   }
 
   /** A locked version whose first item now has a goal becomes `in_progress`. */
@@ -162,37 +285,170 @@ export class MissionVersions {
     });
   }
 
+  #run<T>(fn: () => T): T {
+    return this.#deps.atomic === undefined ? fn() : this.#deps.atomic(fn);
+  }
+
+  #find(missionId: string, versionId: string): MissionVersion | undefined {
+    return this.#deps.store.listVersions(missionId).find((v) => v.versionId === versionId);
+  }
+
+  /** The premortem a lock needs, from the events (sync, so it can run inside the lock transaction). */
+  #premortemOf(
+    mission: Mission,
+    v: MissionVersion,
+  ): { ok: true; record: PremortemRecord | null } | { ok: false; code: ScopeCode } {
+    if (v.ordinal === 0) return { ok: true, record: null };
+    const record = premortemsOf(this.#deps.store.listEvents(mission.id), v.versionId).at(-1);
+    if (record === undefined) return { ok: false, code: 'premortem_missing' };
+    if (unmappedRisks(record.premortem).length > 0)
+      return { ok: false, code: 'premortem_unmapped' };
+    return { ok: true, record };
+  }
+
+  /** `scope` without its write: ensures the premortem, then reads or asks for the approval. */
+  async #decide(
+    mission: Mission,
+    versionId: string,
+  ): Promise<{ result: ScopeResult; created: boolean }> {
+    const fail = (code: ScopeCode, created = false) => ({
+      result: { ok: false, code } as ScopeResult,
+      created,
+    });
+    const { questions } = this.#deps;
+    const version = this.#find(mission.id, versionId);
+    if (version === undefined) return fail('not_found');
+    if (!lockable(version)) return fail('not_lockable');
+    const yolo = yoloActive(mission.mode, await this.#deps.constitution());
+    if (version.ordinal > 0) {
+      await ensurePremortem(
+        { llm: this.#deps.premortem, store: this.#deps.store, audit: this.#deps.audit },
+        {
+          missionId: mission.id,
+          versionId,
+          title: version.title,
+          doneWhenMd: version.doneWhenMd,
+        },
+        yolo ? 'mission:auto' : missionActor(mission.id),
+      );
+    }
+    const pm = this.#premortemOf(mission, version);
+    if (!pm.ok) return fail(pm.code);
+    const spec = specOf(version, pm.record?.premortem ?? null);
+    const key = versionKey(versionId, spec.specSha256);
+    const ok = (by: ScopeBy) => ({
+      result: { ok: true, by, specSha256: spec.specSha256 } as ScopeResult,
+      created: false,
+    });
+    const ask = () =>
+      questions.ask({
+        missionId: mission.id,
+        text: [
+          `Start ${version.title}? Done when: ${version.doneWhenMd}`,
+          ...(pm.record === null ? [] : [describePremortem(pm.record.premortem)]),
+          `Spec sha: ${spec.specSha256.slice(0, 12)}`,
+        ].join('\n'),
+        options: [{ label: 'Start it', approve: true }, { label: 'Not yet' }],
+        recommended: 0,
+        key,
+        version: { id: versionId, specSha256: spec.specSha256 },
+      });
+    let state = questions.answerOf(mission.id, key);
+    if (state === 'none') {
+      const res = await ask();
+      // The FYI is written once; a lock that did not happen is retried from it, not re-announced.
+      if (yolo && res.kind === 'fyi') state = 'decided';
+      else return fail('awaiting_owner', res.kind === 'asked' && res.created);
+    }
+    if (state === 'declined') return fail('declined');
+    if (yolo) {
+      return state === 'decided' || state === 'approved' ? ok('auto') : fail('awaiting_owner');
+    }
+    if (state === 'approved') return ok('owner');
+    if (state === 'open' && this.#silent(mission, key)) return ok('silence');
+    return fail('awaiting_owner');
+  }
+
+  /** Level 4 only, and only where the level cap lets a mission reach it: the scope question is a day old. */
+  #silent(mission: Mission, key: string): boolean {
+    if (mission.level < 4 || (this.#deps.maxAvailableLevel ?? MAX_AVAILABLE_LEVEL) < 4) {
+      return false;
+    }
+    const asked = this.#deps.questions.open(mission.id).find((q) => q.key === key);
+    if (asked === undefined) return false;
+    const now = (this.#deps.now?.() ?? new Date()).getTime();
+    return now - Date.parse(asked.at) >= SILENCE_CONSENT_MS;
+  }
+
+  /** `scoped` plus the `version_scoped` event, once (a version already `scoped` is left alone). */
+  #markScoped(
+    mission: Mission,
+    v: MissionVersion,
+    scope: { by: ScopeBy; specSha256: string },
+  ): void {
+    if (v.state !== 'draft') return;
+    this.#deps.store.setVersionState(mission.id, v.versionId, 'scoped');
+    const actor: MissionActor =
+      scope.by === 'auto'
+        ? 'mission:auto'
+        : scope.by === 'silence'
+          ? 'system'
+          : missionActor(mission.id);
+    this.#deps.audit.append({
+      missionId: mission.id,
+      kind: 'version_scoped',
+      actor,
+      refStore: 'missions',
+      refId: v.versionId,
+      payload: { version_id: v.versionId, spec_sha256: scope.specSha256, by: scope.by },
+    });
+  }
+
   /**
-   * The approval's use and the lock, in ONE transaction: if the lock throws, the approval is not
-   * spent. The version row is read again inside it, so a spec that changed since the question was
-   * asked does not lock (the approval's `spec_sha256` no longer matches). False: nothing locked.
+   * The scope write, the approval's use and the lock, in ONE transaction: if the lock throws, the
+   * approval is not spent and the version is still `draft`. The version row and its pre-mortem are read
+   * again inside it, so a spec that changed since the question was asked does not lock, and a version
+   * after v0 without a fully mapped premortem never does (the enforcer of `premortem_unmapped`).
    */
   #lock(
     mission: Mission,
     asked: MissionVersion,
-    actor: MissionActor,
-    useApproval?: () => boolean,
-  ): boolean {
-    const { store, audit } = this.#deps;
-    const run = this.#deps.atomic ?? (<T>(fn: () => T): T => fn());
-    return run(() => {
-      const fresh = store.listVersions(mission.id).find((v) => v.versionId === asked.versionId);
-      if (fresh === undefined || (fresh.state !== 'draft' && fresh.state !== 'scoped'))
-        return false;
-      const spec = specOf(fresh);
-      if (spec.specSha256 !== specOf(asked).specSha256) return false;
-      if (useApproval !== undefined && !useApproval()) return false;
-      store.lockVersionSpec(mission.id, fresh.versionId, spec);
+    scope: { by: ScopeBy; specSha256: string },
+  ): LockResult {
+    const { store, audit, questions } = this.#deps;
+    return this.#run((): LockResult => {
+      const fresh = this.#find(mission.id, asked.versionId);
+      if (fresh === undefined || !lockable(fresh)) return { ok: false, code: 'not_lockable' };
+      const pm = this.#premortemOf(mission, fresh);
+      if (!pm.ok) return pm;
+      const spec = specOf(fresh, pm.record?.premortem ?? null);
+      if (spec.specSha256 !== scope.specSha256) return { ok: false, code: 'spec_changed' };
+      const key = versionKey(fresh.versionId, spec.specSha256);
+      if (
+        scope.by === 'owner' &&
+        !questions.takeApproval(mission.id, key, { specSha256: spec.specSha256 })
+      ) {
+        return { ok: false, code: 'approval_used' };
+      }
+      this.#markScoped(mission, fresh, scope);
+      store.lockVersionSpec(mission.id, fresh.versionId, {
+        ...spec,
+        premortemEventId: pm.record?.eventId ?? null,
+      });
       store.setVersionState(mission.id, fresh.versionId, 'locked');
       audit.append({
         missionId: mission.id,
         kind: 'version_locked',
-        actor,
+        actor: scope.by === 'auto' ? 'mission:auto' : missionActor(mission.id),
         refStore: 'missions',
         refId: fresh.versionId,
-        payload: { version_id: fresh.versionId, spec_sha256: spec.specSha256 },
+        payload: {
+          version_id: fresh.versionId,
+          spec_sha256: spec.specSha256,
+          ...(pm.record === null ? {} : { premortem_event_id: pm.record.eventId }),
+        },
       });
-      return true;
+      return { ok: true, by: scope.by, specSha256: spec.specSha256 };
     });
   }
 }

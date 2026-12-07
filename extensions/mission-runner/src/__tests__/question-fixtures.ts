@@ -9,9 +9,10 @@ import type {
   MissionToolMetaTable,
 } from '@ethosagent/types';
 import { STATIC_TOOL_META } from '../act/tool-meta';
-import { MissionVersions } from '../act/versions';
+import { MissionVersions, type MissionVersionsDeps } from '../act/versions';
 import { MissionRunner } from '../runner';
 import { type MissionDecisionDeps, MissionDecisionService } from '../tell/questions';
+import type { PremortemPort } from '../think/premortem';
 import { MissionAutoDecider } from '../yolo';
 import { type BridgeSetup, briefPort, goalPort, hostSetup } from './bridge-fixtures';
 import { OPEN_CONSTITUTION } from './fixtures';
@@ -61,7 +62,16 @@ export interface WorldOptions {
   itemOf?: (sessionId: string) => Promise<string | null>;
   /** `false`: a yolo mission is treated as standard until `constitution.now` is replaced. */
   allowYolo?: boolean;
+  /** Replaces or adds `MissionVersions` deps; `premortem` defaults to a fake that maps every risk. */
+  versionsDeps?: Partial<MissionVersionsDeps>;
 }
+
+const MAPPED_PREMORTEM: PremortemPort = {
+  draft: async () => ({
+    risks: [{ id: 'r1', text: 'the new version breaks the old one', checkIds: ['c1'] }],
+    checks: [{ id: 'c1', text: 'the old version suite still passes' }],
+  }),
+};
 
 export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
   const goals = goalPort();
@@ -99,6 +109,16 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
   });
   const call = (toolName: string, args: Record<string, unknown> = {}): BeforeToolCallPayload =>
     ({ sessionId: 'goal:g1', toolName, args }) as unknown as BeforeToolCallPayload;
+  const versions = new MissionVersions({
+    store: h.view,
+    audit: h.audit,
+    questions,
+    constitution: async () => constitution.now,
+    atomic,
+    now: () => clock.now,
+    premortem: MAPPED_PREMORTEM,
+    ...o.versionsDeps,
+  });
   const runner = new MissionRunner({
     store: h.view,
     machine: h.machine,
@@ -111,13 +131,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     estimateUsd: () => 1,
     posture: async () => ({ ok: true }),
     act: h.bridge,
-    versions: new MissionVersions({
-      store: h.view,
-      audit: h.audit,
-      questions,
-      constitution: async () => constitution.now,
-      atomic,
-    }),
+    versions,
     onError: (_id, err) => {
       throw err;
     },
@@ -135,7 +149,19 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     });
     h.machine.adoptByMission('m1', id, 'mission:auto');
   };
-  return { h, goals, questions, decider, call, runner, addAdopted, c, clock, constitution };
+  return {
+    h,
+    goals,
+    questions,
+    decider,
+    call,
+    runner,
+    addAdopted,
+    c,
+    clock,
+    constitution,
+    versions,
+  };
 }
 
 export type World = ReturnType<typeof world>;
