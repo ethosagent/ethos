@@ -1,4 +1,5 @@
 import type { Tool, ToolContext } from '@ethosagent/types';
+import { inputInvalid } from './shared';
 
 /**
  * `mission_status` (read-only) and `mission_report` (queues a report; never sends one).
@@ -32,12 +33,7 @@ export interface MissionReportPort {
 }
 
 const MISSION_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const badId = (): { ok: false; code: 'input_invalid'; error: string; field: string } => ({
-  ok: false,
-  code: 'input_invalid',
-  error: 'mission_id is not a valid mission id',
-  field: 'mission_id',
-});
+const badId = () => inputInvalid('mission_id is not a valid mission id', 'mission_id');
 
 export function createMissionStatusTool(deps: {
   status: MissionStatusPort;

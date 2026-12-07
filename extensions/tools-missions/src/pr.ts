@@ -1,12 +1,7 @@
 import { safeFetch } from '@ethosagent/safety-network';
-import type {
-  MissionActor,
-  MissionToolEffect,
-  Tool,
-  ToolContext,
-  ToolResult,
-} from '@ethosagent/types';
+import type { MissionActor, MissionToolEffect, Tool, ToolContext } from '@ethosagent/types';
 import { isPlainBranchName, type MissionCallRef } from './git';
+import { asRecord, inputInvalid, missionActor } from './shared';
 
 /**
  * `pr_open`: open a pull request on the mission's granted GitHub repo (plan Task 2.5, level 1).
@@ -106,13 +101,6 @@ export const PR_OPEN_META: MissionToolEffect = {
   },
 };
 
-const invalid = (error: string, field: string): ToolResult => ({
-  ok: false,
-  code: 'input_invalid',
-  error,
-  field,
-});
-
 async function github(
   net: PrNetSeams | undefined,
   token: string,
@@ -147,11 +135,11 @@ async function github(
 }
 
 const num = (v: unknown, key: string): number | null => {
-  const n = v !== null && typeof v === 'object' ? (v as Record<string, unknown>)[key] : undefined;
+  const n = asRecord(v)[key];
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
 };
 const str = (v: unknown, key: string): string | null => {
-  const s = v !== null && typeof v === 'object' ? (v as Record<string, unknown>)[key] : undefined;
+  const s = asRecord(v)[key];
   return typeof s === 'string' ? s : null;
 };
 
@@ -189,14 +177,14 @@ export function createPrOpenTool(deps: PrDeps): Tool<PrArgs> {
     },
     async execute(args, ctx) {
       const repo = parseRepo(args.repo);
-      if (repo === null) return invalid('repo must be org/name', 'repo');
-      if (!isPlainBranchName(args.head)) return invalid('invalid_branch', 'head');
-      if (!isPlainBranchName(args.base)) return invalid('invalid_branch', 'base');
+      if (repo === null) return inputInvalid('repo must be org/name', 'repo');
+      if (!isPlainBranchName(args.head)) return inputInvalid('invalid_branch', 'head');
+      if (!isPlainBranchName(args.base)) return inputInvalid('invalid_branch', 'base');
       const { head, base } = args;
       if (typeof args.title !== 'string' || args.title.length === 0 || args.title.length > 256)
-        return invalid('title must be 1 to 256 characters', 'title');
+        return inputInvalid('title must be 1 to 256 characters', 'title');
       if (typeof args.body !== 'string' || args.body.length > 20_000)
-        return invalid('body must be text up to 20000 characters', 'body');
+        return inputInvalid('body must be text up to 20000 characters', 'body');
       const { title, body } = args;
 
       const mission = await deps.resolveMission(ctx);
@@ -211,7 +199,7 @@ export function createPrOpenTool(deps: PrDeps): Tool<PrArgs> {
         const out = await deps.ledger.run(
           {
             missionId: mission.missionId,
-            actor: `mission:${mission.missionId}` as MissionActor,
+            actor: missionActor(mission.missionId),
             ...(mission.goalId !== undefined ? { goalId: mission.goalId } : {}),
             toolName: 'pr_open',
             class: 'pr_open',
@@ -286,10 +274,7 @@ export function createPrOpenUndoPort(
   action: { missionId: string; resultJson: string | null },
 ) => Promise<PrUndoResult> {
   return async (recipe, action) => {
-    const r = (recipe !== null && typeof recipe === 'object' ? recipe : {}) as Record<
-      string,
-      unknown
-    >;
+    const r = asRecord(recipe);
     const repo = parseRepo(r.repo);
     if (repo === null || !isPlainBranchName(r.head) || !isPlainBranchName(r.base)) {
       return { ok: false, error: 'invalid_recipe' };

@@ -194,6 +194,9 @@ const TITLE_MAX = 120;
 const BODY_MAX = 4_000;
 const DETAIL_MAX = 300;
 
+/** `mission:<id>`: the mission's actor, goal origin and sandbox workspace key. */
+const missionKey = (mission: Mission): MissionActor => `mission:${mission.id}` as MissionActor;
+
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** The id of the backlog item a brief option becomes: deterministic, so a second host derives the same row. */
@@ -254,9 +257,9 @@ export class ActBridge {
       const seen = newest.get(b.explorationId);
       if (seen === undefined || b.version > seen.version) newest.set(b.explorationId, b);
     }
-    const decidedBy: MissionActor = yolo
-      ? 'mission:auto'
-      : (`mission:${mission.id}` as MissionActor);
+    const decidedBy: MissionActor = yolo ? 'mission:auto' : missionKey(mission);
+    // Read once; an item this run inserts is appended below, so the next draft's rank sees it.
+    const backlog = store.listBacklog(mission.id);
     let suggestions: MissionEvent[] | undefined;
     for (const brief of newest.values()) {
       if (brief.decidable !== true || brief.partial) continue;
@@ -269,7 +272,7 @@ export class ActBridge {
       const suggestion = suggestions.find(
         (e) => e.refId === brief.id && indexOf(e.payloadJson) === index,
       );
-      const draft = this.#draft(mission, brief, option ?? '', store.listBacklog(mission.id));
+      const draft = this.#draft(mission, brief, option ?? '', backlog);
       const verdict: AdoptVerdict =
         option === undefined
           ? {
@@ -309,6 +312,7 @@ export class ActBridge {
       }
       if (option === undefined) continue;
       const item = this.#ensureItem(mission, brief, draft, suggestion);
+      if (!backlog.some((i) => i.id === item.id)) backlog.push(item);
       const decided = await briefs.decide(
         { target: brief.explorationId, gate: 'gate2_adopt', verdict: 'adopt', option },
         { decidedBy },
@@ -412,7 +416,7 @@ export class ActBridge {
     out: ActBridgeResult,
   ): Promise<void> {
     const { store, machine, goals, audit, codingAgents } = this.#deps;
-    const actor = `mission:${mission.id}` as MissionActor;
+    const actor = missionKey(mission);
     const reclaimBefore = new Date(
       (this.#deps.now ?? Date.now)() - (this.#deps.reclaimAfterMs ?? DEFAULT_RECLAIM_MS),
     ).toISOString();
@@ -449,9 +453,9 @@ export class ActBridge {
           backlogItemId: item.id,
           title: item.title,
           bodyMd: item.bodyMd,
-          origin: `mission:${mission.id}`,
+          origin: actor,
           userId: this.#deps.ownerUserId(mission, charter),
-          workspaceKey: `mission:${mission.id}`,
+          workspaceKey: actor,
           runner,
           maxCostUsd: this.#deps.estimateUsd(item),
         });

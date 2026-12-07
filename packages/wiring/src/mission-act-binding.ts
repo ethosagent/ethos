@@ -10,6 +10,7 @@ import {
   createSandboxExecPort,
   createSandboxGitExec,
   goalOfSessionKey,
+  isMissionOrigin,
   MISSION_GOAL_TOOLS,
   type MissionBoxes,
 } from './mission-act-wiring';
@@ -132,13 +133,11 @@ export function createMissionActBinding(deps: {
       act?.onGoalEnded(goal, status, level);
     },
     toolset: (origin, base) =>
-      origin?.startsWith('mission:') && base
-        ? [...new Set([...base, ...MISSION_GOAL_TOOLS])]
-        : base,
+      isMissionOrigin(origin) && base ? [...new Set([...base, ...MISSION_GOAL_TOOLS])] : base,
     wrapAttempt:
       (native) =>
       (...args) =>
-        args[2].origin?.startsWith('mission:') ? attempt(native, args) : native(...args),
+        isMissionOrigin(args[2].origin) ? attempt(native, args) : native(...args),
     boxes,
     gitExec: createSandboxGitExec(boxes),
     bind: (runtime, backgroundJobs) => {

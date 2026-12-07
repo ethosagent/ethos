@@ -41,6 +41,7 @@ import type {
 import type { MissionAsk } from './danger-predicate';
 import {
   createMissionSessionResolver,
+  isMissionOrigin,
   MISSION_TOOL_META,
   missionTagOf,
 } from './mission-act-wiring';
@@ -298,7 +299,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
     onGoalEnded: (goal, status, level) => {
       // Only a mission's goal opens the ledger; every other goal ends without a read.
-      if (!goal.origin.startsWith('mission:')) return;
+      if (!isMissionOrigin(goal.origin)) return;
       return d.built().act.onGoalEnded(goal, status, level);
     },
   };

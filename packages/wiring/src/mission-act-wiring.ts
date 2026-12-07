@@ -37,14 +37,10 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   mission_report: { effect: 'refuse', code: 'chat_only' },
 };
 
-/** The tool names the mission tools register under. */
-export const MISSION_TOOL_NAMES = [
-  'git_push',
-  'pr_open',
-  'mission_define',
-  'mission_status',
-  'mission_report',
-] as const;
+/** True for a goal whose `origin` is a mission's (`mission:<id>`). */
+export const isMissionOrigin = (origin: string | undefined): boolean =>
+  origin?.startsWith('mission:') === true;
+
 /** The two a mission goal's own turns may call (they act, inside the grant). */
 export const MISSION_GOAL_TOOLS = ['git_push', 'pr_open'] as const;
 
@@ -93,7 +89,7 @@ export function createMissionSessionResolver(deps: MissionSessionResolverDeps) {
     if (tag === null) return null;
     if (tag.kind === 'goal') {
       const origin = deps.goal(tag.goalId)?.origin;
-      if (origin === undefined || !origin.startsWith('mission:')) return null;
+      if (origin === undefined || !isMissionOrigin(origin)) return null;
       if (await deps.inert()) {
         throw new UnresolvedSessionError(`goal ${tag.goalId} has origin ${origin}, no ledger`);
       }
@@ -208,7 +204,7 @@ export function createSandboxExecPort(boxes: MissionBoxes): SandboxExecPort {
 }
 
 /** Single-quotes one argv word for `sh -c`. */
-export const shellQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
+const shellQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
 
 const GIT_TIMEOUT_MS = 120_000;
 

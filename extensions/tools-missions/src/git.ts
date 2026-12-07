@@ -3,9 +3,9 @@ import {
   type MissionActor,
   type Tool,
   type ToolContext,
-  type ToolResult,
 } from '@ethosagent/types';
 import { normalizeGitRemotePath } from './git-remote';
+import { asRecord, inputInvalid, missionActor } from './shared';
 
 /**
  * `git_push`: push one branch to the mission's granted LOCAL bare repo (plan Task 2.7, D-P2-6).
@@ -119,13 +119,6 @@ function branchProblem(name: unknown): string | null {
   return PROTECTED.has(name) ? 'protected_branch' : null;
 }
 
-const refused = (reason: string, field?: string): ToolResult => ({
-  ok: false,
-  code: 'input_invalid',
-  error: reason,
-  ...(field !== undefined ? { field } : {}),
-});
-
 const ref = (branch: string): string => `refs/heads/${branch}`;
 
 export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; branch?: unknown }> {
@@ -152,9 +145,9 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
     async execute(args, ctx) {
       const remote = normalizeGitRemotePath(args.remote);
       if (remote === null)
-        return refused('out_of_grant: remote must be a local absolute path', 'remote');
+        return inputInvalid('out_of_grant: remote must be a local absolute path', 'remote');
       const problem = branchProblem(args.branch);
-      if (problem !== null) return refused(problem, 'branch');
+      if (problem !== null) return inputInvalid(problem, 'branch');
       const branch = args.branch as string;
       const mission = await deps.resolveMission(ctx);
       if (mission === null) {
@@ -170,7 +163,7 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
       const head = await deps.exec(['rev-parse', '--verify', `${ref(branch)}^{commit}`], where);
       const sha = head.stdout.trim();
       if (head.code !== 0 || !SHA.test(sha)) {
-        return refused('local_branch_missing: no such local branch', 'branch');
+        return inputInvalid('local_branch_missing: no such local branch', 'branch');
       }
       const listed = await deps.exec(['ls-remote', '--heads', remote, ref(branch)], where);
       if (listed.code !== 0) {
@@ -181,7 +174,7 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
       // otherwise the effect below fails it, so no undo can delete a branch this action did not make.
       const remoteSha = listed.stdout.trim().split(/\s+/)[0] ?? '';
       if (remoteSha !== '' && remoteSha !== sha) {
-        return refused('branch_exists: the branch is already on the remote', 'branch');
+        return inputInvalid('branch_exists: the branch is already on the remote', 'branch');
       }
       const alreadyThere = remoteSha !== '';
 
@@ -191,7 +184,7 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
         const out = await deps.ledger.run(
           {
             missionId: mission.missionId,
-            actor: `mission:${mission.missionId}` as MissionActor,
+            actor: missionActor(mission.missionId),
             ...(mission.goalId !== undefined ? { goalId: mission.goalId } : {}),
             toolName: 'git_push',
             class: 'git_push',
@@ -245,15 +238,9 @@ export function createGitPushUndoPort(
   exec: GitExec,
 ): (recipe: unknown, action: unknown) => Promise<GitUndoResult> {
   return async (recipe, action) => {
-    const actionMission = (action !== null && typeof action === 'object' ? action : {}) as Record<
-      string,
-      unknown
-    >;
-    const missionId = typeof actionMission.missionId === 'string' ? actionMission.missionId : '';
-    const r = (recipe !== null && typeof recipe === 'object' ? recipe : {}) as Record<
-      string,
-      unknown
-    >;
+    const actionMissionId = asRecord(action).missionId;
+    const missionId = typeof actionMissionId === 'string' ? actionMissionId : '';
+    const r = asRecord(recipe);
     const remote = normalizeGitRemotePath(r.remote);
     const branch = r.branch;
     const sha = r.sha;

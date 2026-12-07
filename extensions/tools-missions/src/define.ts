@@ -1,4 +1,5 @@
 import type { MissionActor, Tool, ToolContext, ToolResult } from '@ethosagent/types';
+import { inputInvalid } from './shared';
 
 /**
  * `mission_define`: draft a mission charter from chat (plan D16, "Create from chat drafts through
@@ -67,12 +68,10 @@ export function createMissionDefineTool(deps: MissionDefineDeps): Tool<{ charter
     async execute(args, ctx): Promise<ToolResult> {
       const yaml = args.charter_yaml;
       if (typeof yaml !== 'string' || yaml.trim().length === 0 || yaml.length > MAX_YAML) {
-        return {
-          ok: false,
-          code: 'input_invalid',
-          error: 'charter_yaml must be YAML text up to 20000 characters',
-          field: 'charter_yaml',
-        };
+        return inputInvalid(
+          'charter_yaml must be YAML text up to 20000 characters',
+          'charter_yaml',
+        );
       }
       const actor = await deps.resolveActor(ctx);
       if (actor === null) return { ok: false, code: 'not_available', error: 'not a chat session' };
