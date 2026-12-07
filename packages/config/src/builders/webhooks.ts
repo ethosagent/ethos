@@ -222,6 +222,12 @@ export function buildWebhooks(kv: Record<string, Record<string, string>>): {
         errors.push(`webhooks.${hookId}: mission must be a mission id (letters, digits, - and _).`);
         continue;
       }
+      if (!entry['hmac.secret']) {
+        errors.push(
+          `webhooks.${hookId}: mission requires hmac.secret; the signature is the only gate against a forged or replayed event.`,
+        );
+        continue;
+      }
       if (turnKeys.length > 0) {
         errors.push(
           `webhooks.${hookId}: mission cannot be combined with ${turnKeys.join(', ')}; a mission hook runs no turn.`,

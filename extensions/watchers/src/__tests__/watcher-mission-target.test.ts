@@ -3,7 +3,7 @@
 
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { MissionWakeEnqueueResult, MissionWakeRequest } from '@ethosagent/types';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { validateWatcherInput, type WatcherCreateInput, WatcherManager } from '../index';
 
 const TRIGGER = { kind: 'watch' as const, url: '/watched/app.log' };
@@ -77,6 +77,45 @@ describe('watcher mission target', () => {
   it('with no port wired the change is dropped, not delivered to a personality', async () => {
     const { woken, delivered, enqueued } = await rig({ port: false });
     expect([woken, delivered, enqueued]).toEqual([[], [], []]);
+  });
+
+  it('a manager built without missionWake never polls a mission watcher and never uses global fetch', async () => {
+    const storage = new InMemoryStorage();
+    const owner = new WatcherManager({
+      storage,
+      watchersDir: '/ethos/watchers',
+      missionWake: { enqueue: async () => ({ ok: true, wakeupId: 'w1', duplicate: false }) },
+      fetchFn: async () => new Response('x'),
+    });
+    await owner.createWatcher({
+      id: 'm-m1-abcd1234',
+      kind: 'http',
+      target: 'https://example.com/health',
+      intervalSeconds: 60,
+      onChange: { mission: { missionId: 'm1', trigger: TRIGGER } },
+    });
+
+    const globalFetch = vi.fn(async () => new Response('x'));
+    vi.stubGlobal('fetch', globalFetch);
+    try {
+      const defaultManager = new WatcherManager({ storage, watchersDir: '/ethos/watchers' });
+      expect(await defaultManager.tick('m-m1-abcd1234')).toEqual({
+        changed: false,
+        skipped: 'mission_wake_unwired',
+      });
+      expect(globalFetch).not.toHaveBeenCalled();
+      // The record is skipped, not dropped: a later write by this manager keeps it.
+      await defaultManager.createWatcher({
+        id: 'other',
+        kind: 'file',
+        target: '/x',
+        intervalSeconds: 60,
+        onChange: { wake: { personalityId: 'ops' } },
+      });
+      expect(await defaultManager.getWatcher('m-m1-abcd1234')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('validateWatcherInput accepts a mission target and refuses it beside deliver or wake', () => {

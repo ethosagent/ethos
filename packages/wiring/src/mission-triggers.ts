@@ -47,7 +47,16 @@ export interface TriggerArmerDeps {
   /** `createMissionNetwork(...)`: the binding task 3.0 left for this task. */
   network: Pick<MissionNetwork, 'fetchFor'>;
   /** A watcher manager whose polls use `fetchFn` and whose changes enqueue on the mission's queue. */
-  watchers: { managerFor(missionId: string, fetchFn: typeof fetch): WatcherManager };
+  /**
+   * The mission's OWN watchers directory. A mission watcher lives apart from the host's default
+   * `watchers.json`, so a manager without `missionWake` (and so without the mission's `fetch`)
+   * never reads it. Required: an empty path makes `createTriggerArmer`'s arm throw
+   * (`trigger-local.test.ts`, "refuses to arm when the host gives no watchersDir").
+   */
+  watchersDir(missionId: string): string;
+  watchers: {
+    managerFor(missionId: string, fetchFn: typeof fetch, watchersDir: string): WatcherManager;
+  };
 }
 
 export interface ArmResult {
@@ -92,7 +101,13 @@ export function createTriggerArmer(d: TriggerArmerDeps): (missionId: string) => 
         out.pending.push(url);
         continue;
       }
-      const manager = d.watchers.managerFor(missionId, d.network.fetchFor(missionId).fetch);
+      const watchersDir = d.watchersDir(missionId);
+      if (!watchersDir) throw new Error(`no watchersDir for mission "${missionId}"`);
+      const manager = d.watchers.managerFor(
+        missionId,
+        d.network.fetchFor(missionId).fetch,
+        watchersDir,
+      );
       const id = watcherIdFor(missionId, url);
       if ((await manager.getWatcher(id)) !== null) continue;
       await manager.createWatcher({

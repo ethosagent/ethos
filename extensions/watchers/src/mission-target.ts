@@ -12,6 +12,29 @@ export interface WatcherMissionTarget {
   trigger: MissionWakeTrigger;
 }
 
+/** Why a manager without `missionWake` does not poll a mission watcher. */
+export const MISSION_WAKE_UNWIRED = 'mission_wake_unwired' as const;
+
+/**
+ * A mission watcher's poll must go through the per-mission `fetchFn` (its network allowlist), and
+ * only a manager built with `missionWake` is one (`managerFor` in `packages/wiring/src/mission-triggers.ts`).
+ * A manager without it skips the record (never deletes it) so it can never poll the target through
+ * the global `fetch`. Enforcer: `__tests__/watcher-mission-target.test.ts`, "a manager built without
+ * missionWake never polls ...".
+ */
+export function pollableHere(
+  watcher: { id: string; onChange: WatcherOnChange },
+  missionWake: MissionWakePort | undefined,
+  logger: Logger,
+): boolean {
+  if (!watcher.onChange.mission || missionWake) return true;
+  logger.warn(`[watchers] ${MISSION_WAKE_UNWIRED}: "${watcher.id}" is not polled by this manager`, {
+    component: 'watchers',
+    watcherId: watcher.id,
+  });
+  return false;
+}
+
 /**
  * Validates the `onChange` block. A mission target excludes `deliver` and `wake`, so a
  * mission-targeted watcher can never run a personality turn
@@ -37,6 +60,7 @@ export function validateOnChange(onChange: WatcherOnChange | undefined): void {
 /**
  * Enqueues the change on the mission's wake queue. True when it was queued (a repeat of the same
  * `eventRef` counts); false when no port is wired or the queue refused, so the caller refunds the fire.
+ * A throw returns true: the change may have been queued, so the fire is NOT refunded (no free retry).
  */
 export async function enqueueMissionWake(
   port: MissionWakePort | undefined,

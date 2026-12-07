@@ -357,6 +357,8 @@ export const MissionsQuestionsOutputSchema = z.object({
         source: z.enum(['cron', 'event', 'self']),
         reason: z.string(),
         eventRef: z.string().nullable(),
+        /** The budget refusal code, set on a `refused` wake. */
+        refusal: z.string().optional(),
         at: z.string(),
       }),
     )

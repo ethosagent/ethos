@@ -210,6 +210,7 @@ function wakesDetailPage(): string {
         source: 'event',
         reason: 'webhook gh: push',
         eventRef: 'd-2',
+        refusal: 'no_global_ceiling',
         at: '2026-12-07T00:01:00.000Z',
       },
     ],
@@ -348,7 +349,8 @@ describe('missions parity: CLI verbs', () => {
     const html = wakesDetailPage();
     expect(html).toContain('data-wake-id="w1"');
     expect(html).toContain('git ci_failed abc');
-    expect(html).toContain('Refused (over budget)');
+    expect(html).toContain('Refused (no_global_ceiling)');
+    expect(html).not.toContain('over budget');
     expect(detailPage()).not.toContain('data-mission-verb="event"');
   });
 

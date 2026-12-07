@@ -23,6 +23,8 @@ export interface WebhookGetResult {
   prefilter: string | null;
   prefilterTimeoutSeconds: number | null;
   mode: 'sync' | 'ack';
+  /** Set for a mission hook (`webhooks.<id>.mission`). */
+  mission?: string;
 }
 
 /** Update shape for one webhook. `secret` is write-only: omitted keeps the

@@ -109,6 +109,7 @@ describe('WakeQueue.claim', () => {
     expect(store.listReservations('m1')).toHaveLength(0);
     expect(wakeEvents().at(-1)).toMatchObject({ state: 'refused', wakeupId: 'w1' });
     expect(fyis(store, 'budget_refused')).toHaveLength(1);
+    expect((await queue.recent('m1'))[0]).toMatchObject({ state: 'refused', refusal: 'day_cap' });
   });
 
   it('settles a wake once: a second claim fires nothing and reserves nothing', async () => {
@@ -120,6 +121,52 @@ describe('WakeQueue.claim', () => {
       code: 'already_settled',
     });
     expect(store.listReservations('m1')).toHaveLength(1);
+  });
+
+  it('a crash after the reservation is settled as fired once on retry, never left waiting', async () => {
+    const { queue, budget, store, wakeEvents } = setup({});
+    await queue.enqueue(req());
+    // The first claim reserved `wake:w1` and died before it appended `fired`.
+    const held = await budget.reserve({
+      id: 'wake:w1',
+      missionId: 'm1',
+      actor: 'system',
+      usd: 1,
+      ttlMs: 60_000,
+    });
+    expect(held.ok).toBe(true);
+    expect((await queue.pending('m1')).map((w) => w.wakeupId)).toEqual(['w1']);
+    expect(await queue.claim('m1', 'w1', 'system')).toMatchObject({
+      ok: true,
+      wakeupId: 'w1',
+      reservationId: 'wake:w1',
+    });
+    expect(wakeEvents().filter((e) => e.state === 'fired')).toHaveLength(1);
+    expect(store.listReservations('m1')).toHaveLength(1);
+    expect(await queue.pending('m1')).toEqual([]);
+    expect(await queue.claim('m1', 'w1', 'system')).toMatchObject({
+      ok: false,
+      code: 'already_settled',
+    });
+    expect(wakeEvents().filter((e) => e.state === 'fired')).toHaveLength(1);
+  });
+
+  it('an error that is not a duplicate hold propagates and is never reported as already_settled', async () => {
+    const s = setup({});
+    await s.queue.enqueue(req());
+    const queue = new WakeQueue({
+      store: createMissionStoreView(s.store),
+      audit: s.audit,
+      budget: {
+        reserve: async () => {
+          throw new Error('invalid_caps');
+        },
+      },
+      triggers: async () => [CI],
+      estimateUsd: () => 1,
+    });
+    await expect(queue.claim('m1', 'w1', 'system')).rejects.toThrow('invalid_caps');
+    expect(s.wakeEvents().filter((e) => e.state !== 'pending')).toEqual([]);
   });
 
   it('answers not_found for a wake that was never queued', async () => {

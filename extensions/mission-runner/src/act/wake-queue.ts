@@ -28,15 +28,20 @@ import type { MissionBudget } from './budget';
  * - `claim` reserves budget BEFORE it records `fired`; a refused reservation records `refused` and
  *   starts nothing (`mission-wakeups.test.ts`, "marks the wake refused ..."). The hold's id is
  *   `wake:<wakeupId>`, a primary key, so two handles claiming one wake cannot both reserve.
- * Limitations: the reservation and the `fired` event are two transactions (a crash between leaves
- * a hold that expires by TTL, never a second spend); `enqueue` dedupes by scanning the mission's
+ * - A crash between the reservation and the `fired` event is repaired by the next `claim`: it hits
+ *   the primary-key conflict on `wake:<wakeupId>`, finds the hold and records `fired` once
+ *   (`mission-wakeups.test.ts`, "a crash after the reservation ..."). Any other reserve error
+ *   propagates (same file, "an error that is not a duplicate hold ...").
+ * Limitations: the reservation and the `fired` event are two transactions; two live handles
+ * claiming one wake concurrently can both record `fired` (the caller serializes under the write
+ * lock, `compose-missions-wake.ts`); `enqueue` dedupes by scanning the mission's
  * events; no rate limit beyond the budget and the caller's own (webhook `rateLimit`, watcher
  * `maxFires`).
  */
 export const WAKE_HOLD_TTL_MS = 60 * 60 * 1000;
 
 export interface WakeQueueDeps {
-  store: Pick<MissionStoreNoUpdate, 'getMission' | 'listEvents'>;
+  store: Pick<MissionStoreNoUpdate, 'getMission' | 'listEvents' | 'getReservation'>;
   audit: Pick<MissionAudit, 'append'>;
   budget: Pick<MissionBudget, 'reserve'>;
   /** The charter's trigger list now; null when the mission has no readable charter. */
@@ -65,6 +70,8 @@ export interface WakeSummary {
   source: 'cron' | 'event' | 'self';
   reason: string;
   eventRef: string | null;
+  /** The budget refusal code of a `refused` wake. */
+  refusal?: string;
   /** When it was queued. */
   at: string;
 }
@@ -81,8 +88,22 @@ const WakeEventSchema = z.object({
   reason: z.string(),
   eventRef: z.string().nullable(),
   reservationId: z.string().optional(),
+  refusal: z.string().optional(),
 });
 type WakeEvent = z.infer<typeof WakeEventSchema>;
+
+/**
+ * What `mission_reservations` raises when the hold id exists: the `mission_reservations_no_replace`
+ * trigger (`mission-store/src/schema.ts`) aborts with this message before the primary key is
+ * checked; the primary-key code is the fallback if the trigger is ever dropped.
+ */
+function isDuplicateHold(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  return (
+    Reflect.get(err, 'code') === 'SQLITE_CONSTRAINT_PRIMARYKEY' ||
+    Reflect.get(err, 'message') === 'mission reservation already exists'
+  );
+}
 
 const sameTrigger = (a: MissionWakeTrigger, b: MissionWakeTrigger): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -164,6 +185,7 @@ export class WakeQueue implements MissionWakePort {
         source: x.w.source,
         reason: x.w.reason,
         eventRef: x.w.eventRef,
+        ...(x.w.refusal ? { refusal: x.w.refusal } : {}),
         at: was?.at ?? x.at,
       });
     }
@@ -180,25 +202,44 @@ export class WakeQueue implements MissionWakePort {
     const first = mine.find((x) => x.w.state === 'pending');
     if (!first) return { ok: false, code: 'not_found' };
     if (mine.some((x) => x.w.state !== 'pending')) return { ok: false, code: 'already_settled' };
-    let reserved: Awaited<ReturnType<MissionBudget['reserve']>>;
-    try {
-      reserved = await this.#d.budget.reserve({
-        id: `wake:${wakeupId}`,
-        missionId,
-        actor,
-        usd: this.#d.estimateUsd(missionId),
-        ttlMs: WAKE_HOLD_TTL_MS,
-      });
-    } catch {
-      // The hold id is a primary key: another handle already claimed this wake.
-      return { ok: false, code: 'already_settled' };
-    }
+    const holdId = `wake:${wakeupId}`;
     const base = {
       wakeupId,
       source: first.w.source,
       reason: first.w.reason,
       eventRef: first.w.eventRef,
     };
+    const fired = (reservationId: string): WakeClaimResult => {
+      this.#d.audit.append({
+        missionId,
+        kind: 'wakeup',
+        actor,
+        parentId: first.eventId,
+        payload: { ...base, state: 'fired', reservationId },
+      });
+      return { ok: true, wakeupId, reservationId, reason: base.reason };
+    };
+    let reserved: Awaited<ReturnType<MissionBudget['reserve']>>;
+    try {
+      reserved = await this.#d.budget.reserve({
+        id: holdId,
+        missionId,
+        actor,
+        usd: this.#d.estimateUsd(missionId),
+        ttlMs: WAKE_HOLD_TTL_MS,
+      });
+    } catch (err) {
+      if (!isDuplicateHold(err)) throw err;
+      // The hold exists but this wake has no fired/refused event: an earlier claim reserved and
+      // died before it recorded `fired`. Record it now, once; the event re-read keeps a claim that
+      // lost a race to a live handle from firing twice.
+      const hold = this.#d.store.getReservation(holdId);
+      const settledNow = this.#wakes(missionId).some(
+        (x) => x.w.wakeupId === wakeupId && x.w.state !== 'pending',
+      );
+      if (hold === null || settledNow) return { ok: false, code: 'already_settled' };
+      return fired(hold.id);
+    }
     if (!reserved.ok) {
       this.#d.audit.append({
         missionId,
@@ -209,13 +250,6 @@ export class WakeQueue implements MissionWakePort {
       });
       return { ok: false, code: 'refused', refusal: reserved.code };
     }
-    this.#d.audit.append({
-      missionId,
-      kind: 'wakeup',
-      actor,
-      parentId: first.eventId,
-      payload: { ...base, state: 'fired', reservationId: reserved.reservation.id },
-    });
-    return { ok: true, wakeupId, reservationId: reserved.reservation.id, reason: base.reason };
+    return fired(reserved.reservation.id);
   }
 }

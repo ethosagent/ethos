@@ -108,7 +108,7 @@ describe('webhook mission route', () => {
     expect(enqueued).toEqual([]);
   });
 
-  it('a good signature enqueues with the delivery id as event_ref and runs no turn', async () => {
+  it('a good signature enqueues with a body digest as event_ref and runs no turn', async () => {
     const { call, enqueued, turns } = await rig();
     const r = await call();
     expect(r.status).toBe(202);
@@ -119,18 +119,25 @@ describe('webhook mission route', () => {
         source: 'event',
         reason: expect.stringContaining('check_suite'),
         trigger: { kind: 'github', hook: 'gh', event: 'check_suite' },
-        eventRef: 'd-1',
+        eventRef: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
       },
     ]);
     expect(turns).toEqual([]);
   });
 
-  it('without a delivery header the event_ref is a digest of the body, so a retry dedupes', async () => {
+  it('a signed body replayed under different delivery headers keeps one event_ref, so it queues once', async () => {
     const { call, enqueued } = await rig();
-    await call({ 'x-github-delivery': '' });
-    await call({ 'x-github-delivery': '' });
+    await call({ 'x-github-delivery': 'd-1' });
+    await call({ 'x-github-delivery': 'd-2' });
     expect(enqueued).toHaveLength(2);
     expect(enqueued[0]?.eventRef).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(enqueued[1]?.eventRef).toBe(enqueued[0]?.eventRef);
+  });
+
+  it('the delivery header is not covered by the signature, so it never reaches the dedupe key', async () => {
+    const { call, enqueued } = await rig();
+    await call({ 'x-github-delivery': '' });
+    await call({ 'x-github-delivery': 'anything' });
     expect(enqueued[1]?.eventRef).toBe(enqueued[0]?.eventRef);
   });
 

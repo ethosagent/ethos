@@ -55,6 +55,19 @@ describe('mergeWebhooksForPersonality', () => {
     expect(result.webhooks.theirs).not.toHaveProperty('secret');
   });
 
+  it('saving the form keeps a mission hook (any personality) as its personality only, no turn keys', () => {
+    const existing = {
+      mine: hook({ personalityId: 'researcher', mission: 'm1' }),
+      theirs: hook({ personalityId: 'engineer', mission: 'm2' }),
+    };
+    const result = mergeWebhooksForPersonality(existing, 'researcher', [row({ hookId: 'plain' })]);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.webhooks.mine).toEqual({ personalityId: 'researcher' });
+    expect(result.webhooks.theirs).toEqual({ personalityId: 'engineer' });
+    expect(result.webhooks.mine).not.toHaveProperty('mode');
+    expect(result.webhooks.plain).toEqual({ personalityId: 'researcher', mode: 'sync' });
+  });
+
   it('deleting all of this personality’s rows leaves other hooks untouched', () => {
     const existing = {
       mine: hook({ personalityId: 'researcher' }),

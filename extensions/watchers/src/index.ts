@@ -22,7 +22,13 @@ import {
   type WatcherState,
 } from './differs';
 import { isForeignDeliverForGatedOwner } from './foreign-deliver';
-import { enqueueMissionWake, validateOnChange, type WatcherMissionTarget } from './mission-target';
+import {
+  enqueueMissionWake,
+  MISSION_WAKE_UNWIRED,
+  pollableHere,
+  validateOnChange,
+  type WatcherMissionTarget,
+} from './mission-target';
 
 export type { WatcherMissionTarget };
 
@@ -176,6 +182,7 @@ export interface WatcherWakeEvent {
 export interface WatcherTickResult {
   changed: boolean;
   summary?: string;
+  skipped?: typeof MISSION_WAKE_UNWIRED; // why the tick did not poll
 }
 
 /**
@@ -504,6 +511,9 @@ export class WatcherManager {
   async tick(id: string): Promise<WatcherTickResult> {
     const watcher = await this.getWatcher(id);
     if (!watcher?.enabled) return { changed: false };
+    if (!pollableHere(watcher, this.missionWake, this.logger)) {
+      return { changed: false, skipped: MISSION_WAKE_UNWIRED };
+    }
 
     // Expiry and a spent budget are checked on EVERY tick, before the differ,
     // so a watcher whose target never changes again still pauses (and stops
@@ -867,7 +877,7 @@ export class WatcherManager {
   /** Remove-then-seed so an interval change on re-registration takes effect
    *  (seedSystemJob returns an existing job unchanged). */
   private async registerJob(watcher: WatcherRecord): Promise<void> {
-    if (!this.scheduler) return;
+    if (!this.scheduler || !pollableHere(watcher, this.missionWake, this.logger)) return;
     const jobId = this.backingJobId(watcher.id);
     await this.scheduler.removeSystemJob(jobId);
     await this.scheduler.seedSystemJob({

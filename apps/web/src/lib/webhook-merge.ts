@@ -13,6 +13,8 @@ export interface WebhookHookRead {
   prefilter: string | null;
   prefilterTimeoutSeconds: number | null;
   mode: 'sync' | 'ack';
+  /** Set for a mission hook: it runs no turn, so none of the turn fields above apply. */
+  mission?: string | undefined;
 }
 
 /** One editor row for a hook bound to the page's personality. */
@@ -46,6 +48,10 @@ const RECORD_KEY_RE = /^[A-Za-z0-9_-]+$/;
 /** Carry one stored hook through a full-replacement save unchanged.
  *  No `secret` field — omitting it keeps the stored secret. */
 function passthroughPatch(h: WebhookHookRead): WebhookHookPatch {
+  // A mission hook is read-only here. `buildWebhooks` refuses `mode` and the other turn keys beside
+  // `mission`, so none is sent; `mission` and `hmac.*` are carried by the server as unmodelled keys
+  // (`config.service.test.ts`, "a mission hook is read back ...").
+  if (h.mission) return { personalityId: h.personalityId };
   return {
     personalityId: h.personalityId,
     mode: h.mode,
@@ -68,7 +74,7 @@ export function mergeWebhooksForPersonality(
 ): WebhookMergeResult {
   const webhooks: Record<string, WebhookHookPatch> = {};
   for (const [hookId, h] of Object.entries(existing)) {
-    if (h.personalityId === personalityId) continue;
+    if (h.personalityId === personalityId && !h.mission) continue;
     webhooks[hookId] = passthroughPatch(h);
   }
 

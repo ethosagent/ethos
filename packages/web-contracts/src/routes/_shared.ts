@@ -40,6 +40,8 @@ export const WebhookGetSchema = z.object({
   prefilterTimeoutSeconds: z.number().nullable(),
   /** config.yaml: `webhooks.<hookId>.mode` — default 'sync'. */
   mode: z.enum(['sync', 'ack']),
+  /** config.yaml: `webhooks.<hookId>.mission` — set for a mission hook, which runs no turn. */
+  mission: z.string().optional(),
 });
 
 /** One inbound webhook as accepted by `config.update`. `secret` is write-only:

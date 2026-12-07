@@ -4,14 +4,19 @@ export interface PanelWake {
   source: 'cron' | 'event' | 'self';
   reason: string;
   eventRef: string | null;
+  /** The budget refusal code of a `refused` wake. */
+  refusal?: string | undefined;
   at: string;
 }
 
 const STATE_TEXT: Record<PanelWake['state'], string> = {
   pending: 'Waiting',
   fired: 'Started',
-  refused: 'Refused (over budget)',
+  refused: 'Refused',
 };
+
+const stateText = (w: PanelWake): string =>
+  w.state === 'refused' && w.refusal ? `Refused (${w.refusal})` : STATE_TEXT[w.state];
 
 /**
  * "Recent wakes": why the mission woke, newest first. Read-only. It is the web counterpart of
@@ -28,7 +33,7 @@ export function WakesPanel(props: { wakes: PanelWake[] }) {
         <div key={w.id} className="mission-row" data-wake-id={w.id}>
           <span>{w.reason}</span>
           <span className="mission-muted">
-            {STATE_TEXT[w.state]} · {w.source} · {w.at}
+            {stateText(w)} ·{w.source} · {w.at}
           </span>
         </div>
       ))}

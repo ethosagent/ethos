@@ -167,7 +167,7 @@ export function parseWebhooks(p: Record<string, string>): Record<string, Webhook
   const out: Record<string, WebhookGetResult> = {};
   for (const [key, value] of Object.entries(p)) {
     const m = key.match(
-      /^webhooks\.([^.]+)\.(personalityId|secret|sessionKey|prefilter|prefilterTimeoutSeconds|mode)$/,
+      /^webhooks\.([^.]+)\.(personalityId|secret|sessionKey|prefilter|prefilterTimeoutSeconds|mode|mission)$/,
     );
     const id = m?.[1];
     const field = m?.[2];
@@ -201,6 +201,9 @@ export function parseWebhooks(p: Record<string, string>): Record<string, Webhook
       }
       case 'mode':
         if (value === 'ack') slot.mode = 'ack';
+        break;
+      case 'mission':
+        if (value) slot.mission = value;
         break;
     }
   }

@@ -29,6 +29,7 @@ function rig(opts: { actions?: MissionAction[]; after?: 'first_deploy' | undefin
   const storage = new InMemoryStorage();
   const made: Array<{ fetchFn: typeof fetch; manager: WatcherManager }> = [];
   const enqueued: MissionWakeRequest[] = [];
+  const dirs: string[] = [];
   const arm = createTriggerArmer({
     charter: async () => ({
       triggers: [
@@ -44,11 +45,13 @@ function rig(opts: { actions?: MissionAction[]; after?: 'first_deploy' | undefin
     network: {
       fetchFor: () => ({ fetch: missionFetch, safeFetch: async () => ({ ok: false }) as never }),
     },
+    watchersDir: (missionId) => `/w/${missionId}`,
     watchers: {
-      managerFor: (missionId, fetchFn) => {
+      managerFor: (_missionId, fetchFn, watchersDir) => {
+        dirs.push(watchersDir);
         const manager = new WatcherManager({
           storage,
-          watchersDir: `/w/${missionId}`,
+          watchersDir,
           fetchFn,
           missionWake: {
             enqueue: async (r): Promise<MissionWakeEnqueueResult> => {
@@ -65,6 +68,7 @@ function rig(opts: { actions?: MissionAction[]; after?: 'first_deploy' | undefin
   return {
     arm,
     made,
+    dirs,
     calls,
     enqueued,
     missionFetch,
@@ -114,11 +118,29 @@ describe('watch trigger with after: first_deploy', () => {
     expect((await r.arm('m1')).armed).toHaveLength(1);
   });
 
+  it('builds the manager on the mission own watchersDir, never a shared one', async () => {
+    const r = rig({ after: undefined });
+    await r.arm('m1');
+    expect(r.dirs).toEqual(['/w/m1']);
+  });
+
+  it('refuses to arm when the host gives no watchersDir for the mission', async () => {
+    const arm = createTriggerArmer({
+      charter: async () => ({ triggers: [{ watch: { url: 'http://localhost:3000/h' } }] }),
+      actions: () => [],
+      network: { fetchFor: () => ({ fetch: fetch, safeFetch: async () => ({}) as never }) },
+      watchersDir: () => '',
+      watchers: { managerFor: () => ({}) as never },
+    });
+    await expect(arm('m1')).rejects.toThrow(/watchersDir/);
+  });
+
   it('a mission with no readable charter arms nothing', async () => {
     const arm = createTriggerArmer({
       charter: async () => null,
       actions: () => [],
       network: { fetchFor: () => ({}) as never },
+      watchersDir: (id) => `/w/${id}`,
       watchers: { managerFor: () => ({}) as never },
     });
     expect(await arm('gone')).toEqual({ armed: [], pending: [] });
@@ -151,6 +173,7 @@ describe('git ci_failed from the bare repo post-receive hook', () => {
         store: {
           getMission: () => ({ id: 'm1', state: 'active' }) as never,
           listEvents: () => [],
+          getReservation: () => null,
         },
         audit: { append: () => ({}) as never },
         budget: { reserve: async () => ({ ok: false, code: 'x', capUsd: 0, usedUsd: 0 }) as never },
