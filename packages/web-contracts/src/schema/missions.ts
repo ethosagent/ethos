@@ -345,6 +345,22 @@ export const MissionsQuestionsOutputSchema = z.object({
       at: z.string(),
     }),
   ),
+  /**
+   * The mission's latest wake-ups, newest first (Task 4.6): why each fired or was refused. Read-only:
+   * an event is reported by the sender (webhook, watcher, `ethos missions event`), not by the owner.
+   */
+  wakes: z
+    .array(
+      z.object({
+        id: z.string(),
+        state: z.enum(['pending', 'fired', 'refused']),
+        source: z.enum(['cron', 'event', 'self']),
+        reason: z.string(),
+        eventRef: z.string().nullable(),
+        at: z.string(),
+      }),
+    )
+    .optional(),
 });
 /**
  * The owner answers one question by option index, or skips it. 409 `already_answered`, 422
@@ -553,4 +569,5 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'promote',
   'demote',
   'resume-class',
+  'event',
 ];

@@ -4,6 +4,7 @@ import { ActionsPanel } from '../components/missions/ActionsPanel';
 import { CharterEditor } from '../components/missions/CharterEditor';
 import { QuestionsPanel } from '../components/missions/QuestionsPanel';
 import { StopConfirm } from '../components/missions/StopConfirm';
+import { WakesPanel } from '../components/missions/WakesPanel';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PersonalityMark } from '../components/ui/PersonalityMark';
 import {
@@ -185,6 +186,7 @@ export function MissionDetail() {
         error={answer.error ? missionErrorText(answer.error, ACTIVATE_RELOAD_TEXT) : null}
         onAnswer={(questionId, option) => answer.mutate({ questionId, option })}
       />
+      <WakesPanel wakes={questions.data?.wakes ?? []} />
       {failure ? (
         <div role="alert" className="mission-error">
           {missionErrorText(failure, ACTIVATE_RELOAD_TEXT)}

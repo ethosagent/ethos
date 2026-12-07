@@ -48,6 +48,16 @@ describe('missions RPC questions', () => {
         return id === 'm1' ? [QUESTION] : [];
       },
       recentFyis: async () => [FYI],
+      recentWakes: async () => [
+        {
+          wakeupId: 'w1',
+          state: 'fired',
+          source: 'event',
+          reason: 'git ci_failed abc',
+          eventRef: 'git:ci_failed:abc',
+          at: '2026-12-07T00:00:00.000Z',
+        },
+      ],
       answerQuestion: answer,
     }) as never;
 
@@ -70,6 +80,16 @@ describe('missions RPC questions', () => {
       },
     ]);
     expect(out.fyis).toEqual([FYI]);
+    expect(out.wakes).toEqual([
+      {
+        id: 'w1',
+        state: 'fired',
+        source: 'event',
+        reason: 'git ci_failed abc',
+        eventRef: 'git:ci_failed:abc',
+        at: '2026-12-07T00:00:00.000Z',
+      },
+    ]);
     expect(seen).toEqual(['m1']);
     expect((await call('missions/questions', { id: 'ghost' }, as())).status).toBe(404);
   });

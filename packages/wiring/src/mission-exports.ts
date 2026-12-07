@@ -41,6 +41,7 @@ export type {
   SendQuestionCard,
   UndoneAction,
 } from './compose-missions-questions';
+export { flattenTriggers } from './compose-missions-wake';
 export {
   type LevelMoveDeps,
   type LevelMoveResult,
@@ -61,6 +62,13 @@ export {
   type StandaloneMissions,
   saveMissionsSettings,
 } from './mission-surface';
+export {
+  type ArmResult,
+  createTriggerArmer,
+  type GitEventRefusal,
+  gitEventRequest,
+  type TriggerArmerDeps,
+} from './mission-triggers';
 export { type UndoRefusal, undoRefusal } from './mission-undo';
 export {
   type MissionWriteLock,

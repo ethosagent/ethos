@@ -189,6 +189,33 @@ function questionDetailPage(): string {
   });
   return detailPage(qc);
 }
+/** The same mission with two wakes: "Recent wakes" shows why each fired or was refused. */
+function wakesDetailPage(): string {
+  const qc = seeded();
+  qc.setQueryData(missionsKeys.questions('m1'), {
+    questions: [],
+    fyis: [],
+    wakes: [
+      {
+        id: 'w1',
+        state: 'fired',
+        source: 'event',
+        reason: 'git ci_failed abc',
+        eventRef: 'git:ci_failed:abc',
+        at: '2026-12-07T00:00:00.000Z',
+      },
+      {
+        id: 'w2',
+        state: 'refused',
+        source: 'event',
+        reason: 'webhook gh: push',
+        eventRef: 'd-2',
+        at: '2026-12-07T00:01:00.000Z',
+      },
+    ],
+  });
+  return detailPage(qc);
+}
 /** The Actions tab (`?tab=actions`) with one reversible action: Undo shows. */
 const actionsDetailPage = () => detailPage(seeded(), '/missions/m1?tab=actions');
 /** The mission at level 1 under a level 1 charter: Demote shows. */
@@ -294,6 +321,7 @@ describe('missions parity: CLI verbs', () => {
       draftDetailPage(),
       pausedDetailPage(),
       questionDetailPage(),
+      wakesDetailPage(),
       actionsDetailPage(),
       demotableDetailPage(),
       promotableDetailPage(),
@@ -314,6 +342,14 @@ describe('missions parity: CLI verbs', () => {
     expect(promotableDetailPage()).toContain('data-mission-verb="promote"');
     expect(promotableDetailPage()).not.toContain('data-mission-verb="demote"');
     expect(detailPage()).not.toContain('data-mission-verb="promote"');
+  });
+
+  it('a wake shows why it fired, and a plain mission shows no wakes list', () => {
+    const html = wakesDetailPage();
+    expect(html).toContain('data-wake-id="w1"');
+    expect(html).toContain('git ci_failed abc');
+    expect(html).toContain('Refused (over budget)');
+    expect(detailPage()).not.toContain('data-mission-verb="event"');
   });
 
   it('resume-class shows only for a class the breaker paused, with its label', () => {

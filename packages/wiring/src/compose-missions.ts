@@ -48,6 +48,7 @@ import type {
   MissionsSaveResult,
   MissionsTickReport,
 } from './compose-missions-types';
+import { createWakeRuntime } from './compose-missions-wake';
 import { decideInitiative } from './initiative-decide';
 import { EMPTY_VIEW, readView } from './mission-read-view';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
@@ -578,6 +579,13 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   }
 
+  const wake = createWakeRuntime({
+    built: () => build(),
+    inert,
+    guarded,
+    withLock: withWriteLock,
+    estimateUsd: () => DEFAULT_ESTIMATE_USD,
+  });
   const runtime: MissionsRuntime = {
     tick: () =>
       guarded(async (): Promise<MissionsTickReport> => {
@@ -717,6 +725,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     setQuestionCardSender(next) {
       sendQuestionCard = next;
     },
+    enqueueWake: wake.enqueue,
+    recentWakes: wake.recent,
     ...questionMethods({
       guarded,
       disposed: () => disposed,

@@ -90,6 +90,8 @@ export interface ActPartsDeps {
 export interface ActParts {
   guard: MissionActGuard;
   ledger: MissionActionLedger;
+  /** The one budget over the ledger's handle; the wake queue reserves through it. */
+  budget: MissionBudget;
   /** Absent when no coding agents registry is wired: nothing can be adopted into a goal. */
   bridge: ActBridge | undefined;
   onGoalEnded: ReturnType<typeof createOnGoalEnded>;
@@ -168,6 +170,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
   return {
     guard,
     ledger,
+    budget,
     bridge,
     onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine, budget }),
   };

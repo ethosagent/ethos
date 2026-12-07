@@ -29,6 +29,7 @@ import {
 } from '@ethosagent/wiring';
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
+import { runEventVerb } from './missions-event';
 import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
 import { runResumeClass, runUndoVerb } from './missions-undo';
 
@@ -63,7 +64,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -87,6 +88,7 @@ export interface MissionsCommandDeps {
     | 'save'
     | 'undoAction'
     | 'resumeClass'
+    | 'enqueueWake'
   >;
   storage: Storage;
   dataDir: string;
@@ -574,6 +576,9 @@ export async function runMissionsCommand(
 
     case 'resume-class':
       return runResumeClass(positionals(rest), deps, (what) => agentShellGuard(deps, what));
+
+    case 'event':
+      return runEventVerb(positionals(rest), deps, (what) => agentShellGuard(deps, what));
 
     case 'trace': {
       const missionId = needId();

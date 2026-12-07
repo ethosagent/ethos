@@ -16,6 +16,7 @@ import type {
   SaveCharterInput,
   SaveCharterResult,
   TickResult,
+  WakeSummary,
 } from '@ethosagent/mission-runner';
 import type { GitExec, GitHubTokenPort } from '@ethosagent/tools-missions';
 import type {
@@ -28,6 +29,8 @@ import type {
   Mission,
   MissionActor,
   MissionStore,
+  MissionWakeEnqueueResult,
+  MissionWakeRequest,
   Storage,
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
@@ -207,6 +210,16 @@ export interface MissionsRuntime {
   openQuestions(missionId: string): Promise<OpenQuestion[]>;
   /** The FYIs the mission wrote for the owner, newest first (reads only; empty while missions are off). */
   recentFyis(missionId: string): Promise<FyiSummary[]>;
+  /**
+   * An event source's door into the wake queue (`WakeQueue.enqueue`) under the write lock. `null`
+   * when the lock stayed busy; `mission_not_found` while missions are off. Never runs a turn.
+   */
+  enqueueWake(
+    req: MissionWakeRequest,
+    actor: MissionActor,
+  ): Promise<MissionWakeEnqueueResult | null>;
+  /** The mission's wake-ups, newest first (reads only; empty while missions are off). */
+  recentWakes(missionId: string): Promise<WakeSummary[]>;
   /**
    * The owner answers a question, skips it, or overrides an FYI (`MissionDecisionService.decide`:
    * owner actors only, `owner_required`), under the write lock. `null` when the lock stayed busy.

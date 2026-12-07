@@ -333,8 +333,13 @@ export class MissionsService {
     if (view.getMission(id) === null) throw notFound(id);
     const open = await runtime.openQuestions(id);
     const fyis = await runtime.recentFyis(id);
+    const wakes = (await runtime.recentWakes(id)).map(({ wakeupId, ...w }) => ({
+      id: wakeupId,
+      ...w,
+    }));
     return MissionsQuestionsOutputSchema.parse({
       fyis,
+      wakes,
       questions: open.map((q) => ({
         id: q.id,
         text: q.text,

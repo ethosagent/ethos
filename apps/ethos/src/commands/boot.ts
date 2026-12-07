@@ -1500,6 +1500,20 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
         // target is private too (`webhookAudienceHint`).
         targetAudience: (platform, chatId) =>
           targetAudience(platform, chatId, privateChatSetFrom(cfg.gateway?.privateChats)),
+        // `webhooks.<id>.mission`: a verified request enqueues a wake, never a turn (Task 4.6).
+        missionWake: {
+          enqueue: async (req) => {
+            const r = await shared.missions.enqueueWake(req, 'system');
+            if (r === null) {
+              throw new EthosError({
+                code: 'DB_BUSY',
+                cause: 'missions_busy: another process holds the missions write lock',
+                action: 'The sender may retry; the delivery id dedupes.',
+              });
+            }
+            return r;
+          },
+        },
       },
     );
     for (const hookId of Object.keys(liveWebhooks)) {
