@@ -16,7 +16,7 @@ This page is the list. It has three parts: the **tiers** (which code is held to 
 ## Discussion
 ### The three tiers {#tiers}
 
-Tiers are assigned **per workspace package**, committed and dated in [`.architecture-state.yaml`](https://github.com/ethosagent/ethos/blob/main/.architecture-state.yaml) at the repo root. That file is authoritative for any individual package; the roster below names the members so you can read the shape without opening it. 176 packages: 11 at Tier 0, 40 at Tier 1, 125 at Tier 2.
+Tiers are assigned **per workspace package**, committed and dated in [`.architecture-state.yaml`](https://github.com/ethosagent/ethos/blob/main/.architecture-state.yaml) at the repo root. That file is authoritative for any individual package; the roster below names the members so you can read the shape without opening it. 177 packages: 11 at Tier 0, 41 at Tier 1, 125 at Tier 2.
 
 The assignment is committed **before** any report arrives. A tier decided in the same week a report lands against that module is evidence of nothing, and a reporter reading `git log` can say so with a timestamp.
 
@@ -33,7 +33,7 @@ The per-file lists for core and wiring are in the sidecar under `kernel_paths`. 
 | Group | Modules |
 |---|---|
 | Ingress | `gateway` and the seven adapters — `platform-discord`, `platform-email`, `platform-meeting`, `platform-slack`, `platform-telegram`, `platform-voice`, `platform-whatsapp` |
-| Execution | `tools-terminal`, `tools-code`, `tools-missions`, `execution-docker`, `execution-local`, `execution-ssh`, `execution-node`, `execution-pi`, `execution-coding-agents`, `execution-sandbox`, `execution-e2b`, `execution-modal`, `execution-daytona`, `execution-vercel`, `execution-agentcore`, `execution-fly-machines` |
+| Execution | `tools-terminal`, `tools-code`, `tools-missions`, `execution-docker`, `execution-local`, `execution-ssh`, `execution-node`, `execution-pi`, `execution-coding-agents`, `execution-sandbox`, `execution-e2b`, `execution-modal`, `execution-daytona`, `execution-vercel`, `execution-agentcore`, `execution-fly-machines`, `execution-docker-box` |
 | Third-party code | `tools-mcp`, `skills`, `skill-evolver`, `plugin-loader` |
 | Network surface | `apps/web-api` |
 | Plugin host | `plugin-host`: the parent end of the host boundary. It authorises each secret ref per call (`authorizeSecretRef`, `extensions/plugin-host/src/secrets.ts`; pinned by `isolation-boundary.test.ts`). Host mode is **not a sandbox**: without `plugins.host.sandbox: auto` the host can still read vault files on disk, and a test pins that limitation |

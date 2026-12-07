@@ -205,8 +205,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 318, contains: "export function createMissionGrantGate" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 156, contains: "export const STATIC_TOOL_META" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 185, contains: "'private_read'" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "export const STATIC_TOOL_META" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 192, contains: "'private_read'" }
 
   G-MSN-SESSION:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 30, contains: "export class UnresolvedSessionError" }
@@ -319,7 +319,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 176 packages: 11 at Tier 0, 40 at Tier 1, 125 at Tier 2.
+# apps/ carries a tier. 177 packages: 11 at Tier 0, 41 at Tier 1, 125 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -612,6 +612,15 @@ tiers:
     package: "@ethosagent/execution-fly-machines"
     tier: 1
     assigned: 2026-11-29
+
+  # Tier 1 like the other sandbox providers: it runs a mission's box on the
+  # owner's own Docker daemon through the docker CLI, so it sits on the same
+  # isolation boundary execution-docker does. Proposed tier, pending the
+  # maintainer's confirmation.
+  extensions/execution-docker-box:
+    package: "@ethosagent/execution-docker-box"
+    tier: 1
+    assigned: 2026-12-07
 
   # Tier 1: sits on a trust boundary. The laptop runs what a remote server
   # asks, and NodeGuard (src/node-guard.ts) is its admission check — tool,
