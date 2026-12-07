@@ -110,7 +110,13 @@ export function MissionDetail() {
   const primary =
     mission.status.verb === null ? null : primaryAction(mission.status.verb, mission.personalityId);
   /** The last three changes, newest first, each attributed to the personality that made them. */
-  const recent = events.slice(-3).reverse();
+  const recent = events
+    .flatMap((e) => {
+      const sentence = eventSentence(e, name);
+      return sentence === null ? [] : [{ e, sentence }];
+    })
+    .slice(-3)
+    .reverse();
   const pending = (kind: string): boolean =>
     kind === 'activate'
       ? control.activate.isPending
@@ -219,9 +225,9 @@ export function MissionDetail() {
       ) : null}
       {recent.length > 0 ? (
         <div className="mission-rows" data-mission-recent>
-          {recent.map((e) => (
+          {recent.map(({ e, sentence }) => (
             <div key={e.id} className="mission-row" data-recent-event={e.id}>
-              <span className="mission-row-title">{eventSentence(e, name)}</span>
+              <span className="mission-row-title">{sentence}</span>
               <span className="mission-muted">{e.at}</span>
             </div>
           ))}

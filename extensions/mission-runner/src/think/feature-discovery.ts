@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { sha256 } from '../sha256';
 import { backlogIdOf } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
+import { oneLine, Text } from './model-text';
 
 /** Most new backlog items one tick adds; the rest wait for later ticks (same order, deduped by `sourceRef`). */
 export const MAX_NEW_ITEMS_PER_TICK = 10;
@@ -36,7 +37,11 @@ export interface MissionSignalPort {
   signalsForMission(missionId: string): DiscoverySignal[];
 }
 
-/** The LLM that turns signals into ideas. Its answer is untrusted: `parseIdeas` is the only reader. Not bound in production yet. */
+/**
+ * The LLM that turns signals into ideas. Its answer is untrusted: `parseIdeas` is the only reader. Not
+ * bound in production yet. The binder MUST fence `signals[].text` as untrusted data in the prompt (it
+ * comes from findings, issue feeds and competitor pages); nothing here neutralises instructions in it.
+ */
 export interface IdeaDraftPort {
   draft(input: { missionId: string; signals: DiscoverySignal[] }): Promise<unknown>;
 }
@@ -46,21 +51,34 @@ export const MAX_SIGNALS_PER_PASS = 20;
 /** Most times the model is asked about the same set of signals; failed attempts count. */
 export const MAX_DISCOVERY_ATTEMPTS = 3;
 
-// No control character or line/paragraph separator in model text: it is shown to the owner inside a
-// backlog item, and a newline would forge a line such as "Check: none needed". Enforced by this
-// regex, pinned by `feature-discovery.test.ts` ("refuses ... a forged line"). Same rule as premortem.ts.
-const NO_CONTROL = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
+// Model text has no control character or line separator (`Text`, `./model-text`): it is shown to the
+// owner inside a backlog item, and a newline would forge a line such as "Check: none needed". Pinned by
+// `feature-discovery.test.ts` ("refuses ... a forged line"). Ideas that do not come from the model (the
+// sync path) are cleaned by `cleanIdea`, pinned by `feature-discovery-review.test.ts`.
+const IDEA_MAX = { sourceRef: 500, title: 200, bodyMd: 1000, expectedEffect: 300, check: 300 };
 const IdeasSchema = z
   .array(
     z.object({
-      sourceRef: z.string().min(1).max(500).regex(NO_CONTROL),
-      title: z.string().min(1).max(200).regex(NO_CONTROL),
-      bodyMd: z.string().min(1).max(1000).regex(NO_CONTROL),
-      expectedEffect: z.string().min(1).max(300).regex(NO_CONTROL),
-      check: z.string().min(1).max(300).regex(NO_CONTROL),
+      sourceRef: Text(IDEA_MAX.sourceRef),
+      title: Text(IDEA_MAX.title),
+      bodyMd: Text(IDEA_MAX.bodyMd),
+      expectedEffect: Text(IDEA_MAX.expectedEffect),
+      check: Text(IDEA_MAX.check),
     }),
   )
   .max(MAX_SIGNALS_PER_PASS);
+
+/** The idea with every text field on one line and within its limit, or null when a field is left empty. */
+function cleanIdea(i: DiscoveredIdea): DiscoveredIdea | null {
+  const out: DiscoveredIdea = {
+    sourceRef: oneLine(i.sourceRef, IDEA_MAX.sourceRef),
+    title: oneLine(i.title, IDEA_MAX.title),
+    bodyMd: oneLine(i.bodyMd, IDEA_MAX.bodyMd),
+    expectedEffect: oneLine(i.expectedEffect, IDEA_MAX.expectedEffect),
+    check: oneLine(i.check, IDEA_MAX.check),
+  };
+  return Object.values(out).every((v) => v !== '') ? out : null;
+}
 
 /**
  * The validated ideas, or null when `raw` is not the shape, an idea lacks an expected effect or a
@@ -94,6 +112,8 @@ export interface FeatureDiscoveryDeps {
   events: Pick<MissionStore, 'listEvents'>;
   audit: Pick<MissionAudit, 'append'>;
   newId?: () => string;
+  /** Most items added per run; default `MAX_NEW_ITEMS_PER_TICK`. */
+  maxNew?: number;
 }
 
 /**
@@ -104,7 +124,9 @@ export interface FeatureDiscoveryDeps {
  * the next run (`feature-discovery.test.ts`, "heals a missing event"); the event is matched by
  * `payload.backlogItemId`, an id generated here.
  * At most `MAX_NEW_ITEMS_PER_TICK` items are added per run (`feature-discovery.test.ts`, "caps new items
- * per tick"). With no ideas and no discovery items it returns before reading the timeline.
+ * per tick"). Every idea, from any source, is cleaned by `cleanIdea` first: control characters and line
+ * separators become spaces, so no field can forge an "Expected effect:" or "Check:" line, and an idea
+ * with a field left empty is skipped (`feature-discovery-review.test.ts`). With no ideas and no discovery items it returns before reading the timeline.
  * Limitations: the heal scans the mission's whole event timeline (linear in its length) whenever a
  * discovery item exists; the expected effect and check live in the item body (the `BacklogItem`
  * contract has no field for them), so nothing but the text says what was promised; the rank is read then
@@ -140,9 +162,11 @@ export function featureDiscovery(missionId: string, deps: FeatureDiscoveryDeps):
   }
   let rank = existing.reduce((max, i) => Math.max(max, i.rank), 0);
   const added: BacklogItem[] = [];
-  for (const idea of ideas) {
-    if (added.length >= MAX_NEW_ITEMS_PER_TICK) break;
-    if (known.has(idea.sourceRef)) continue;
+  const maxNew = deps.maxNew ?? MAX_NEW_ITEMS_PER_TICK;
+  for (const raw of ideas) {
+    if (added.length >= maxNew) break;
+    const idea = cleanIdea(raw);
+    if (idea === null || known.has(idea.sourceRef)) continue;
     known.add(idea.sourceRef);
     const item = deps.store.insertBacklogItem({
       id: newId(),
@@ -165,17 +189,30 @@ export interface DiscoverFeaturesDeps extends Omit<FeatureDiscoveryDeps, 'ideas'
   llm?: IdeaDraftPort | undefined;
 }
 
-/** Marker events of one signal set: `ok` once it was answered, `error`/`unparseable` per failed attempt. */
-function discoveryOutcomes(deps: DiscoverFeaturesDeps, missionId: string, digest: string) {
-  const out: string[] = [];
+const MarkSchema = z.object({
+  discovery_attempt: z.string(),
+  outcome: z.enum(['ok', 'error', 'unparseable']),
+  skipped: z.array(z.string()).max(MAX_SIGNALS_PER_PASS).optional(),
+});
+type Mark = z.infer<typeof MarkSchema>;
+
+/**
+ * The marker events of the mission, oldest first: per signal set (`discovery_attempt` = digest of the
+ * refs), `ok` once it was answered, `error`/`unparseable` per failed attempt. A mark with `skipped`
+ * closes its set: those refs are left out of later passes. An event of another shape is skipped.
+ */
+function discoveryMarks(deps: DiscoverFeaturesDeps, missionId: string): Mark[] {
+  const out: Mark[] = [];
   for (const e of deps.events.listEvents(missionId)) {
     if (e.kind !== 'fyi') continue;
+    let json: unknown;
     try {
-      const p = JSON.parse(e.payloadJson) as { discovery_attempt?: unknown; outcome?: unknown };
-      if (p.discovery_attempt === digest && typeof p.outcome === 'string') out.push(p.outcome);
+      json = JSON.parse(e.payloadJson);
     } catch {
-      // An unreadable event is not ours.
+      continue; // An unreadable event is not ours.
     }
+    const p = MarkSchema.safeParse(json);
+    if (p.success) out.push(p.data);
   }
   return out;
 }
@@ -186,10 +223,15 @@ function discoveryOutcomes(deps: DiscoverFeaturesDeps, missionId: string, digest
  * effect and a check. The answer is parsed by `parseIdeas` only; an answer that fails is written as a
  * `fyi` event (`discovery_attempt` = digest of the signal refs, `outcome` `error` or `unparseable`) and the
  * model is asked at most `MAX_DISCOVERY_ATTEMPTS` times per signal set, counted in events so the cap
- * holds across ticks (`feature-discovery.test.ts`, "asks the model at most"). A set that was answered
- * (`outcome: ok`, written after the items) is not asked again. Limitations: no back-off between
- * attempts; the model's judgement that an idea fits the signal is not checked, only its shape and its
- * `sourceRef`; unbound in production until `composeMissions` supplies the ports.
+ * holds across ticks (`feature-discovery.test.ts`, "asks the model at most"). The attempt cap assumes
+ * the missions write lock: two ticks running at once could both pass the cap check. A set that was
+ * answered (`outcome: ok`, written after the items) or that reached the cap closes: its mark carries
+ * `skipped` (the set's refs) and later passes leave those refs out, so newer signals rotate in instead
+ * of the same set staying first forever (`feature-discovery-review.test.ts`, "does not stall"). All
+ * validated ideas are added, up to `MAX_SIGNALS_PER_PASS`, not just `MAX_NEW_ITEMS_PER_TICK`.
+ * Limitations: no back-off between attempts; the model's judgement that an idea fits the signal is not
+ * checked, only its shape and its `sourceRef`; a skipped ref is never asked about again; unbound in
+ * production until `composeMissions` supplies the ports.
  */
 export async function discoverFeatures(
   missionId: string,
@@ -201,27 +243,30 @@ export async function discoverFeatures(
       .filter((i) => i.sourceKind === 'discovery')
       .map((i) => i.sourceRef),
   );
+  const heal = () => featureDiscovery(missionId, { ...deps, ideas: { ideasForMission: () => [] } });
+  // Nothing to ask without a model; skip the timeline scan too.
+  if (deps.llm === undefined) return heal();
+  const marks = discoveryMarks(deps, missionId);
+  const skipped = new Set(marks.flatMap((m) => m.skipped ?? []));
   const fresh = deps.signals
     .signalsForMission(missionId)
-    .filter((s) => !known.has(s.sourceRef))
+    .filter((s) => !known.has(s.sourceRef) && !skipped.has(s.sourceRef))
     .slice(0, MAX_SIGNALS_PER_PASS);
-  const heal = () => featureDiscovery(missionId, { ...deps, ideas: { ideasForMission: () => [] } });
-  if (fresh.length === 0 || deps.llm === undefined) return heal();
-  const digest = sha256(
-    fresh
-      .map((s) => s.sourceRef)
-      .sort()
-      .join('\n'),
-  );
-  const outcomes = discoveryOutcomes(deps, missionId, digest);
+  if (fresh.length === 0) return heal();
+  const refs = fresh.map((s) => s.sourceRef);
+  const digest = sha256([...refs].sort().join('\n'));
+  const outcomes = marks.filter((m) => m.discovery_attempt === digest).map((m) => m.outcome);
   if (outcomes.includes('ok') || outcomes.length >= MAX_DISCOVERY_ATTEMPTS) return heal();
-  const mark = (outcome: 'ok' | 'error' | 'unparseable') =>
+  // The mark that closes the set (`ok`, or a failure that reaches the cap) carries the refs to skip.
+  const mark = (outcome: Mark['outcome']) => {
+    const closes = outcome === 'ok' || outcomes.length + 1 >= MAX_DISCOVERY_ATTEMPTS;
     deps.audit.append({
       missionId,
       kind: 'fyi',
       actor: 'system',
-      payload: { discovery_attempt: digest, outcome },
+      payload: { discovery_attempt: digest, outcome, ...(closes ? { skipped: refs } : {}) },
     });
+  };
   let raw: unknown;
   try {
     raw = await deps.llm.draft({ missionId, signals: fresh });
@@ -234,9 +279,12 @@ export async function discoverFeatures(
     mark('unparseable');
     return heal();
   }
-  const added = featureDiscovery(missionId, { ...deps, ideas: { ideasForMission: () => ideas } });
+  const added = featureDiscovery(missionId, {
+    ...deps,
+    maxNew: MAX_SIGNALS_PER_PASS,
+    ideas: { ideasForMission: () => ideas },
+  });
   // Written after the items: a crash between the two re-asks the model, and the `sourceRef` dedupe holds.
-  // More than MAX_NEW_ITEMS_PER_TICK ideas: the rest are not marked, so the next tick asks again.
-  if (added.length === ideas.length) mark('ok');
+  mark('ok');
   return added;
 }

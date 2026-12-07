@@ -60,7 +60,22 @@ function whoOf(actor: string, personalityName: string): string {
   return 'Ethos';
 }
 
-export function eventSentence(e: EventLike, personalityName: string): string {
+/** True when the payload is a JSON object with a non-empty string `text`. */
+function hasText(payloadJson: string): boolean {
+  try {
+    const p: unknown = JSON.parse(payloadJson);
+    return isRecord(p) && typeof p.text === 'string' && p.text !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The sentence for an event, or null when it is not shown: an `fyi` with no text is an internal marker
+ * (drift, discovery attempts). Pinned by `__tests__/event-sentence.test.ts`.
+ */
+export function eventSentence(e: EventLike, personalityName: string): string | null {
+  if (e.kind === 'fyi' && !hasText(e.payloadJson)) return null;
   const who = whoOf(e.actor, personalityName);
   if (e.kind === 'state_changed') {
     const to = stateTo(e.payloadJson);

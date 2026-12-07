@@ -704,7 +704,9 @@ export class MissionDecisionService {
     for (const e of [...events].reverse()) {
       if (e.kind !== 'fyi') continue;
       const q = parse(e);
-      if (q === null) continue;
+      // Internal marker events (drift, discovery attempts) are fyi rows with no `text`: not for the
+      // owner. Pinned by `fyi-markers.test.ts`.
+      if (q === null || q.text === '') continue;
       out.push({
         id: e.id,
         text: q.text,

@@ -39,6 +39,19 @@ describe('eventSentence', () => {
     );
   });
 
+  it('shows no sentence for an internal fyi marker with no text, and keeps a real update', () => {
+    expect(
+      eventSentence(ev('fyi', 'system', '{"drift_failed":"error","at":"t"}'), 'Coach'),
+    ).toBeNull();
+    expect(
+      eventSentence(ev('fyi', 'system', '{"discovery_attempt":"d","outcome":"ok"}'), 'Coach'),
+    ).toBeNull();
+    expect(eventSentence(ev('fyi', 'system', 'not json'), 'Coach')).toBeNull();
+    expect(eventSentence(ev('fyi', 'mission:auto', '{"text":"Shipped it"}'), 'Coach')).toBe(
+      'Coach shared an update',
+    );
+  });
+
   it('falls back to a generic sentence for unknown kinds and unreadable payloads', () => {
     expect(eventSentence(ev('tool_call', 'mission:m1abc'), 'Coach')).toBe('Coach made a change');
     expect(eventSentence(ev('state_changed', 'system', 'not json'), 'Coach')).toBe(
