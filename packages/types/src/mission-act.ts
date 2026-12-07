@@ -55,3 +55,32 @@ export type MissionAskVerdict =
   | { verdict: 'pass' };
 
 export type MissionToolMetaTable = Readonly<Record<string, MissionToolEffect>>;
+
+export type MissionWakeTrigger =
+  | { kind: 'github'; hook: string; event: string }
+  | { kind: 'git'; event: string }
+  | { kind: 'watch'; url: string };
+
+/** What an event source (watcher, webhook, post-receive hook) asks the wake-up queue for. */
+export interface MissionWakeRequest {
+  missionId: string;
+  source: 'event';
+  reason: string;
+  /** Which charter trigger the event claims to be; the queue refuses one the charter does not list. */
+  trigger: MissionWakeTrigger;
+  /** The sender's delivery id or a stable event name; a repeat of the same ref is not queued twice. */
+  eventRef?: string;
+}
+
+export type MissionWakeEnqueueResult =
+  | { ok: true; wakeupId: string; duplicate: boolean }
+  | { ok: false; code: 'mission_not_found' | 'mission_not_active' | 'event_not_in_charter' };
+
+/**
+ * The only door from an event source to a mission: `WakeQueue.enqueue`
+ * (extensions/mission-runner/src/act/wake-queue.ts) implements it. A source holds this port, never the
+ * store, so it cannot run a turn or spend money; the queue's `claim` reserves budget first.
+ */
+export interface MissionWakePort {
+  enqueue(req: MissionWakeRequest): Promise<MissionWakeEnqueueResult>;
+}
