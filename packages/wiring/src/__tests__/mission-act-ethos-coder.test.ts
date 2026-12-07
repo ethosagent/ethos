@@ -245,6 +245,15 @@ describe('coding_agent: ethos on a real goal turn', () => {
     });
     expect(childContainedCtx('goal:g1:attempt-1:job:x:ab12')).toMatchObject({ jobId: 'child' });
     expect(childContainedCtx('goal:g1:attempt-1')).toBeUndefined();
+    // L1: a job nested under a sub is still a job, and its root is the prefix before the FIRST child segment.
+    expect(childContainedCtx('goal:g1:p:sub:x:job:y')).toEqual({
+      rootSessionKey: 'goal:g1:p',
+      jobId: 'child',
+    });
+    expect(childContainedCtx('goal:g1:p:job:x:sub:y')).toEqual({
+      rootSessionKey: 'goal:g1:p',
+      jobId: 'child',
+    });
   });
 
   it('with contained false the shell is not defined, the gate refuses exec_not_contained, the box gets no exec', async () => {

@@ -139,8 +139,11 @@ export interface GoalVerificationInput {
   workdirFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
   /** A mission goal whose exec is contained and whose commit this call materialized (`workerSandboxed`). */
   missionSandboxed?(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
-  /** Called first by `buildLock` (the human-approval path), so the lock reads the same workdir the baseline will. */
-  prepareWorkspace?(goal: Goal): Promise<void>;
+  /**
+   * Called first by `buildLock` (the human-approval path), so the lock reads the same workdir the baseline will.
+   * It may answer a release that `buildLock` runs in a `finally`, so the preparation does not outlive the build.
+   */
+  prepareWorkspace?(goal: Goal): Promise<(() => void) | undefined>;
   secrets: SecretsResolver;
   logger: Logger;
   /** The goal runner, late-bound. */
@@ -457,8 +460,15 @@ export async function createGoalVerification(
     new Set(settings.channelApprovers[platform] ?? []);
 
   const buildLock = async (goal: Goal, draft: GoalCheckDraft): Promise<BuiltLock> => {
+    const release = await i.prepareWorkspace?.(goal);
+    try {
+      return await buildLockIn(goal, draft);
+    } finally {
+      release?.();
+    }
+  };
+  const buildLockIn = async (goal: Goal, draft: GoalCheckDraft): Promise<BuiltLock> => {
     const signal = AbortSignal.timeout(LOCK_BUILD_MS);
-    await i.prepareWorkspace?.(goal);
     const ws = i.workdirFor(goal);
     const paths = [
       ...new Set(

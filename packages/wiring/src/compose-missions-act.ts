@@ -295,9 +295,9 @@ const CHILD_SEGMENT = /:(sub|moa|mesh|job):/;
 export function childContainedCtx(sessionKey: string): MissionContainedCtx | undefined {
   const m = CHILD_SEGMENT.exec(sessionKey);
   if (m === null) return undefined;
-  return m[1] === 'job'
-    ? { rootSessionKey: sessionKey.slice(0, m.index), jobId: 'child' }
-    : { rootSessionKey: sessionKey.slice(0, m.index) };
+  // A job anywhere in the key is a job (`...:sub:x:job:y`); the root is the prefix before the FIRST child segment.
+  const rootSessionKey = sessionKey.slice(0, m.index);
+  return sessionKey.includes(':job:') ? { rootSessionKey, jobId: 'child' } : { rootSessionKey };
 }
 
 export interface MissionActRuntime {

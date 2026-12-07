@@ -66,7 +66,27 @@ export function createMissionWorkspaces(port: MissionWorkspacesPort): MissionWor
   return ws;
 }
 
-const notCommitted = (code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
+/**
+ * `buildLock`'s workspace step (the human-approval path, outside `withMissionWorkspace`): materializes
+ * the goal and answers the release `buildLock` must run in a `finally`, so the registration does not
+ * outlive the lock build (a later build, after the box HEAD moved, materializes again). Inside a
+ * wrapped call the goal is already materialized: nothing to do, nothing to release (`undefined`).
+ * Throws `mission_workspace_<code>` on a hard failure. Pinned by `mission-lock-workspace.test.ts`.
+ */
+export async function prepareForLock(
+  ws: MissionWorkspaces,
+  goal: Goal | Pick<Goal, 'id'>,
+): Promise<(() => void) | undefined> {
+  if (ws.materialized(goal)) return undefined;
+  const r = await ws.prepare(goal as Goal);
+  if (r !== null && !r.ok) {
+    ws.release(goal.id);
+    throw new Error(`mission_workspace_${r.code}`);
+  }
+  return () => ws.release(goal.id);
+}
+
+const notCommitted =(code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
 
 /**
  * Wraps the verifier so a mission goal's checks run on the exact commit they stamp (G-MSN-VERIFY).

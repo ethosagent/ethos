@@ -28,7 +28,11 @@ import {
   workerFamilies,
 } from './goal-verification-models';
 import type { WiringConfig } from './index';
-import { createMissionWorkspaces, withMissionWorkspace } from './mission-verified-sha';
+import {
+  createMissionWorkspaces,
+  prepareForLock,
+  withMissionWorkspace,
+} from './mission-verified-sha';
 import { resolveTurnWorkdir } from './project-context-floor';
 import type { WiringContext } from './types';
 
@@ -148,13 +152,9 @@ export async function composeLoopGoalVerification(
         }) ?? wiringCtx.workingDir,
       ),
     missionSandboxed: (goal) => missionWs.sandboxed(goal),
-    // The human-approval path builds the lock outside the wrapper: materialize here too (the entry
-    // stays live until the next wrapped call resets it; `workerSandboxed` is only read inside one).
-    prepareWorkspace: async (goal) => {
-      if (missionWs.materialized(goal)) return; // inside `withMissionWorkspace.autoLock`: already done
-      const r = await missionWs.prepare(goal);
-      if (r !== null && !r.ok) throw new Error(`mission_workspace_${r.code}`);
-    },
+    // The human-approval path builds the lock outside the wrapper: materialize here too, and let
+    // `buildLock` release it when the build ends (no stale entry; `prepareForLock`, L2).
+    prepareWorkspace: (goal) => prepareForLock(missionWs, goal),
     secrets: i.secrets,
     logger: wiringCtx.log,
     runner: i.runner,
