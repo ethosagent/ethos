@@ -1,4 +1,5 @@
 import type { MissionToolEffect, MissionToolMetaTable } from '@ethosagent/types';
+import { normalizeGitRemotePath } from './git-remote';
 
 const NONE: MissionToolEffect = { effect: 'none' };
 const refuse = (code: string): MissionToolEffect => ({ effect: 'refuse', code });
@@ -46,6 +47,22 @@ const shellTool = (field: string, optional = false): MissionToolEffect => ({
     return 'refuse' in verdict ? verdict : { class: 'workspace', target: SHELL_TARGET };
   },
 });
+
+/**
+ * `git_push` (extensions/tools-missions) names its remote in `args.remote`. The target is
+ * `git:<normalized path>`; a remote that is not an absolute path (a URL, a relative path) keeps its
+ * raw spelling so the refusal logs what was asked, and it can never equal a normalized grant, so
+ * `grantCovers` answers `out_of_grant`. Enforcer: `gitCovers` (`act/grant-gate.ts`); pinned by
+ * `grant-git-remote.test.ts`. A non-string remote is refused `remote_unreadable`.
+ */
+export const GIT_PUSH_META: MissionToolEffect = {
+  effect: 'class',
+  classOf(args) {
+    const raw = args.remote;
+    if (typeof raw !== 'string') return { refuse: 'remote_unreadable' };
+    return { class: 'git_push', target: `git:${normalizeGitRemotePath(raw) ?? raw}` };
+  },
+};
 
 function table(entries: Record<string, MissionToolEffect>): MissionToolMetaTable {
   return entries;

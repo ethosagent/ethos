@@ -10,6 +10,7 @@ import type {
 } from '@ethosagent/types';
 import { IRREVERSIBLE_CLASSES } from '../charter';
 import type { MissionAudit } from '../tell/audit';
+import { normalizeGitRemotePath } from './git-remote';
 import type { MissionActGuard } from './guard';
 
 /**
@@ -94,10 +95,22 @@ function githubCovers(grant: MissionGrant, target: string, create: boolean): Gra
 }
 
 /**
+ * `git:<path>` names exactly the granted local bare repo. The granted remote is normalized
+ * (`normalizeGitRemotePath`); the target is compared as given, so the caller must have normalized
+ * it. A grant that is not an absolute path (a URL such as `https://github.com/...`, `~/x`) covers
+ * nothing, and neither does a target that is not already in normal form.
+ */
+function gitCovers(grant: MissionGrant, target: string): boolean {
+  if (grant.git === undefined) return false;
+  const granted = normalizeGitRemotePath(grant.git.remote);
+  return granted !== null && target === `git:${granted}`;
+}
+
+/**
  * Is `action` inside `grant` at `level`? Pure. Codes: `above_level` (class not allowed at this
  * level), `irreversible_not_granted` (class not named in `hardline_allowed`), `over_cap`,
- * `out_of_grant` (the target is not named). Git paths are compared exactly: the caller normalizes
- * them (Task 2.7).
+ * `out_of_grant` (the target is not named). A `git:` target is compared exactly with the normalized
+ * granted remote (`gitCovers`); the tool's meta (`GIT_PUSH_META`) normalizes the target.
  * Enforcer of "a mission tool call runs only inside the grant at its level"; pinned by
  * `mission-grant-gate.test.ts`, `mission-level-classes.test.ts`, `mission-irreversible.test.ts`.
  */
@@ -159,7 +172,7 @@ export function grantCovers(
     }
     case 'repo_create':
       if (action.target.startsWith('git:')) {
-        return grant.git?.create === true && action.target === `git:${grant.git.remote}`
+        return grant.git?.create === true && gitCovers(grant, action.target)
           ? OK
           : no('out_of_grant');
       }
@@ -169,9 +182,7 @@ export function grantCovers(
       // An `undo` of a deploy or service target (`deploy:*`, `service:*`) matches neither branch
       // below and is refused `out_of_grant`: fail closed until the undo path is built (Task 2.2/2.5).
       if (action.target.startsWith('git:')) {
-        return grant.git !== undefined && action.target === `git:${grant.git.remote}`
-          ? OK
-          : no('out_of_grant');
+        return gitCovers(grant, action.target) ? OK : no('out_of_grant');
       }
       return githubCovers(grant, action.target, false);
   }

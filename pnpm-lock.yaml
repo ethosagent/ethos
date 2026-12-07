@@ -2838,6 +2838,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
 
+  extensions/tools-missions:
+    dependencies:
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+
   extensions/tools-personality-design:
     dependencies:
       '@ethosagent/team-supervisor':

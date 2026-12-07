@@ -122,6 +122,7 @@
       "@ethosagent/tools-memory": ["./extensions/tools-memory/src"],
       "@ethosagent/tools-tier": ["./extensions/tools-tier/src"],
       "@ethosagent/tools-todo": ["./extensions/tools-todo/src"],
+      "@ethosagent/tools-missions": ["./extensions/tools-missions/src"],
       "@ethosagent/tools-interactive": ["./extensions/tools-interactive/src"],
       "@ethosagent/plugin-sdk": ["./packages/plugin-sdk/src"],
       "@ethosagent/plugin-sdk/tool-helpers": ["./packages/plugin-sdk/src/tool-helpers"],
