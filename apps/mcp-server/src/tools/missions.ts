@@ -1,0 +1,173 @@
+import type { MissionsClientPort } from '../missions-port';
+
+// MCP mission tools (plan missions Task 5.5): read, answer, pause, resume, undo. `mission_create`
+// returns a draft. `mission_widen` exists only to be refused.
+//
+// Guarantees and their enforcers:
+// - "A widen call is refused with `owner_surface_required` and reaches nothing": `callMissionTool`
+//   answers it before touching the port, and `MissionsClientPort` has no widen method. Pinned by
+//   `__tests__/missions-tools.test.ts` ("widen is refused").
+// - "Status text is `renderMissionStatus`'s": rows come from `MissionsClientPort`, whose host binds
+//   `missionStatusOf` (see ../missions-port.ts).
+
+export const OWNER_SURFACE_REQUIRED = 'owner_surface_required';
+
+const MISSION_ID = { type: 'string', description: 'The mission id' };
+
+export const missionToolDefs = [
+  {
+    name: 'mission_read',
+    description:
+      'Read missions. With mission_id: that mission and its open questions. Without: every mission, one status sentence each.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        mission_id: { type: 'string', description: 'The mission id (optional)' },
+        personality_id: { type: 'string', description: 'Only this personality (optional)' },
+      },
+    },
+  },
+  {
+    name: 'mission_answer',
+    description: 'Answer or skip one open mission question as the owner.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        question_id: { type: 'string' },
+        option: { type: 'string', description: 'An option number (0-based) or "skip"' },
+      },
+      required: ['question_id', 'option'],
+    },
+  },
+  {
+    name: 'mission_pause',
+    description: 'Pause a mission.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: { mission_id: MISSION_ID, reason: { type: 'string' } },
+      required: ['mission_id'],
+    },
+  },
+  {
+    name: 'mission_resume',
+    description: 'Resume a paused mission.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: { mission_id: MISSION_ID },
+      required: ['mission_id'],
+    },
+  },
+  {
+    name: 'mission_undo',
+    description: 'Undo one action the mission took.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: { action_id: { type: 'string' } },
+      required: ['action_id'],
+    },
+  },
+  {
+    name: 'mission_create',
+    description:
+      'Draft a mission from a charter (YAML). It is saved as a draft only; the owner confirms it on the web, in the terminal or on a card.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: { charter_yaml: { type: 'string', description: 'The whole charter, as YAML' } },
+      required: ['charter_yaml'],
+    },
+  },
+  {
+    name: 'mission_widen',
+    description:
+      'Not available here: widening what a mission may do is made on the web, in the terminal or by an owner tap.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: { mission_id: MISSION_ID },
+      required: ['mission_id'],
+    },
+  },
+] as const;
+
+export const MISSION_TOOL_NAMES: ReadonlySet<string> = new Set(missionToolDefs.map((d) => d.name));
+
+// A `type`, not an interface: the MCP SDK's handler result needs an index signature.
+export type ToolText = {
+  content: Array<{ type: 'text'; text: string }>;
+  isError?: true;
+};
+
+const ok = (value: unknown): ToolText => ({
+  content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+});
+const fail = (code: string, message: string): ToolText => ({
+  content: [{ type: 'text', text: `${code}: ${message}` }],
+  isError: true,
+});
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+
+export async function callMissionTool(
+  port: MissionsClientPort,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolText> {
+  if (name === 'mission_widen') {
+    return fail(
+      OWNER_SURFACE_REQUIRED,
+      'widening a mission is made on the web, in the terminal or by an owner tap, not from here',
+    );
+  }
+  const missionId = str(args.mission_id);
+  switch (name) {
+    case 'mission_read': {
+      if (missionId !== undefined) {
+        const m = await port.get(missionId);
+        return m === null
+          ? fail('mission_not_found', `mission "${missionId}" does not exist`)
+          : ok(m);
+      }
+      return ok(await port.list(str(args.personality_id)));
+    }
+    case 'mission_answer': {
+      const questionId = str(args.question_id);
+      const raw = args.option;
+      const option = raw === 'skip' ? 'skip' : Number(raw);
+      if (questionId === undefined || (option !== 'skip' && !Number.isInteger(option))) {
+        return fail('input_invalid', 'question_id and option (a number or "skip") are required');
+      }
+      const r = await port.answer(questionId, option);
+      return r.ok ? ok({ kind: r.kind }) : fail(r.code, r.message);
+    }
+    case 'mission_pause':
+    case 'mission_resume': {
+      if (missionId === undefined) return fail('input_invalid', 'mission_id is required');
+      const r =
+        name === 'mission_pause'
+          ? await port.pause(missionId, str(args.reason))
+          : await port.resume(missionId);
+      return r.ok ? ok({ id: missionId, state: r.state }) : fail(r.code, r.message);
+    }
+    case 'mission_undo': {
+      const actionId = str(args.action_id);
+      if (actionId === undefined) return fail('input_invalid', 'action_id is required');
+      const r = await port.undo(actionId);
+      return r.ok ? ok({ undone: actionId }) : fail(r.code, r.message);
+    }
+    case 'mission_create': {
+      const yaml = str(args.charter_yaml);
+      if (yaml === undefined || yaml.length > 20_000) {
+        return fail('input_invalid', 'charter_yaml must be YAML text up to 20000 characters');
+      }
+      const r = await port.createDraft(yaml);
+      return r.ok
+        ? ok({
+            id: r.id,
+            state: r.state,
+            note: 'Draft only. The owner confirms it before it starts.',
+          })
+        : fail(r.code, r.message);
+    }
+    default:
+      return fail('unknown_tool', name);
+  }
+}

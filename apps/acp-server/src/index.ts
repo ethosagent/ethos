@@ -16,6 +16,10 @@ import type { McpServerConfig, McpSessionView } from '@ethosagent/tools-mcp';
 import type { JobStore, Logger, SessionStore, TurnAudience } from '@ethosagent/types';
 import { answerSuffix } from '@ethosagent/types';
 import { type WebSocket, WebSocketServer } from 'ws';
+import { type AcpMissionsPort, handleMissionsRpc } from './missions';
+import { renderNotifyPrompt } from './notify-prompt';
+
+export type { AcpMissionsPort } from './missions';
 
 /** Maximum number of concurrent MCP session views. */
 const MAX_ACP_SESSIONS = 100;
@@ -167,6 +171,7 @@ export class AcpServer {
   private readonly teamId: string | undefined;
   private readonly notifyQueue: PendingNotifyQueue | undefined;
   private readonly logger: Logger;
+  private readonly missions: AcpMissionsPort | undefined;
 
   constructor(config: {
     runner: AgentRunner;
@@ -205,6 +210,8 @@ export class AcpServer {
      * a no-op logger. Never stdout: in stdio mode stdout IS the protocol.
      */
     logger?: Logger;
+    /** Absent → every `missions/*` method but `missions/widen` answers "not enabled". */
+    missions?: AcpMissionsPort;
   }) {
     this.runner = config.runner;
     this.session = config.session;
@@ -220,6 +227,7 @@ export class AcpServer {
     this.teamId = config.teamId;
     this.notifyQueue = config.notifyQueue;
     this.logger = config.logger ?? noopLogger;
+    this.missions = config.missions;
   }
 
   /**
@@ -470,6 +478,8 @@ export class AcpServer {
   private async handleHttpRpc(req: Request): Promise<object> {
     const id = req.id ?? null;
     try {
+      const mission = await handleMissionsRpc(this.missions, req.method, req.params);
+      if (mission !== null) return { jsonrpc: '2.0', id, ...mission };
       switch (req.method) {
         case 'initialize':
           return {
@@ -702,6 +712,12 @@ export class AcpServer {
       send({ jsonrpc: '2.0', method: '$/stream', params: { requestId: id, event } });
 
     try {
+      const mission = await handleMissionsRpc(this.missions, req.method, req.params);
+      if (mission !== null) {
+        if ('error' in mission) sendError(mission.error.code, mission.error.message);
+        else sendResult(mission.result);
+        return;
+      }
       switch (req.method) {
         case 'initialize':
           sendResult({
@@ -1130,22 +1146,4 @@ function readBody(req: IncomingMessage): Promise<string> {
  */
 function sanitizeJobLabel(label: unknown): string | undefined {
   return typeof label === 'string' && /^[a-z0-9-]{1,32}$/.test(label) ? label : undefined;
-}
-
-function renderNotifyPrompt(kind: string, ref?: string): string {
-  if (kind === 'kanban_comment') {
-    const target = ref ? `task ${ref}` : 'a task';
-    return [
-      `A human posted a new comment on kanban ${target}.`,
-      ref
-        ? `Read the latest discussion with kanban_show passing "${ref}".`
-        : 'Read the latest discussion with kanban_show.',
-      'Then respond or act on it — reconsider the approach, unblock, or continue the work as the comment directs.',
-    ].join(' ');
-  }
-  // Default + 'kanban' (assignment) — preserve existing generic prompt.
-  const parts = [`You have been notified: kind=${kind}`];
-  if (ref) parts.push(`ref=${ref}`);
-  parts.push('Use your tools to check the relevant state and act on this notification.');
-  return parts.join('. ');
 }

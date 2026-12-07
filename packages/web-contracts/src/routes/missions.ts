@@ -35,7 +35,8 @@ import {
 } from '../schemas';
 
 // ---------------------------------------------------------------------------
-// Missions (plan missions Task 1.9). Owner cookie + CSRF only: `missions` is not in SCOPE_MAP, so a
+// Missions (plan missions Task 1.9; 5.5 adds the `missions:read`/`missions:write` scopes for nine
+// methods, the rest stay cookie-only in SCOPE_MAP). Before 5.5: `missions` was not in SCOPE_MAP, so a
 // bearer API key gets 403 (middleware/dual-auth.ts), and every handler also refuses a session that
 // is not the owner's (apps/web-api/src/rpc/missions.ts). Pinned by
 // apps/web-api/src/__tests__/routes/missions-rpc.test.ts.

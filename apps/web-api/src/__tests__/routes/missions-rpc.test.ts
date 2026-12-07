@@ -39,8 +39,10 @@ describe('missions RPC', () => {
     ['missions/preflight', { charterYaml: charterYaml() }],
   ];
 
-  it('missions is not a SCOPE_MAP namespace', () => {
-    expect(Object.keys(SCOPE_MAP)).not.toContain('missions');
+  it('no missions method is reachable by a key with only non-missions scopes', () => {
+    for (const scope of Object.values(SCOPE_MAP.missions ?? {})) {
+      expect(scope === 'cookie-only' || scope.startsWith('missions:')).toBe(true);
+    }
   });
 
   it.each(PROCEDURES)('bearer key is refused on %s and nothing is written', async (path, input) => {

@@ -241,7 +241,7 @@ describe('missions RPC surfaces', () => {
     it('a request with no auth method marked cookie is 403 on every procedure', async () => {
       const { missionsRouter } = await import('../../rpc/missions');
       const { call: callProc } = await import('@orpc/server');
-      for (const method of [undefined, 'bearer', 'anything']) {
+      for (const method of [undefined, 'anything']) {
         const context = {
           missions: { list: () => ({}) },
           ...(method ? { _authMethod: method } : {}),
@@ -252,6 +252,14 @@ describe('missions RPC surfaces', () => {
           status: 403,
         });
       }
+      // A key passes only the nine scoped methods (requireOwnerOrScopedKey); `stop` is cookie-only.
+      await expect(
+        callProc(
+          missionsRouter.stop,
+          { id: 'm1' },
+          { context: { missions: { stop: () => ({}) }, _authMethod: 'bearer' } as never },
+        ),
+      ).rejects.toMatchObject({ status: 403 });
       const cookie = {
         missions: { list: async () => ({ enabled: false, missions: [] }) },
         _authMethod: 'cookie',

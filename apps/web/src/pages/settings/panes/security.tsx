@@ -573,6 +573,8 @@ const ALL_SCOPES: ApiKeyScope[] = [
   'events:subscribe',
   'metrics:read',
   'cron',
+  'missions:read',
+  'missions:write',
 ];
 
 /**

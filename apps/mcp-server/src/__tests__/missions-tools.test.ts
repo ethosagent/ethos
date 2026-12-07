@@ -1,0 +1,76 @@
+import { describe, expect, it, type Mock, vi } from 'vitest';
+import type { MissionsClientPort } from '../missions-port';
+import { callMissionTool, missionToolDefs, OWNER_SURFACE_REQUIRED } from '../tools/missions';
+
+// plan missions Task 5.5: the MCP rows. Enforcers: tools/missions.ts (`callMissionTool`).
+
+function fakePort(): { [K in keyof MissionsClientPort]: Mock<MissionsClientPort[K]> } {
+  return {
+    list: vi.fn<MissionsClientPort['list']>(async () => []),
+    get: vi.fn<MissionsClientPort['get']>(async () => null),
+    answer: vi.fn<MissionsClientPort['answer']>(async () => ({ ok: true, kind: 'answered' })),
+    pause: vi.fn<MissionsClientPort['pause']>(async () => ({ ok: true, state: 'paused' })),
+    resume: vi.fn<MissionsClientPort['resume']>(async () => ({ ok: true, state: 'active' })),
+    undo: vi.fn<MissionsClientPort['undo']>(async () => ({ ok: true })),
+    createDraft: vi.fn<MissionsClientPort['createDraft']>(async () => ({
+      ok: true,
+      id: 'm9',
+      state: 'draft',
+    })),
+  };
+}
+
+describe('MCP mission tools', () => {
+  it('widen is refused with owner_surface_required and reaches no port method', async () => {
+    const port = fakePort();
+    const out = await callMissionTool(port, 'mission_widen', { mission_id: 'm1' });
+    expect(out.isError).toBe(true);
+    expect(out.content[0]?.text.startsWith(`${OWNER_SURFACE_REQUIRED}:`)).toBe(true);
+    for (const fn of Object.values(port)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('create returns a draft and saves nothing else', async () => {
+    const port = fakePort();
+    const out = await callMissionTool(port, 'mission_create', { charter_yaml: 'id: m9' });
+    expect(out.content[0]?.text).toContain('"state": "draft"');
+    expect(port.createDraft).toHaveBeenCalledWith('id: m9');
+    expect(port.resume).not.toHaveBeenCalled();
+  });
+
+  it('answer, pause, resume and undo call the port', async () => {
+    const port = fakePort();
+    await callMissionTool(port, 'mission_answer', { question_id: 'q1', option: '1' });
+    await callMissionTool(port, 'mission_answer', { question_id: 'q2', option: 'skip' });
+    await callMissionTool(port, 'mission_pause', { mission_id: 'm1' });
+    await callMissionTool(port, 'mission_resume', { mission_id: 'm1' });
+    await callMissionTool(port, 'mission_undo', { action_id: 'a1' });
+    expect(port.answer.mock.calls).toEqual([
+      ['q1', 1],
+      ['q2', 'skip'],
+    ]);
+    expect(port.pause).toHaveBeenCalledWith('m1', undefined);
+    expect(port.resume).toHaveBeenCalledWith('m1');
+    expect(port.undo).toHaveBeenCalledWith('a1');
+  });
+
+  it('a port refusal is an error result with its code', async () => {
+    const port = fakePort();
+    port.undo.mockResolvedValue({ ok: false, code: 'already_undone', message: 'already undone' });
+    const out = await callMissionTool(port, 'mission_undo', { action_id: 'a1' });
+    expect(out.isError).toBe(true);
+    expect(out.content[0]?.text).toBe('already_undone: already undone');
+  });
+
+  it('no tool can widen: no def other than mission_widen mentions it, and it takes no confirm', () => {
+    const names = missionToolDefs.map((d) => d.name);
+    expect(names).toEqual([
+      'mission_read',
+      'mission_answer',
+      'mission_pause',
+      'mission_resume',
+      'mission_undo',
+      'mission_create',
+      'mission_widen',
+    ]);
+  });
+});

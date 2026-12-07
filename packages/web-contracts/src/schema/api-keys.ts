@@ -43,6 +43,10 @@ export const ApiKeyStaticScopeSchema = z.enum([
   'metrics:read',
   'cron',
   'node:host',
+  // plan missions Task 5.5: read missions; answer, pause, resume, undo. Widen and charterSave have
+  // no scope (SCOPE_MAP.missions in apps/web-api/src/middleware/dual-auth.ts marks them COOKIE_ONLY).
+  'missions:read',
+  'missions:write',
 ]);
 export type ApiKeyStaticScope = z.infer<typeof ApiKeyStaticScopeSchema>;
 

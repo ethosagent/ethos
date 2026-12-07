@@ -16,6 +16,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { type McpHttpHandle, serveMcpHttp } from './http-session';
 import type { McpLogger } from './logger';
+import type { MissionsClientPort } from './missions-port';
 import { getPromptMessages, PROMPTS } from './prompts';
 import { listResources, type ResourceDeps, readResource } from './resources';
 import { askPersonality, askPersonalityToolDef } from './tools/ask-personality';
@@ -23,6 +24,7 @@ import { getMessages, getMessagesToolDef } from './tools/get-messages';
 import { getSession, getSessionToolDef } from './tools/get-session';
 import { listPersonalities, listPersonalitiesToolDef } from './tools/list-personalities';
 import { listSessions, listSessionsToolDef } from './tools/list-sessions';
+import { callMissionTool, MISSION_TOOL_NAMES, missionToolDefs } from './tools/missions';
 import { readMemory, readMemoryToolDef } from './tools/read-memory';
 import { searchMemory, searchMemoryToolDef } from './tools/search-memory';
 import { searchSessions, searchSessionsToolDef } from './tools/search-sessions';
@@ -39,6 +41,8 @@ export interface EthosMcpServerConfig {
   /** Absent → the memory tools and memory resources are not exposed. */
   memoryProvider?: MemoryProvider;
   enableMemoryWrite?: boolean;
+  /** Absent → no mission tools are exposed (plan missions Task 5.5). */
+  missions?: MissionsClientPort;
 }
 
 export class EthosMcpServer {
@@ -112,7 +116,9 @@ export class EthosMcpServer {
   }
 
   private _registerHandlers(server: Server): void {
-    const { loop, dataDir, logger, sessionStore, memoryProvider, enableMemoryWrite } = this._config;
+    const { loop, dataDir, logger, sessionStore, memoryProvider, enableMemoryWrite, missions } =
+      this._config;
+    const missionToolList = missions ? missionToolDefs : [];
 
     const sessionToolDefs = sessionStore
       ? [listSessionsToolDef, getSessionToolDef, getMessagesToolDef, searchSessionsToolDef]
@@ -128,6 +134,7 @@ export class EthosMcpServer {
         listPersonalitiesToolDef,
         ...sessionToolDefs,
         ...memoryToolDefs,
+        ...missionToolList,
       ],
     }));
 
@@ -138,6 +145,10 @@ export class EthosMcpServer {
       logger.info('tool_call', { name, args: safeArgs });
 
       try {
+        if (missions && MISSION_TOOL_NAMES.has(name)) {
+          return await callMissionTool(missions, name, args ?? {});
+        }
+
         if (name === 'ask_personality') {
           const result = await askPersonality(loop, {
             personality_id: safeArgs.personality_id ?? '',

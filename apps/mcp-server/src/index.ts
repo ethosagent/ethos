@@ -24,6 +24,14 @@ export { serveMcpHttp } from './http-session';
 export type { LogLevel, McpLogger } from './logger';
 export { logger } from './logger';
 export { personalityMemoryContext } from './memory-scope';
+export type {
+  MissionPortResult,
+  MissionQuestionRow,
+  MissionRow,
+  MissionsClientPort,
+  MissionsClientPortDeps,
+} from './missions-port';
+export { createMissionsClientPort } from './missions-port';
 export type { McpPrompt } from './prompts';
 export { getPromptMessages, PROMPTS } from './prompts';
 export type { McpResource, ResourceDeps } from './resources';
