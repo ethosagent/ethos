@@ -157,7 +157,13 @@ export const endsOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice
 
 export const charterYaml = (
   id: string,
-  o: { level?: number; grant?: string; personality?: string; think?: boolean } = {},
+  o: {
+    level?: number;
+    grant?: string;
+    personality?: string;
+    think?: boolean;
+    codingAgent?: string;
+  } = {},
 ): string =>
   [
     `id: ${id}`,
@@ -171,13 +177,13 @@ export const charterYaml = (
     '    done_when: it works',
     ...(o.think === true ? ['initiatives: [scan]'] : []),
     `grant: ${o.grant ?? '{ spend: { usd_per_day: 10 } }'}`,
-    'workspace: { provider: e2b }',
+    `workspace: { provider: e2b${o.codingAgent === undefined ? '' : `, coding_agent: ${o.codingAgent}`} }`,
     `stop: { ends_on: ${endsOn} }`,
     '',
   ].join('\n');
 
 /** One brief Gate 2 can adopt: the recommended option names nothing outside the sandbox. */
-export function seedBrief(lazy: LazyInitiativeStore): void {
+export function seedBrief(lazy: LazyInitiativeStore, option = 'Add a streak counter'): void {
   lazy.store.upsertInitiative({
     id: 'scan',
     personalityId: 'engineer',
@@ -197,8 +203,8 @@ export function seedBrief(lazy: LazyInitiativeStore): void {
   });
   lazy.store.submitBrief({
     explorationId: e.id,
-    bodyMd: '# Brief\n\n## Options\n\n- Add a streak counter\n- Send a weekly recap\n',
-    recommendedOption: 'Add a streak counter',
+    bodyMd: `# Brief\n\n## Options\n\n- ${option}\n- Send a weekly recap\n`,
+    recommendedOption: option,
     partial: false,
   });
   lazy.store.transitionExploration(e.id, 'exploring', 'test');
