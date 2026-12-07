@@ -9,6 +9,8 @@ import {
   MissionsGetOutputSchema,
   MissionsIdeaDecideInputSchema,
   MissionsIdeaDecideOutputSchema,
+  MissionsLevelInputSchema,
+  MissionsLevelOutputSchema,
   MissionsListInputSchema,
   MissionsListOutputSchema,
   MissionsPauseInputSchema,
@@ -26,6 +28,8 @@ import {
   MissionsStopInputSchema,
   MissionsTimelineInputSchema,
   MissionsTimelineOutputSchema,
+  MissionsUndoInputSchema,
+  MissionsUndoOutputSchema,
 } from '../schemas';
 
 // ---------------------------------------------------------------------------
@@ -54,4 +58,7 @@ export const missions = {
   answerQuestion: oc
     .input(MissionsAnswerQuestionInputSchema)
     .output(MissionsAnswerQuestionOutputSchema),
+  undo: oc.input(MissionsUndoInputSchema).output(MissionsUndoOutputSchema),
+  promote: oc.input(MissionsLevelInputSchema).output(MissionsLevelOutputSchema),
+  demote: oc.input(MissionsLevelInputSchema).output(MissionsLevelOutputSchema),
 };

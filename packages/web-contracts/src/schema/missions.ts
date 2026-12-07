@@ -133,6 +133,21 @@ export const MissionReportRowSchema = z.object({
 });
 export type MissionReportRow = z.infer<typeof MissionReportRowSchema>;
 
+/**
+ * One ledger action as the Actions tab shows it (newest first, at most `ACTIONS_ON_DETAIL`).
+ * `undoable` is the server's answer: reversible, `done`, not itself an undo. Undo is `missions.undo`.
+ */
+export const MissionActionRowSchema = z.object({
+  id: z.string(),
+  class: z.string(),
+  target: z.string(),
+  state: z.enum(['intent', 'done', 'failed', 'undone', 'undo_failed', 'unresolved']),
+  parentActionId: z.string().nullable(),
+  undoable: z.boolean(),
+  createdAt: z.string(),
+});
+export type MissionActionRow = z.infer<typeof MissionActionRowSchema>;
+
 export const MissionsGetInputSchema = z.object({ id: z.string().min(1) }).strict();
 export const MissionsGetOutputSchema = z.object({
   mission: MissionSummarySchema,
@@ -152,6 +167,13 @@ export const MissionsGetOutputSchema = z.object({
   ideas: z.array(MissionIdeaSchema),
   /** The newest 20 reports of this mission, newest first, any channel and state. */
   reports: z.array(MissionReportRowSchema),
+  /** The newest 100 ledger actions of this mission, newest first. */
+  actions: z.array(MissionActionRowSchema),
+  /**
+   * The charter file's own level (null when the file is missing or invalid). A row below it was
+   * demoted; `missions.promote` raises the row back, one step, and never above this.
+   */
+  charterLevel: MissionLevelSchema.nullable(),
 });
 
 export const MissionsTimelineInputSchema = z
@@ -220,6 +242,29 @@ export const MissionsPauseInputSchema = z
   .object({ id: z.string().min(1), reason: z.string().min(1).max(500).optional() })
   .strict();
 export const MissionsResumeInputSchema = z.object({ id: z.string().min(1) }).strict();
+/**
+ * Undo one ledger action as the owner (`MissionsRuntime.undoAction`, actor `web:admin`). The answer
+ * is the new `undo` row. 409 `CONFLICT` with `data.reason`: `irreversible`, `already_undone`,
+ * `not_done`, `undo_failed`, `guard_refused`; 404 for an unknown action.
+ */
+export const MissionsUndoInputSchema = z.object({ actionId: z.string().min(1) }).strict();
+export const MissionsUndoOutputSchema = z.object({
+  action: z.object({
+    id: z.string(),
+    class: z.string(),
+    parentActionId: z.string().nullable(),
+    state: MissionActionRowSchema.shape.state,
+  }),
+});
+/**
+ * Move the level one step as the owner (`moveMissionLevel`). 409 `CONFLICT` with `data.reason`:
+ * `level_minimum`, `level_unavailable` (above what this release runs), `level_above_charter`
+ * (the charter file asks for no more: edit the charter), `level_above_ceiling`.
+ */
+export const MissionsLevelInputSchema = z.object({ id: z.string().min(1) }).strict();
+export const MissionsLevelOutputSchema = z.object({
+  mission: z.object({ id: z.string(), level: MissionLevelSchema, from: MissionLevelSchema }),
+});
 /**
  * Confirm a draft: `expectedCharterSha256` is the row's `charterSha256` from `missions.get`, so the
  * owner starts the charter they read. Another value is 409 `charter_conflict`.
@@ -477,4 +522,7 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'idea',
   'questions',
   'answer',
+  'undo',
+  'promote',
+  'demote',
 ];

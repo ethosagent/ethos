@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ActionsPanel } from '../components/missions/ActionsPanel';
 import { CharterEditor } from '../components/missions/CharterEditor';
 import { QuestionsPanel } from '../components/missions/QuestionsPanel';
 import { StopConfirm } from '../components/missions/StopConfirm';
@@ -9,6 +10,8 @@ import {
   useAnswerQuestion,
   useIdeaDecide,
   useMissionControl,
+  useMoveLevel,
+  useUndoAction,
 } from '../features/missions/api/mutations';
 import {
   useMissionDetail,
@@ -21,13 +24,19 @@ import { ACTIVATE_RELOAD_TEXT, missionErrorText } from '../features/missions/con
 import { eventSentence } from '../features/missions/event-sentence';
 import { primaryAction, primaryVerbAttr } from '../features/missions/primary-action';
 
-type Tab = 'ideas' | 'reports' | 'timeline' | 'charter';
+type Tab = 'ideas' | 'reports' | 'actions' | 'timeline' | 'charter';
 const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
   { key: 'ideas', label: 'Ideas' },
   { key: 'reports', label: 'Reports' },
+  { key: 'actions', label: 'Actions' },
   { key: 'timeline', label: 'Timeline' },
   { key: 'charter', label: 'Charter' },
 ];
+
+/** `?tab=actions` opens that tab (a link from a chat card or a report lands there). */
+function tabOf(raw: string | null): Tab {
+  return TABS.find((t) => t.key === raw)?.key ?? 'ideas';
+}
 
 /** Saves what this page shows as one JSON file: the web counterpart of `ethos missions export`. */
 function downloadJson(name: string, doc: unknown): void {
@@ -52,7 +61,10 @@ export function MissionDetail() {
   const decide = useIdeaDecide();
   const questions = useMissionQuestions(id);
   const answer = useAnswerQuestion();
-  const [tab, setTab] = useState<Tab>('ideas');
+  const undo = useUndoAction();
+  const level = useMoveLevel();
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(tabOf(params.get('tab')));
   const [confirmingStop, setConfirmingStop] = useState(false);
 
   if (detail.isLoading) return <LoadingState label="Loading mission…" />;
@@ -68,6 +80,8 @@ export function MissionDetail() {
     runsOn,
     ideas,
     reports,
+    actions,
+    charterLevel,
     charter,
     charterYaml,
     charterSha256,
@@ -78,7 +92,15 @@ export function MissionDetail() {
     control.pause.error ??
     control.resume.error ??
     control.stop.error ??
+    level.promote.error ??
+    level.demote.error ??
     decide.error;
+  const moveable =
+    mission.state === 'draft' || mission.state === 'active' || mission.state === 'paused';
+  // Demote while the row is above 0. Promote only back up to the charter's own level: more than that
+  // is a charter edit (the Charter tab), and the server refuses it the same way.
+  const canDemote = moveable && mission.level > 0;
+  const canPromote = moveable && charterLevel !== null && mission.level < charterLevel;
   const events = timeline.data?.events ?? [];
   const name = mission.personalityName ?? mission.personalityId;
   const primary =
@@ -238,6 +260,26 @@ export function MissionDetail() {
         >
           Export
         </button>
+        {canPromote ? (
+          <button
+            type="button"
+            data-mission-verb="promote"
+            disabled={level.promote.isPending}
+            onClick={() => level.promote.mutate({ id })}
+          >
+            Promote
+          </button>
+        ) : null}
+        {canDemote ? (
+          <button
+            type="button"
+            data-mission-verb="demote"
+            disabled={level.demote.isPending}
+            onClick={() => level.demote.mutate({ id })}
+          >
+            Demote
+          </button>
+        ) : null}
       </div>
       {confirmingStop ? (
         <StopConfirm
@@ -313,6 +355,14 @@ export function MissionDetail() {
             </details>
           ))}
         </div>
+      ) : null}
+      {tab === 'actions' ? (
+        <ActionsPanel
+          actions={actions}
+          pending={undo.isPending}
+          error={undo.error ? missionErrorText(undo.error, ACTIVATE_RELOAD_TEXT) : null}
+          onUndo={(actionId) => undo.mutate({ actionId })}
+        />
       ) : null}
       {tab === 'timeline' ? (
         <div className="mission-rows" data-mission-panel="timeline">

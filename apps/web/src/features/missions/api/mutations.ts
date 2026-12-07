@@ -62,6 +62,31 @@ export function useAnswerQuestion() {
   });
 }
 
+/** Undo one ledger action (`missions.undo`); every missions read is stale after, a refusal is a 409. */
+export function useUndoAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { actionId: string }) => rpc.missions.undo(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}
+
+/** Promote or demote one step (`missions.promote`, `missions.demote`). */
+export function useMoveLevel() {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: missionsKeys.all() });
+  return {
+    promote: useMutation({
+      mutationFn: (input: { id: string }) => rpc.missions.promote(input),
+      onSuccess: done,
+    }),
+    demote: useMutation({
+      mutationFn: (input: { id: string }) => rpc.missions.demote(input),
+      onSuccess: done,
+    }),
+  };
+}
+
 /** Adopt or reject one proposed idea (`ethos missions idea`); every missions read is stale after. */
 export function useIdeaDecide() {
   const qc = useQueryClient();

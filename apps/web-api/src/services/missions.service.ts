@@ -15,6 +15,7 @@ import {
   MissionsGetOutputSchema,
   type MissionsIdeaDecideInputSchema,
   MissionsIdeaDecideOutputSchema,
+  MissionsLevelOutputSchema,
   type MissionsListInputSchema,
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
@@ -27,6 +28,7 @@ import {
   MissionsStateChangeOutputSchema,
   type MissionsTimelineInputSchema,
   MissionsTimelineOutputSchema,
+  MissionsUndoOutputSchema,
 } from '@ethosagent/web-contracts';
 import {
   createMissionEnvironment,
@@ -39,6 +41,7 @@ import {
   MODE_LABELS,
   missionErrorOf,
   missionStatusOf,
+  moveMissionLevel,
   parseCharter,
   readMissionCharterFile,
   readMissionsSettings,
@@ -46,6 +49,7 @@ import {
   resolveMissionRuntime,
   runMissionPreflight,
   saveMissionsSettings,
+  undoRefusal,
 } from '@ethosagent/wiring';
 import { ORPCError } from '@orpc/server';
 import type { z } from 'zod';
@@ -88,6 +92,9 @@ export const DEFAULT_TIMELINE_LIMIT = 200;
 /** Reports `missions.get` carries: the newest N of the mission. */
 export const REPORTS_ON_DETAIL = 20;
 
+/** Ledger actions `missions.get` carries: the newest N of the mission. */
+export const ACTIONS_ON_DETAIL = 100;
+
 const notFound = (id: string): ORPCError<'NOT_FOUND', undefined> =>
   new ORPCError('NOT_FOUND', { status: 404, message: `mission "${id}" does not exist` });
 
@@ -128,6 +135,10 @@ function refusal(code: string, message: string, extra?: Record<string, unknown>)
     case 'max_concurrent_reached':
     case 'missions_disabled':
     case 'missions_disposed':
+    case 'level_minimum':
+    case 'level_unavailable':
+    case 'level_above_charter':
+    case 'level_above_ceiling':
       throw new ORPCError('CONFLICT', {
         status: 409,
         message: `${code}: ${message}`,
@@ -245,6 +256,27 @@ export class MissionsService {
         deliveryRef: r.deliveryRef,
         attempts: r.attempts,
       })),
+      actions: view
+        .listActions(m.id)
+        .sort((a, b) =>
+          a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1,
+        )
+        .slice(0, ACTIONS_ON_DETAIL)
+        .map((a) => ({
+          id: a.id,
+          class: a.actionClass,
+          target: a.target,
+          state: a.state,
+          parentActionId: a.parentActionId,
+          // The ledger's own test (`MissionActionLedger.undo`); the button is a hint, the ledger decides.
+          undoable:
+            a.state === 'done' &&
+            a.reversible &&
+            a.undoRecipeJson !== null &&
+            a.actionClass !== 'undo',
+          createdAt: a.createdAt,
+        })),
+      charterLevel: file?.charter?.level ?? null,
     });
   }
 
@@ -387,6 +419,53 @@ export class MissionsService {
         pausedReason: moved.pausedReason,
         stopReason: moved.stopReason,
       },
+    });
+  }
+
+  /**
+   * Reverts one ledger action as `web:admin` through the one undo path (`MissionsRuntime.undoAction`
+   * -> `MissionActionLedger.undo`). A refusal is the ledger's code worded by `undoRefusal`:
+   * 409 `CONFLICT` with `data.reason` (`irreversible`, `already_undone`, ...), 404 or 403.
+   */
+  async undo(actionId: string): Promise<Out<typeof MissionsUndoOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    let r: Awaited<ReturnType<MissionsRuntime['undoAction']>>;
+    try {
+      r = await runtime.undoAction(actionId, WEB_ADMIN_ACTOR);
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      return refusal(coded.code, coded.message);
+    }
+    if (r === null) throw busy();
+    if (!r.ok) {
+      const why = undoRefusal(r.code);
+      const status = why.kind === 'conflict' ? 409 : why.kind === 'forbidden' ? 403 : 404;
+      const code =
+        why.kind === 'conflict' ? 'CONFLICT' : why.kind === 'forbidden' ? 'FORBIDDEN' : 'NOT_FOUND';
+      throw new ORPCError(code, { status, message: why.message, data: { reason: why.reason } });
+    }
+    return MissionsUndoOutputSchema.parse({ action: r.action });
+  }
+
+  /** Raises or lowers the level one step as `web:admin` (`moveMissionLevel`). */
+  async moveLevel(
+    id: string,
+    direction: 'promote' | 'demote',
+  ): Promise<Out<typeof MissionsLevelOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    const moved = await moveMissionLevel(
+      { runtime, storage: this.opts.storage, dataDir: this.opts.dataDir },
+      id,
+      direction,
+      WEB_ADMIN_ACTOR,
+    );
+    if (!moved.ok) {
+      if (moved.code === 'mission_not_found') throw notFound(id);
+      return refusal(moved.code, moved.message);
+    }
+    return MissionsLevelOutputSchema.parse({
+      mission: { id: moved.id, level: moved.to, from: moved.from },
     });
   }
 

@@ -106,6 +106,18 @@ function seeded(): QueryClient {
         attempts: 1,
       },
     ],
+    actions: [
+      {
+        id: 'a1',
+        class: 'pr_open',
+        target: 'o/r#1',
+        state: 'done',
+        parentActionId: null,
+        undoable: true,
+        createdAt: '2026-12-06T09:00:00.000Z',
+      },
+    ],
+    charterLevel: 0,
   });
   qc.setQueryData(missionsKeys.timeline('m1'), { events: [] });
   return qc;
@@ -119,12 +131,12 @@ function render(qc: QueryClient, node: ReturnType<typeof createElement>): string
 
 const missionsPage = (qc = seeded()) =>
   render(qc, createElement(MemoryRouter, null, createElement(Missions)));
-const detailPage = (qc = seeded()) =>
+const detailPage = (qc = seeded(), entry = '/missions/m1') =>
   render(
     qc,
     createElement(
       MemoryRouter,
-      { initialEntries: ['/missions/m1'] },
+      { initialEntries: [entry] },
       createElement(
         Routes,
         null,
@@ -175,6 +187,26 @@ function questionDetailPage(): string {
     ],
     fyis: [],
   });
+  return detailPage(qc);
+}
+/** The Actions tab (`?tab=actions`) with one reversible action: Undo shows. */
+const actionsDetailPage = () => detailPage(seeded(), '/missions/m1?tab=actions');
+/** The mission at level 1 under a level 1 charter: Demote shows. */
+function demotableDetailPage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    ...detail,
+    mission: { ...SUMMARY, level: 1 },
+    charterLevel: 1,
+  });
+  return detailPage(qc);
+}
+/** Demoted below its level 1 charter: Promote shows (Demote does not, at 0). */
+function promotableDetailPage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), { ...detail, charterLevel: 1 });
   return detailPage(qc);
 }
 /** Paused by the engine because the charter file was edited by hand. */
@@ -245,12 +277,25 @@ describe('missions parity: CLI verbs', () => {
       draftDetailPage(),
       pausedDetailPage(),
       questionDetailPage(),
+      actionsDetailPage(),
+      demotableDetailPage(),
+      promotableDetailPage(),
       editor(),
       settingsPane(),
     ].join('\n');
     for (const verb of MISSION_CLI_VERBS) {
       expect(html, `no web control for verb ${verb}`).toContain(`data-mission-verb="${verb}"`);
     }
+  });
+
+  it('undo, promote and demote show only where they can apply', () => {
+    expect(actionsDetailPage()).toContain('data-action-undo="a1"');
+    expect(detailPage()).not.toContain('data-mission-verb="undo"');
+    expect(demotableDetailPage()).toContain('data-mission-verb="demote"');
+    expect(demotableDetailPage()).not.toContain('data-mission-verb="promote"');
+    expect(promotableDetailPage()).toContain('data-mission-verb="promote"');
+    expect(promotableDetailPage()).not.toContain('data-mission-verb="demote"');
+    expect(detailPage()).not.toContain('data-mission-verb="promote"');
   });
 
   it('pause shows for an active mission and resume for a paused one', () => {

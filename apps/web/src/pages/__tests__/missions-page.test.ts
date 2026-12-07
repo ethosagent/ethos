@@ -81,6 +81,8 @@ function client(missions: unknown[]): QueryClient {
     },
     ideas: [],
     reports: [],
+    actions: [],
+    charterLevel: 0,
   });
   qc.setQueryData(missionsKeys.timeline('m1'), {
     events: [

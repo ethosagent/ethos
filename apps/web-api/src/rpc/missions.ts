@@ -81,4 +81,16 @@ export const missionsRouter = {
     requireAdminSession(context);
     return context.missions.answerQuestion(input);
   }),
+  undo: os.missions.undo.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.undo(input.actionId);
+  }),
+  promote: os.missions.promote.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.moveLevel(input.id, 'promote');
+  }),
+  demote: os.missions.demote.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.moveLevel(input.id, 'demote');
+  }),
 };
