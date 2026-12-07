@@ -39,9 +39,10 @@ export const refuseMissionFetch =
  *
  * - The exemption list is the charter's `grant.network.allow` as `MissionActGuard.check` returns
  *   it: only while the mission may act (enabled, active, unexpired, the file's SHA-256 equal to the
- *   row's). Any refusal of the guard means no exemption, and the fetch runs under the plain
- *   `safeFetch` floor. A charter edited outside `MissionCharterService.save` therefore grants no
- *   port (`MissionCharterService.load`).
+ *   row's). Any refusal of the guard makes the bound fetch refuse EVERY request
+ *   (`mission_not_active`, `missionFetch`), public ones too: a paused, expired or disabled mission
+ *   does not reach the network at all. A charter edited outside `MissionCharterService.save`
+ *   therefore grants no port and fetches nothing (`MissionCharterService.load`).
  * - A goal whose origin is `mission:<id>` but whose backlog item is missing or names another
  *   mission gets a fetch that refuses everything (`mission_unresolved`); it never falls back to
  *   the plain `safeFetch`, where a check's `allowPrivateNetwork` would apply.
@@ -51,8 +52,13 @@ export const refuseMissionFetch =
  * Limitation: the unresolved-goal refusal writes no mission event (there is no mission to file it under).
  */
 export function createMissionNetwork(d: MissionNetworkDeps): MissionNetwork {
-  const fetchFor = (missionId: string): BoundMissionFetch =>
-    bindMissionFetch({
+  // One binding per mission, kept so its audit coalescing window survives across calls (a check
+  // fetches on every poll). Bound by the number of missions.
+  const bound = new Map<string, BoundMissionFetch>();
+  const fetchFor = (missionId: string): BoundMissionFetch => {
+    const have = bound.get(missionId);
+    if (have) return have;
+    const made = bindMissionFetch({
       missionId,
       grant: async () => {
         const g = await d.built().guard.check(missionId);
@@ -62,6 +68,9 @@ export function createMissionNetwork(d: MissionNetworkDeps): MissionNetwork {
       },
       audit: { append: (e) => d.built().audit.append(e) },
     });
+    bound.set(missionId, made);
+    return made;
+  };
   return {
     fetchFor,
     httpFetchFor: (goal) => {

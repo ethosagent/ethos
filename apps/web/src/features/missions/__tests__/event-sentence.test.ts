@@ -18,6 +18,15 @@ describe('eventSentence', () => {
     expect(eventSentence(ev('report', 'mission:m1abc'), 'Coach')).toBe('Report sent');
   });
 
+  it('says in words what the network audit rows mean', () => {
+    expect(eventSentence(ev('network_exempt', 'mission:m1abc'), 'Coach')).toBe(
+      'Coach used a local port you allowed',
+    );
+    expect(eventSentence(ev('tool_blocked', 'mission:m1abc'), 'Coach')).toBe(
+      'Coach was stopped from an action',
+    );
+  });
+
   it('falls back to a generic sentence for unknown kinds and unreadable payloads', () => {
     expect(eventSentence(ev('tool_call', 'mission:m1abc'), 'Coach')).toBe('Coach made a change');
     expect(eventSentence(ev('state_changed', 'system', 'not json'), 'Coach')).toBe(

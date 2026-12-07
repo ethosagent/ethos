@@ -35,6 +35,7 @@ function setup(
   status = 'planning',
   locked = false,
   creatorDraft = false,
+  origin?: string,
 ) {
   const drafts: GoalCheckDraft[] = [];
   const saveDraft = (input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft => {
@@ -51,7 +52,7 @@ function setup(
         : (drafts[drafts.length - 1] ?? null),
   } as unknown as GoalVerificationStore;
   const goals = {
-    get: (id: string) => (id === 'g1' ? { id, status } : null),
+    get: (id: string) => (id === 'g1' ? { id, status, ...(origin ? { origin } : {}) } : null),
   } as unknown as GoalStore;
   const deps: ProposeChecksDeps = {
     verification,
@@ -192,6 +193,30 @@ describe('goal_propose_checks', () => {
       expect(res.error.split('\n').length).toBeLessThanOrEqual(22);
     }
     expect(drafts).toHaveLength(0);
+  });
+
+  it('refuses allowPrivateNetwork on a mission goal (mission_private_network_use_grant), allows it elsewhere', async () => {
+    const priv = {
+      checks: [
+        {
+          id: 'h',
+          kind: 'http',
+          description: 'local app is up',
+          method: 'GET',
+          url: 'http://localhost:3000/',
+          expectStatus: 200,
+          allowPrivateNetwork: true,
+        },
+      ],
+      rubric: [],
+    };
+    const mission = setup('optional', 'planning', false, false, 'mission:m1');
+    const res = await mission.tool.execute(priv, ctx('goal:g1:plan'));
+    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
+    if (!res.ok) expect(res.error).toContain('mission_private_network_use_grant');
+    expect(mission.drafts).toHaveLength(0);
+    const plain = setup('optional', 'planning', false, false, 'cli');
+    expect((await plain.tool.execute(priv, ctx('goal:g1:plan'))).ok).toBe(true);
   });
 
   it('refuses notes over the length cap', async () => {

@@ -95,7 +95,7 @@ export {
   TEST_INFRA_GLOBS,
   TEST_INFRA_SEGMENTS,
 } from './test-infra';
-export { classifyTier, T2_TRIGGERS } from './tier';
+export { classifyTier, missionPrivateNetworkRefusal, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
 export { buildVerdict, levelFor } from './verdict';
 export type {

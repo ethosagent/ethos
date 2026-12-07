@@ -105,12 +105,27 @@ describe('createMissionNetwork', () => {
     ]);
   });
 
-  it('a mission the guard refuses has no exemption', async () => {
+  it('a mission the guard refuses fetches nothing, public hosts included', async () => {
     const port = await listen();
     const r = rig({ allow: [`127.0.0.1:${port}`], guard: { ok: false, code: 'mission_paused' } });
-    const res = await r.network.fetchFor('m1').safeFetch(`http://127.0.0.1:${port}/`, POLICY);
-    expect(res.ok).toBe(false);
-    expect(r.rows.map((x) => x.kind)).toEqual(['tool_blocked']);
+    for (const url of [`http://127.0.0.1:${port}/`, 'https://example.com/']) {
+      const res = await r.network.fetchFor('m1').safeFetch(url, POLICY);
+      expect(res.ok, url).toBe(false);
+    }
+    // One binding per mission, so the second refusal of the same code is coalesced only per target.
+    expect(r.rows.map((x) => [x.kind, x.payload.code])).toEqual([
+      ['tool_blocked', 'mission_not_active'],
+      ['tool_blocked', 'mission_not_active'],
+    ]);
+  });
+
+  it('reuses one binding per mission, so a polling check writes one network_exempt row', async () => {
+    const port = await listen();
+    const r = rig({ allow: [`127.0.0.1:${port}`] });
+    expect(r.network.fetchFor('m1')).toBe(r.network.fetchFor('m1'));
+    const fetchFn = r.network.httpFetchFor({ id: 'g1', origin: 'mission:m1' });
+    for (let i = 0; i < 5; i++) await fetchFn?.(`http://127.0.0.1:${port}/health`, POLICY);
+    expect(r.rows.filter((x) => x.kind === 'network_exempt')).toHaveLength(1);
   });
 
   it('a goal that is not a mission goal gets null (the plain safeFetch)', () => {

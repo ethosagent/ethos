@@ -61,6 +61,7 @@ function setup(opts?: {
   alreadyPassing?: string[];
   status?: Goal['status'];
   attempts?: number;
+  origin?: string;
 }) {
   const drafts: GoalCheckDraft[] =
     opts?.draft === null ? [] : [opts?.draft ?? draftOf(spec(STRONG))];
@@ -79,7 +80,14 @@ function setup(opts?: {
   };
   const svc = new GoalReviewWebService({
     store: {
-      get: (id) => (id === 'g1' ? { ...goal, status: opts?.status ?? 'awaiting_approval' } : null),
+      get: (id) =>
+        id === 'g1'
+          ? {
+              ...goal,
+              status: opts?.status ?? 'awaiting_approval',
+              ...(opts?.origin ? { origin: opts.origin } : {}),
+            }
+          : null,
       ...NO_READS,
       getAttempts: () => Array.from({ length: opts?.attempts ?? 0 }, () => ({}) as never),
       latestDraft: () => drafts.at(-1) ?? null,
@@ -293,6 +301,20 @@ describe('GoalReviewWebService.edit', () => {
       orpcCode: 'BAD_REQUEST',
     });
     expect(saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('refuses allowPrivateNetwork on a mission goal with mission_private_network_use_grant', async () => {
+    const { svc, saveDraft } = setup({ origin: 'mission:m1' });
+    await expect(
+      svc.edit({ id: 'g1', spec: spec({ ...HTTP, allowPrivateNetwork: true }) }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('mission_private_network_use_grant'),
+    });
+    expect(saveDraft).not.toHaveBeenCalled();
+    const plain = setup();
+    await plain.svc.edit({ id: 'g1', spec: spec({ ...HTTP, allowPrivateNetwork: true }) });
+    expect(plain.saveDraft).toHaveBeenCalled();
   });
 
   it('lists at most 5 issues of an invalid spec, joined by "; " (M9)', async () => {

@@ -8,14 +8,17 @@ import {
 } from '@ethosagent/safety-network';
 import type { MissionActor } from '@ethosagent/types';
 import { localHostPort } from '../charter';
-import type { MissionAudit } from '../tell/audit';
-import { appendToolBlocked } from './blocked-audit';
+import type { AppendEventInput } from '../tell/audit';
+import { type AuditSink, appendToolBlocked } from './blocked-audit';
 
 // Plan D22 / Task 3.0: the ONE function every mission fetch goes through. It adds nothing to the
 // SSRF guard and classifies no address itself: every hop is judged by `safeFetch` / `validateUrl`
 // (packages/safety/network/src/safe-fetch.ts). What it adds is (a) a per-port loopback exemption
-// read from the charter's `grant.network.allow`, (b) one `network_exempt` event per exempted
-// request, (c) one `tool_blocked` event per refusal.
+// read from the charter's `grant.network.allow`, (b) a `network_exempt` event per exempted
+// request, (c) a `tool_blocked` event per refusal. `missionFetch` writes each of them every time;
+// `bindMissionFetch` (what every caller uses) coalesces them to ONE `network_exempt` row per
+// (mission, entry, grant version) and ONE network `tool_blocked` row per (mission, code, target)
+// per hour (`COALESCE_WINDOW_MS`), because mission_events has no retention.
 
 /** The `tool` a refused mission fetch is recorded under (`tool_blocked`, `gate: 'network'`). */
 export const MISSION_FETCH_TOOL = 'mission_fetch';
@@ -28,6 +31,10 @@ const CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'cookie'];
 /** What an exempt hop connects to. `localhost` is never resolved for it. */
 const LOOPBACK = ['127.0.0.1', '::1'];
 const loopbackOnly = async (): Promise<string[]> => [...LOOPBACK];
+/** One audit row per key per window; see the header comment. */
+const COALESCE_WINDOW_MS = 60 * 60_000;
+/** Keys remembered per bound fetch; the least recently seen is dropped past this. */
+const COALESCE_MAX_KEYS = 256;
 
 export interface MissionNetworkGrant {
   /** The charter's `grant.network.allow`. */
@@ -40,10 +47,14 @@ export interface MissionFetchDeps {
   missionId: string;
   /**
    * The mission's network grant, read once per call so a grant change applies to the next fetch.
-   * `null` (or a throw) means no exemption: the call still runs, under the plain floor.
+   * `null` (or a throw) means the mission may not act (paused, expired, disabled, charter drifted):
+   * every request is refused (`mission_not_active`), public ones too. A mission that may act but
+   * grants no port returns `{ allow: [] }`.
    */
   grant(): Promise<MissionNetworkGrant | null>;
-  audit: Pick<MissionAudit, 'append'>;
+  audit: AuditSink;
+  /** Clock for the audit coalescing window (`bindMissionFetch`); defaults to `Date.now`. */
+  now?: () => number;
   /** The deployment's host allow and deny lists. `allow_private_urls` is not taken from anyone. */
   policy?: Pick<NetworkPolicy, 'allow' | 'deny'>;
   /** Test seam. A request issued through it is NOT pinned to the validated address (see `safeFetch`). */
@@ -79,9 +90,18 @@ export function localExemption(url: string, allow: readonly string[]): string | 
   return localHostPort(entry) && allow.includes(entry) ? entry : null;
 }
 
-/** The host as the caller wrote it (lower case, no userinfo, no port); `null` when the text has no `scheme://authority`. */
+/** The raw text between `scheme://` and the first `/`, `?` or `#`, or `undefined` when there is none. */
+function rawAuthority(raw: string): string | undefined {
+  return /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(raw)?.[1];
+}
+
+/**
+ * The host as the caller wrote it (lower case, no userinfo, no port); `null` when the text has no
+ * `scheme://authority`. The WHATWG parser ends an http(s) authority at `\` as well as `/`, so the
+ * written host does too (an authority that contains one is refused first: `isAmbiguousAuthority`).
+ */
 function writtenHost(raw: string): string | null {
-  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(raw)?.[1];
+  const authority = rawAuthority(raw)?.split('\\')[0];
   if (authority === undefined) return null;
   const host = authority.slice(authority.lastIndexOf('@') + 1).toLowerCase();
   if (host.startsWith('[')) return host.slice(0, host.indexOf(']') + 1);
@@ -89,14 +109,66 @@ function writtenHost(raw: string): string | null {
   return colon === -1 ? host : host.slice(0, colon);
 }
 
-/** Scheme, host and path only: userinfo and the query can carry a credential. */
+/** A `\`, tab, CR or LF in the authority: the parser reads the text differently from a regex (`\` ends the host, the others are dropped). */
+function isAmbiguousAuthority(raw: string): boolean {
+  const authority = rawAuthority(raw);
+  return authority !== undefined && /[\\\t\r\n]/.test(authority);
+}
+
+/**
+ * Origin and the first path segment only, then `/…` when more follows: userinfo, the query and a
+ * secret deeper in the path (`/hook/<secret>/x`) never reach mission_events.
+ */
 function auditUrl(url: string): string {
   try {
     const u = new URL(url);
-    return `${u.protocol}//${u.host}${u.pathname}`;
+    const [, first = '', ...rest] = u.pathname.split('/');
+    return `${u.protocol}//${u.host}/${first}${rest.length > 0 ? '/…' : ''}`;
   } catch {
     return '(unparseable url)';
   }
+}
+
+/** The key a row coalesces under, or `null` for a row that is always written. */
+function coalesceKey(e: AppendEventInput): string | null {
+  const p = e.payload as Record<string, unknown> | null;
+  if (typeof p !== 'object' || p === null) return null;
+  if (e.kind === 'network_exempt') return `${e.missionId}|exempt|${p.entry}|${p.grant_version}`;
+  if (e.kind === 'tool_blocked' && p.gate === 'network') {
+    return `${e.missionId}|blocked|${p.code}|${p.target}`;
+  }
+  return null;
+}
+
+/**
+ * Wraps `audit` so a coalescing key is written at most once per window. The window starts when a
+ * row was actually appended: an append that throws records nothing, so the next request tries
+ * again (and `missionFetch` stays fail-closed for `network_exempt`). Keys are bounded by
+ * `COALESCE_MAX_KEYS`, least recently seen first out. Pinned by `mission-network-coalesce.test.ts`.
+ */
+function coalesceAudit(audit: AuditSink, now: () => number): AuditSink {
+  const lastWritten = new Map<string, number>();
+  return {
+    append(e) {
+      const key = coalesceKey(e);
+      if (key === null) return audit.append(e);
+      const t = now();
+      const prev = lastWritten.get(key);
+      if (prev !== undefined && t - prev < COALESCE_WINDOW_MS) {
+        lastWritten.delete(key);
+        lastWritten.set(key, prev);
+        return undefined;
+      }
+      const out = audit.append(e);
+      lastWritten.delete(key);
+      lastWritten.set(key, t);
+      if (lastWritten.size > COALESCE_MAX_KEYS) {
+        const oldest = lastWritten.keys().next().value;
+        if (oldest !== undefined) lastWritten.delete(oldest);
+      }
+      return out;
+    },
+  };
 }
 
 function originOf(url: string): string | null {
@@ -129,7 +201,10 @@ function withoutCredentials(init: MissionFetchOptions['init']): MissionFetchOpti
  *   refused twice: no entry matches it, and the floor refuses it.
  * - DNS rebinding: `safeFetch`'s default path connects to the addresses it validated
  *   (`pinnedFetch`), with no second resolution. This function never passes `fetchImpl` unless the
- *   test seam is set.
+ *   test seam is set. Pinned by packages/safety/network/src/__tests__/safe-fetch.test.ts,
+ *   "safeFetch — connection pinning".
+ * - A mission that may not act (`grant()` null or throwing: paused, expired, disabled, charter
+ *   drifted) gets every request refused (`mission_not_active`), public ones too.
  * - Redirects: each `safeFetch` call is one request (`maxRedirects: 1`); a redirect comes back as
  *   `hop === 1` with the resolved target, which goes round this loop again: exemption, floor and
  *   audit are decided per hop, at most `MISSION_FETCH_MAX_HOPS` requests. A non-http(s) target is
@@ -138,7 +213,9 @@ function withoutCredentials(init: MissionFetchOptions['init']): MissionFetchOpti
  *   redirect from a public host to a declared port is refused like any other private target.
  * - An IPv4 host written in any form but canonical dotted decimal (decimal, octal, hex, short,
  *   percent-encoded, trailing dot) is refused here (`mission_fetch_encoded_ip`): the WHATWG parser
- *   would turn it into the address it encodes.
+ *   would turn it into the address it encodes. An authority holding `\`, tab, CR or LF is refused
+ *   (`mission_fetch_ambiguous_url`) before that check: the parser ends the host at `\` and drops
+ *   the others, so no regex can say what host it will read.
  * - Each exempt request appends `network_exempt` (url without query, entry, grant version, hop)
  *   BEFORE the request; if the append throws the request is not sent. Each refusal appends
  *   `tool_blocked` through `appendToolBlocked` (`gate: 'network'`).
@@ -172,6 +249,14 @@ export async function missionFetch(
   } catch {
     grant = null;
   }
+  if (grant === null) {
+    return refuse(
+      'mission_not_active',
+      'the mission may not act, so it may not fetch',
+      0,
+      initialUrl,
+    );
+  }
   const base: NetworkPolicy = {
     ...(deps.policy?.allow ? { allow: deps.policy.allow } : {}),
     ...(deps.policy?.deny ? { deny: deps.policy.deny } : {}),
@@ -189,6 +274,14 @@ export async function missionFetch(
     } catch {
       return refuse('mission_fetch_invalid_url', 'the URL does not parse', hop, url);
     }
+    if (isAmbiguousAuthority(url)) {
+      return refuse(
+        'mission_fetch_ambiguous_url',
+        'the URL authority holds a backslash or a control character',
+        hop,
+        url,
+      );
+    }
     if (isIP(parsed.hostname) === 4 && writtenHost(url) !== parsed.hostname) {
       return refuse(
         'mission_fetch_encoded_ip',
@@ -199,11 +292,11 @@ export async function missionFetch(
     }
 
     // Only a chain that has been on declared loopback ports from its first request stays exempt.
-    const entry: string | null = grant === null || !local ? null : localExemption(url, grant.allow);
+    const entry: string | null = local ? localExemption(url, grant.allow) : null;
     local = entry !== null;
     const policy: NetworkPolicy = { ...base, allow_private_urls: entry !== null };
     const resolveHost = entry !== null ? loopbackOnly : deps.resolveHost;
-    if (entry !== null && grant !== null) {
+    if (entry !== null) {
       // Judge the exempt hop first, so a hop the floor or the deny list refuses leaves no
       // `network_exempt` row. `safeFetch` below runs the same check again before it connects.
       const pre = await validateUrl(url, policy, loopbackOnly);
@@ -268,10 +361,16 @@ export interface BoundMissionFetch {
  * `SafeFetchOptions` only `init` and `maxRedirects` are read: its `policy` (so
  * `allow_private_urls`), `fetchImpl` and `resolveHost` are dropped, so a check that sets
  * `allowPrivateNetwork` gains nothing on a mission goal. `fetch` ignores `init.redirect` and takes
- * a string or a `URL`, not a `Request`. Pinned by `mission-network-allow.test.ts`,
- * "bindMissionFetch".
+ * a string or a `URL`, not a `Request`. The audit rows are coalesced per hour (`coalesceAudit`).
+ * Pinned by `mission-network-allow.test.ts`, "bindMissionFetch", and
+ * `mission-network-coalesce.test.ts`.
  */
-export function bindMissionFetch(deps: MissionFetchDeps): BoundMissionFetch {
+export function bindMissionFetch(unbound: MissionFetchDeps): BoundMissionFetch {
+  // One coalescer per binding, shared by both shapes: keep the binding alive to keep the window.
+  const deps: MissionFetchDeps = {
+    ...unbound,
+    audit: coalesceAudit(unbound.audit, unbound.now ?? Date.now),
+  };
   return {
     safeFetch: (url, o) =>
       missionFetch(url, deps, {

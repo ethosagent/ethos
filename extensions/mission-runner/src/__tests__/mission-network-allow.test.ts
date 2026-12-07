@@ -219,6 +219,69 @@ describe('missionFetch', () => {
     expect((await missionFetch('http://127.0.0.1:3000/', ok.deps)).ok).toBe(true);
   });
 
+  it('refuses a backslash, tab, CR or LF in the authority, so no spelling hides an encoded IP', async () => {
+    for (const url of [
+      'http://2130706433\\@127.0.0.1:3000/',
+      'http://2130706433\t@127.0.0.1:3000/',
+      'http://2130706433\r@127.0.0.1:3000/',
+      'http://2130706433\n@127.0.0.1:3000/',
+      'http://127.0.0.1:3000\\@evil.example/',
+      'http://127.0.0.1\n:3000/',
+      'http://localhost\\.evil.example:3000/',
+    ]) {
+      const r = rig({ allow: ['127.0.0.1:3000', 'localhost:3000'] });
+      const res = await missionFetch(url, r.deps);
+      expect(res.ok, JSON.stringify(url)).toBe(false);
+      expect(r.calls, JSON.stringify(url)).toEqual([]);
+      expect(r.kinds(), JSON.stringify(url)).toEqual(['tool_blocked']);
+      expect(r.rows[0]?.payload.code, JSON.stringify(url)).toBe('mission_fetch_ambiguous_url');
+    }
+  });
+
+  it('refuses every request of a mission the guard refuses (grant() null), public ones too', async () => {
+    const r = rig({ allow: null });
+    const res = await missionFetch('https://example.com/', r.deps);
+    expect(res.ok).toBe(false);
+    expect(r.calls).toEqual([]);
+    expect(r.rows[0]?.payload).toMatchObject({ code: 'mission_not_active', gate: 'network' });
+    // No exemption row, and a bound fetch refuses the same way.
+    await expect(bindMissionFetch(r.deps).fetch('https://example.com/')).rejects.toThrow(
+      /mission_fetch_refused/,
+    );
+    expect(r.calls).toEqual([]);
+  });
+
+  it('logs the origin and the first path segment only: a secret path never reaches the audit', async () => {
+    const r = rig({ allow: ['localhost:3000'] });
+    await missionFetch('http://localhost:3000/hook/s3cr3t-token/x?k=v', r.deps);
+    await missionFetch('http://localhost:22/hook/s3cr3t-token/x', r.deps);
+    const rowsText = JSON.stringify(r.rows);
+    expect(rowsText).not.toContain('s3cr3t-token');
+    expect(r.rows.map((x) => x.payload.url ?? x.payload.target)).toEqual([
+      'http://localhost:3000/hook/…',
+      'http://localhost:22/hook/…',
+    ]);
+  });
+
+  it('a declared port redirecting to another declared port is exempt on both, one row per entry', async () => {
+    const r = rig({
+      allow: ['localhost:3000', 'localhost:4000'],
+      respond: (url) =>
+        url.includes(':4000') ? new Response('b') : redirect('http://localhost:4000/'),
+    });
+    const res = await missionFetch('http://localhost:3000/', r.deps);
+    expect(res).toMatchObject({ ok: true, finalUrl: 'http://localhost:4000/' });
+    expect(r.rows.map((x) => x.payload.entry)).toEqual(['localhost:3000', 'localhost:4000']);
+  });
+
+  it('returns a 3xx with no Location as the response, not a refusal', async () => {
+    const r = rig({ respond: () => new Response(null, { status: 304 }) });
+    const res = await missionFetch('http://localhost:3000/', r.deps);
+    expect(res).toMatchObject({ ok: true, hops: 0 });
+    if (res.ok) expect(res.response.status).toBe(304);
+    expect(r.kinds()).toEqual(['network_exempt']);
+  });
+
   it('checks the resolved address: a name resolving to a private or metadata IP is refused', async () => {
     for (const address of ['10.0.0.5', '127.0.0.1', '169.254.169.254', '::1', 'fd00:ec2::254']) {
       const r = rig({ resolveHost: async () => ['93.184.216.34', address] });

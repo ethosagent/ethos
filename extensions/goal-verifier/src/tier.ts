@@ -47,6 +47,21 @@ function checkTier(check: ExecutableCheck): ApprovalTier {
   return 'T0';
 }
 
+/**
+ * Why a mission goal's check spec is refused when one of its checks sets `allowPrivateNetwork`, or
+ * `null`. A mission goal's `http` checks run through `missionFetch`, which ignores the flag and
+ * exempts only the ports in the charter's `grant.network.allow`, so the flag would only cost a T2
+ * approval and show "private network allowed" for nothing. Enforcers: `goal_propose_checks`
+ * (extensions/tools-goals/src/index.ts) and `GoalReviewWebService.edit`
+ * (apps/web-api/src/services/goal-review.service.ts); pinned by `propose-checks.test.ts` and
+ * `goal-review.service.test.ts`.
+ */
+export function missionPrivateNetworkRefusal(spec: VerifierSpec): string | null {
+  return spec.checks.some((c) => c.kind === 'http' && c.allowPrivateNetwork === true)
+    ? 'mission_private_network_use_grant: a mission goal cannot set allowPrivateNetwork; list the port in the charter grant.network.allow instead'
+    : null;
+}
+
 /** Decisions D4: tier is the maximum over the spec's checks (rubric-only specs are T0). */
 export function classifyTier(spec: VerifierSpec): ApprovalTier {
   let tier: ApprovalTier = 'T0';

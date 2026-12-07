@@ -6,6 +6,7 @@ import {
   checkStrength,
   classifyTier,
   formatSpecIssues,
+  missionPrivateNetworkRefusal,
   type SpecIssue,
   sha256Hex,
   validateCheckSpec,
@@ -560,6 +561,10 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           );
         }
         const { spec } = checked;
+        const noPrivate = goal.origin?.startsWith('mission:')
+          ? missionPrivateNetworkRefusal(spec)
+          : null;
+        if (noPrivate !== null) return errorResult(noPrivate, 'input_invalid');
         const saved = deps.verification.saveDraft({
           goalId,
           spec,

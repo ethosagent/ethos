@@ -1,6 +1,11 @@
 import type { MissionActor } from '@ethosagent/types';
-import type { MissionAudit } from '../tell/audit';
+import type { AppendEventInput } from '../tell/audit';
 import { clipText } from './text-limits';
+
+/** The one method of `MissionAudit` the gates call (what `appendToolBlocked` and `missionFetch` write through). */
+export interface AuditSink {
+  append(input: AppendEventInput): unknown;
+}
 
 /** Longest tool name or target the `tool_blocked` payload keeps (model-supplied text). */
 const AUDIT_FIELD_MAX = 200;
@@ -13,7 +18,7 @@ const clip = (s: string): string => clipText(s, AUDIT_FIELD_MAX);
  * stays refused, a lost row never turns into an allow.
  */
 export function appendToolBlocked(
-  audit: Pick<MissionAudit, 'append'>,
+  audit: AuditSink,
   missionId: string,
   gate: 'grant' | 'acp' | 'network',
   tool: string,

@@ -45,6 +45,8 @@ const KIND_SENTENCE: Readonly<Record<string, (who: string) => string>> = {
   level_changed: (who) => `${who} changed how far it may go`,
   mode_changed: (who) => `${who} changed how it decides`,
   grant_changed: (who) => `${who} changed what it can reach`,
+  network_exempt: (who) => `${who} used a local port you allowed`,
+  tool_blocked: (who) => `${who} was stopped from an action`,
 };
 
 /** "You" for the owner's surfaces, the personality for its own events, else a neutral name. */
