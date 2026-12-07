@@ -1,7 +1,9 @@
 // Review S5: `missions.maxConcurrent` is enforced where a mission becomes active: draft activation,
 // resume, the kill switch's resume and a charter save that resumes. Counted inside the move's transaction.
 
+import type { Constitution } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
+import { MissionRunner } from '../runner';
 import { charterDoc, OWNER, yamlOf } from './fixtures';
 import { realSetup, thrown } from './real-fixtures';
 
@@ -102,5 +104,35 @@ describe('missions.maxConcurrent', () => {
     expect(thrown(() => s.activate('m1', -1))).toMatch(/^invalid_column: maxActive/);
     expect(thrown(() => s.activate('m1', 1.5))).toMatch(/^invalid_column: maxActive/);
     expect(s.row('m1').state).toBe('draft');
+  });
+});
+
+// Review N3: the kill switch's resume that hits the ceiling is logged once per mission, not per tick.
+describe('kill-switch resume at the ceiling', () => {
+  it('reports max_concurrent_reached once per mission across ticks', async () => {
+    const s = await two();
+    s.activate('m1');
+    s.activate('m2');
+    let constitution: Constitution = { missions: { enabled: true, maxLevel: 4, maxConcurrent: 1 } };
+    const errors: string[] = [];
+    const runner = new MissionRunner({
+      store: s.view,
+      machine: s.machine,
+      audit: s.audit,
+      charters: s.service,
+      constitution: async () => constitution,
+      goals: { create: async () => ({ id: 'g' }) },
+      estimateUsd: () => 1,
+      onError: (_id, err) => errors.push(err instanceof Error ? err.message : String(err)),
+    });
+    constitution = { missions: { enabled: false } };
+    await runner.tick();
+    expect(s.row('m1').state).toBe('paused');
+    expect(s.row('m2').state).toBe('paused');
+    constitution = { missions: { enabled: true, maxLevel: 4, maxConcurrent: 1 } };
+    for (let i = 0; i < 3; i++) await runner.tick();
+    const active = ['m1', 'm2'].filter((id) => s.row(id).state === 'active');
+    expect(active).toHaveLength(1);
+    expect(errors.filter((e) => e.startsWith('max_concurrent_reached'))).toHaveLength(1);
   });
 });

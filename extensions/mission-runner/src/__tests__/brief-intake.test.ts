@@ -180,3 +180,22 @@ describe('brief intake', () => {
     });
   });
 });
+
+describe('brief intake with no briefs', () => {
+  it('returns an empty result without reading the timeline', () => {
+    const { deps, store } = setup([]);
+    let reads = 0;
+    const events = {
+      listEvents: (id: string) => {
+        reads++;
+        return store.listEvents(id);
+      },
+    };
+    expect(briefIntake('m1', { ...deps, events })).toEqual({
+      created: [],
+      noOptions: [],
+      duplicates: 0,
+    });
+    expect(reads).toBe(0);
+  });
+});

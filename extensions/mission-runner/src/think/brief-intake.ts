@@ -77,10 +77,12 @@ export function briefOptions(bodyMd: string): string[] {
  *   per brief, recognised by `refStore`/`refId` (`brief-intake.test.ts`, "no options").
  * - `recommendation` is the brief's raw `recommendedOption`; matching it to an option is left to the
  *   later bridge.
+ * With no briefs it returns before reading the timeline (`brief-intake.test.ts`, "no briefs").
  * Limitation: the dedupe scans the mission's events, so it is linear in the timeline.
  */
 export function briefIntake(missionId: string, deps: BriefIntakeDeps): BriefIntakeResult {
   const briefs = deps.briefs.listBriefsForMission(missionId);
+  if (briefs.length === 0) return { created: [], noOptions: [], duplicates: 0 };
   const byId = new Map(briefs.map((b) => [b.id, b]));
   const seen = new Set<string>();
   const noted = new Set<string>();

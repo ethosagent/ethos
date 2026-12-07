@@ -14,7 +14,9 @@ import { DATA_DIR, fakeProbes, OPEN_CONSTITUTION } from './fixtures';
 const CLOCK = new Date('2026-12-01T00:00:00Z');
 
 /** The whole stack over a real in-memory SQLite store; the service, runner and audit get the view. */
-export function realSetup(opts: { constitution?: Constitution } = {}) {
+export function realSetup(
+  opts: { constitution?: Constitution; now?: () => Date; timeZone?: () => string } = {},
+) {
   const constitution = opts.constitution ?? OPEN_CONSTITUTION;
   const store = new SQLiteMissionStore(':memory:');
   let n = 0;
@@ -32,7 +34,8 @@ export function realSetup(opts: { constitution?: Constitution } = {}) {
     constitution: async () => constitution,
     probes: fakeProbes(),
     defaultSandboxProvider: async () => 'e2b',
-    now: () => CLOCK,
+    now: opts.now ?? (() => CLOCK),
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     maxAvailableLevel: 4,
   });
   const runner = new MissionRunner({

@@ -61,6 +61,8 @@ export interface PreflightInput {
   defaultSandboxProvider?: string | undefined;
   /** Save-time clock for the `stop.ends_on` window; unset skips that check. */
   now?: Date | undefined;
+  /** Host zone for `stop.ends_on` when the charter has no `cadence.timezone`. */
+  timeZone?: string | undefined;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
   maxAvailableLevel?: number | undefined;
 }
@@ -203,6 +205,7 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
   const ceilings = checkCharterAgainstConstitution(charter, input.constitution, {
     defaultSandboxProvider: input.defaultSandboxProvider,
     now: input.now,
+    timeZone: input.timeZone,
     maxAvailableLevel: input.maxAvailableLevel,
   });
   if (ceilings.length > 0) {

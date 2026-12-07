@@ -85,6 +85,8 @@ export interface MissionCharterServiceDeps {
   newId?: () => string;
   /** Save-time clock for the `stop.ends_on` window. */
   now?: () => Date;
+  /** Host zone for `stop.ends_on` when the charter has no `cadence.timezone`; default: the process zone. */
+  timeZone?: () => string;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
   maxAvailableLevel?: number;
 }
@@ -178,6 +180,7 @@ export class MissionCharterService {
       environment: false,
       defaultSandboxProvider: await this.#deps.defaultSandboxProvider(),
       now: this.now(),
+      ...(this.#deps.timeZone ? { timeZone: this.#deps.timeZone() } : {}),
       maxAvailableLevel: this.#deps.maxAvailableLevel,
     });
     if (!pf.ok || pf.charter === undefined) {

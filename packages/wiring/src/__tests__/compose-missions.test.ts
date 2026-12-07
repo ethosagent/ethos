@@ -94,10 +94,10 @@ const charter = (id: string, initiatives: string[] = []): string =>
     '',
   ].join('\n');
 
-function seedInitiative(id: string): void {
+function seedInitiative(id: string, personalityId = 'engineer'): void {
   lazy.store.upsertInitiative({
     id,
-    personalityId: 'engineer',
+    personalityId,
     origin: 'human',
     parentId: null,
     state: 'active',
@@ -509,6 +509,22 @@ describe('link reconciliation', () => {
     });
   });
 
+  it('refuses to link an initiative of another personality (initiative_wrong_personality)', async () => {
+    setConstitution(ENABLED);
+    seedInitiative('ini-ok');
+    seedInitiative('ini-other', 'researcher');
+    const rt = build();
+    const res = await rt.save({
+      yaml: charter('habit', ['ini-ok', 'ini-other']),
+      actor: { id: 'cli' },
+    });
+    expect(res.ok && res.links.linked).toEqual(['ini-ok']);
+    expect(res.ok && res.links.refused).toEqual([
+      { initiativeId: 'ini-other', code: 'initiative_wrong_personality' },
+    ]);
+    expect(lazy.missionLinks.linkOf('ini-other')).toBeNull();
+  });
+
   it('a holder that is missing does not block a link', async () => {
     setConstitution(ENABLED);
     seedInitiative('ini-b');
@@ -848,6 +864,43 @@ describe('Think intake (review B1)', () => {
     expect(kinds().filter((k) => k === 'suggestion')).toHaveLength(2);
     expect(kinds().filter((k) => k === 'backlog_item')).toHaveLength(1);
     expect(view.listBacklog('habit')).toHaveLength(1);
+  });
+
+  it('an existing cross-personality link carries no ideas and no briefs into Think', async () => {
+    setConstitution(ENABLED);
+    seedThink();
+    seedInitiative('foreign', 'researcher');
+    const e = lazy.store.propose({
+      initiativeId: 'foreign',
+      ideaId: null,
+      question: 'q',
+      estimateUsd: 1,
+      days: 1,
+    });
+    lazy.store.addFinding({
+      explorationId: e.id,
+      claim: 'Foreign finding',
+      sourceRef: 'issue:99',
+      confidence: 0.5,
+    });
+    lazy.store.submitBrief({
+      explorationId: e.id,
+      bodyMd: '# B\n\n## Options\n\n- Foreign option\n',
+      recommendedOption: null,
+      partial: false,
+    });
+    const rt = build();
+    await savedActive(rt, 'habit', ['scan']);
+    // A link written around the service (older data, a hand edit).
+    lazy.store.setMissionLink('foreign', 'habit');
+    await rt.tick();
+    const { view } = await rt.open();
+    expect(view.listBacklog('habit').map((i) => i.title)).toEqual(['Users ask for streaks']);
+    const options = view
+      .listEvents('habit')
+      .filter((ev) => ev.kind === 'suggestion')
+      .map((ev) => JSON.parse(ev.payloadJson).option);
+    expect(options.sort()).toEqual(['Add a streak counter', 'Send a weekly recap']);
   });
 
   it('a tick never creates the initiative ledger', async () => {

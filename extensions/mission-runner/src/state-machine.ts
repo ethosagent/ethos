@@ -11,6 +11,7 @@ import type {
   MissionStopCode,
   MissionStore,
 } from '@ethosagent/types';
+import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import type { MissionAudit } from './tell/audit';
 
@@ -193,12 +194,13 @@ function checkReason<C extends string>(
 }
 
 /** `payload.backlogItemId` of a `backlog_item` event, or null when the payload is not that shape. */
-function backlogIdOf(payloadJson: string): string | null {
+const BacklogItemPayload = z.object({ backlogItemId: z.string() });
+
+/** Also read by `featureDiscovery` to find the items whose event is missing. */
+export function backlogIdOf(payloadJson: string): string | null {
   try {
-    const raw: unknown = JSON.parse(payloadJson);
-    if (raw === null || typeof raw !== 'object') return null;
-    const id = (raw as { backlogItemId?: unknown }).backlogItemId;
-    return typeof id === 'string' ? id : null;
+    const parsed = BacklogItemPayload.safeParse(JSON.parse(payloadJson));
+    return parsed.success ? parsed.data.backlogItemId : null;
   } catch {
     return null;
   }

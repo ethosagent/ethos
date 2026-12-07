@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { BacklogItem, MissionStore } from '@ethosagent/types';
-import { z } from 'zod';
+import { backlogIdOf } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 
-const ItemPayload = z.object({ backlogItemId: z.string() });
+/** Most new backlog items one tick adds; the rest wait for later ticks (same order, deduped by `sourceRef`). */
+export const MAX_NEW_ITEMS_PER_TICK = 10;
 
 /** An idea Think found for the mission: a usage signal, a new issue, a competitor change. */
 export interface DiscoveredIdea {
@@ -34,7 +35,10 @@ export interface FeatureDiscoveryDeps {
  * Heals a crash: when an item exists but no `backlog_item` event names it, the event is emitted on
  * the next run (`feature-discovery.test.ts`, "heals a missing event"); the event is matched by
  * `payload.backlogItemId`, an id generated here.
- * Limitations: no expected effect, check or usage signal until Task 4.5; the rank is read then
+ * At most `MAX_NEW_ITEMS_PER_TICK` items are added per run (`feature-discovery.test.ts`, "caps new items
+ * per tick"). With no ideas and no discovery items it returns before reading the timeline.
+ * Limitations: the heal scans the mission's whole event timeline (linear in its length) whenever a
+ * discovery item exists; no expected effect, check or usage signal until Task 4.5; the rank is read then
  * written without a lock, so two processes running discovery at once can assign the same rank.
  */
 export function featureDiscovery(missionId: string, deps: FeatureDiscoveryDeps): BacklogItem[] {
@@ -43,17 +47,17 @@ export function featureDiscovery(missionId: string, deps: FeatureDiscoveryDeps):
   const known = new Set(
     existing.filter((i) => i.sourceKind === 'discovery').map((i) => i.sourceRef),
   );
+  const ideas = deps.ideas.ideasForMission(missionId);
+  // No discovery item means nothing to heal: skip the timeline scan.
+  const hasDiscovery = existing.some((i) => i.sourceKind === 'discovery');
+  if (!hasDiscovery && ideas.length === 0) return [];
   const announced = new Set<string>();
-  for (const e of deps.events.listEvents(missionId)) {
-    if (e.kind !== 'backlog_item') continue;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(e.payloadJson);
-    } catch {
-      continue;
+  if (hasDiscovery) {
+    for (const e of deps.events.listEvents(missionId)) {
+      if (e.kind !== 'backlog_item') continue;
+      const id = backlogIdOf(e.payloadJson);
+      if (id !== null) announced.add(id);
     }
-    const parsed = ItemPayload.safeParse(raw);
-    if (parsed.success) announced.add(parsed.data.backlogItemId);
   }
   const announce = (item: BacklogItem, sourceRef: string | null) =>
     deps.audit.append({
@@ -67,7 +71,8 @@ export function featureDiscovery(missionId: string, deps: FeatureDiscoveryDeps):
   }
   let rank = existing.reduce((max, i) => Math.max(max, i.rank), 0);
   const added: BacklogItem[] = [];
-  for (const idea of deps.ideas.ideasForMission(missionId)) {
+  for (const idea of ideas) {
+    if (added.length >= MAX_NEW_ITEMS_PER_TICK) break;
     if (known.has(idea.sourceRef)) continue;
     known.add(idea.sourceRef);
     const item = deps.store.insertBacklogItem({

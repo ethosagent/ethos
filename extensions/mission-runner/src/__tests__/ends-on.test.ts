@@ -108,3 +108,56 @@ describe('stop.ends_on', () => {
     expect(s.row().state).toBe('paused');
   });
 });
+
+// Review S-A: the save check reads "today" the way `#endIfPast` does (charter zone, else host zone),
+// not as the UTC day. Enforcer: `checkCharterAgainstConstitution` via `charterToday` in charter.ts.
+describe('stop.ends_on at save uses the local day', () => {
+  const save = (opts: { now: string; endsOn: string; timezone?: string; hostZone?: string }) =>
+    realSetup({
+      now: () => new Date(opts.now),
+      timeZone: () => opts.hostZone ?? 'UTC',
+    }).service.save({
+      yaml: yamlOf(
+        charterDoc({
+          id: 'm1',
+          level: 0,
+          stop: { ends_on: opts.endsOn },
+          ...(opts.timezone ? { cadence: { timezone: opts.timezone } } : {}),
+        }),
+      ),
+      actor: OWNER,
+    });
+
+  it('IST: 02:00 on Dec 8 refuses ends_on Dec 7 although UTC is still Dec 7', async () => {
+    const past = await save({
+      now: '2026-12-07T20:30:00Z',
+      endsOn: '2026-12-07',
+      timezone: 'Asia/Kolkata',
+    });
+    expect(!past.ok && past.code).toBe('ends_on_in_past');
+    const today = await save({
+      now: '2026-12-07T20:30:00Z',
+      endsOn: '2026-12-08',
+      timezone: 'Asia/Kolkata',
+    });
+    expect(today.ok).toBe(true);
+  });
+
+  it('UTC-8: after 16:00 local, the local date still saves although UTC is the next day', async () => {
+    const res = await save({
+      now: '2026-12-08T01:00:00Z',
+      endsOn: '2026-12-07',
+      timezone: 'America/Los_Angeles',
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it('without a cadence zone the host zone decides', async () => {
+    const res = await save({
+      now: '2026-12-07T20:30:00Z',
+      endsOn: '2026-12-07',
+      hostZone: 'Asia/Kolkata',
+    });
+    expect(!res.ok && res.code).toBe('ends_on_in_past');
+  });
+});

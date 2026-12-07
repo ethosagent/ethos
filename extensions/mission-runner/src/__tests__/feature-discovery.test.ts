@@ -1,7 +1,7 @@
 import type { BacklogItem } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { MissionAudit } from '../tell/audit';
-import { featureDiscovery } from '../think/feature-discovery';
+import { featureDiscovery, MAX_NEW_ITEMS_PER_TICK } from '../think/feature-discovery';
 import { FakeStore } from './fixtures';
 
 function setup() {
@@ -88,5 +88,86 @@ describe('feature discovery', () => {
     ]);
     expect(featureDiscovery('m1', deps)).toEqual([]);
     expect(store.events).toHaveLength(2);
+  });
+
+  function fakeBacklog() {
+    const items: BacklogItem[] = [];
+    return {
+      items,
+      store: {
+        listBacklog: () => items,
+        insertBacklogItem: (i: {
+          id: string;
+          missionId: string;
+          sourceKind: BacklogItem['sourceKind'];
+          sourceRef?: string | null;
+          title: string;
+          bodyMd: string;
+          kind: BacklogItem['kind'];
+          rank: number;
+        }): BacklogItem => {
+          const item = {
+            id: i.id,
+            missionId: i.missionId,
+            versionId: null,
+            milestoneId: null,
+            sourceKind: i.sourceKind,
+            sourceRef: i.sourceRef ?? null,
+            title: i.title,
+            bodyMd: i.bodyMd,
+            kind: i.kind,
+            rank: i.rank,
+            state: 'proposed' as const,
+            decisionEventId: null,
+            goalId: null,
+            createdAt: 't',
+            updatedAt: 't',
+          };
+          items.push(item);
+          return item;
+        },
+      },
+    };
+  }
+
+  it('caps new items per tick and picks the rest up on later ticks', () => {
+    const { audit, store } = setup();
+    const backlog = fakeBacklog();
+    const ideas = Array.from({ length: MAX_NEW_ITEMS_PER_TICK + 5 }, (_, i) => ({
+      sourceRef: `F-${i}`,
+      title: `t${i}`,
+      bodyMd: 'x',
+    }));
+    let n = 0;
+    const deps = {
+      ideas: { ideasForMission: () => ideas },
+      store: backlog.store,
+      events: store,
+      audit,
+      newId: () => `bk-${++n}`,
+    };
+    expect(featureDiscovery('m1', deps)).toHaveLength(MAX_NEW_ITEMS_PER_TICK);
+    expect(featureDiscovery('m1', deps)).toHaveLength(5);
+    expect(featureDiscovery('m1', deps)).toHaveLength(0);
+    expect(backlog.items).toHaveLength(MAX_NEW_ITEMS_PER_TICK + 5);
+  });
+
+  it('does not read the timeline when there are no ideas and no discovery items', () => {
+    const { audit, store } = setup();
+    const backlog = fakeBacklog();
+    let reads = 0;
+    const deps = {
+      ideas: { ideasForMission: () => [] },
+      store: backlog.store,
+      events: {
+        listEvents: (id: string) => {
+          reads++;
+          return store.listEvents(id);
+        },
+      },
+      audit,
+    };
+    expect(featureDiscovery('m1', deps)).toEqual([]);
+    expect(reads).toBe(0);
   });
 });

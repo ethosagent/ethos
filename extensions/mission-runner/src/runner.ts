@@ -6,16 +6,11 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { type MissionGoalPort, ShadowBridge } from './act/bridge';
+import { charterToday, hostTimeZone } from './charter';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
-import {
-  localDay,
-  type MissionReportCharter,
-  type MissionReporter,
-  type ReportJob,
-  type ReportLock,
-} from './tell/reporter';
+import type { MissionReportCharter, MissionReporter, ReportJob, ReportLock } from './tell/reporter';
 import { briefIntake, type MissionBriefPort } from './think/brief-intake';
 import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
 
@@ -138,7 +133,6 @@ const LOCAL_ONLY: MissionReportCharter = { delivery: { owner_channel: 'local' } 
  * Limitation: the in-flight guard is per runner instance. Two processes, or two runners on one db,
  * can still overlap; exclusion across them is the cross-process write lock the caller holds (`tryAcquireMissionWriteLock`, `composeMissions.tick`; `compose-missions.test.ts`, "two runners on one db").
  */
-const hostZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export class MissionRunner {
   // ES-private (not TS `private`): no property path reaches the store view, the machine or the audit.
@@ -150,6 +144,9 @@ export class MissionRunner {
   readonly #jobs: ReportJob[] = [];
   /** Consecutive stale ticks per mission. In memory only: a restart starts every count at 0. */
   readonly #staleTicks = new Map<string, number>();
+  /** Missions whose kill-switch resume hit `max_concurrent_reached`; reported once, not per tick. */
+  readonly #warnedConcurrent = new Set<string>();
+
   /** Missions whose charter could not be read for a final report; logged once per process, not per tick. */
   readonly #warnedUnavailable = new Set<string>();
 
@@ -243,6 +240,12 @@ export class MissionRunner {
           'system',
         );
       } catch (err) {
+        // The ceiling stays full tick after tick: one report per mission (`max-concurrent.test.ts`,
+        // "reports max_concurrent_reached once per mission across ticks").
+        if (err instanceof Error && err.message.startsWith('max_concurrent_reached')) {
+          if (this.#warnedConcurrent.has(mission.id)) continue;
+          this.#warnedConcurrent.add(mission.id);
+        }
         this.#report(mission.id, err);
       }
     }
@@ -363,8 +366,11 @@ export class MissionRunner {
    * it moved the mission.
    */
   #endIfPast(mission: Mission, charter: Pick<MissionCharter, 'stop' | 'cadence'>): boolean {
-    const zone = charter.cadence?.timezone ?? (this.#deps.timeZone ?? hostZone)();
-    const today = localDay((this.#deps.now ?? (() => new Date()))(), zone);
+    const today = charterToday(
+      charter,
+      (this.#deps.now ?? (() => new Date()))(),
+      (this.#deps.timeZone ?? hostTimeZone)(),
+    );
     const endsOn = charter.stop.ends_on;
     if (today <= endsOn) return false;
     const row = this.#deps.store.getMission(mission.id);

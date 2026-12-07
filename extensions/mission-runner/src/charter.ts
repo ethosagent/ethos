@@ -2,7 +2,7 @@ import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
-import { isIanaZone, parseMissionOwnerChannel } from './tell/reporter';
+import { isIanaZone, localDay, parseMissionOwnerChannel } from './tell/reporter';
 
 /**
  * Strict schema for `~/.ethos/missions/<id>/charter.yaml`. `.strict()` on the root and every
@@ -265,6 +265,24 @@ export interface ConstitutionCheckEnv {
   now?: Date | undefined;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code never sets it. */
   maxAvailableLevel?: number | undefined;
+  /** The host's zone for a charter without `cadence.timezone`; defaults to the process zone. */
+  timeZone?: string | undefined;
+}
+
+/** The process's IANA zone: the fallback when a charter names none. */
+export const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * `YYYY-MM-DD` of `now` in the charter's zone (`cadence.timezone`, else `hostZone`). The one rule
+ * for "today" against `stop.ends_on`: used by the save check (`checkCharterAgainstConstitution`)
+ * and the runner's end-of-mission move (`MissionRunner`, `#endIfPast`); pinned by `ends-on.test.ts`.
+ */
+export function charterToday(
+  charter: Pick<MissionCharter, 'cadence'>,
+  now: Date,
+  hostZone: string,
+): string {
+  return localDay(now, charter.cadence?.timezone ?? hostZone);
 }
 
 const MAX_YEARS_AHEAD = 5;
@@ -306,14 +324,14 @@ export function checkCharterAgainstConstitution(
     );
   }
   if (env.now !== undefined) {
-    const ends = new Date(`${charter.stop.ends_on}T00:00:00Z`);
-    const today = new Date(env.now);
-    today.setUTCHours(0, 0, 0, 0);
-    const limit = new Date(today);
-    limit.setUTCFullYear(limit.getUTCFullYear() + MAX_YEARS_AHEAD);
-    if (ends < today) {
+    // Compared as `YYYY-MM-DD` strings: both sides are local dates, never instants.
+    const today = charterToday(charter, env.now, env.timeZone ?? hostTimeZone());
+    const limitDate = new Date(`${today}T00:00:00Z`);
+    limitDate.setUTCFullYear(limitDate.getUTCFullYear() + MAX_YEARS_AHEAD);
+    const limit = limitDate.toISOString().slice(0, 10);
+    if (charter.stop.ends_on < today) {
       add('stop.ends_on', 'ends_on_in_past', `${charter.stop.ends_on} is in the past`);
-    } else if (ends > limit) {
+    } else if (charter.stop.ends_on > limit) {
       add('stop.ends_on', 'ends_on_too_far', `${charter.stop.ends_on} is more than 5 years ahead`);
     }
   }

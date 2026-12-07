@@ -91,7 +91,7 @@ export interface LinkSummary {
   /** Initiatives left alone: linked to another mission, or not in the ledger. */
   refused: Array<{
     initiativeId: string;
-    code: 'initiative_linked_elsewhere' | 'initiative_unknown';
+    code: 'initiative_linked_elsewhere' | 'initiative_unknown' | 'initiative_wrong_personality';
   }>;
 }
 
@@ -271,7 +271,9 @@ function readView(view: MissionsReadView): MissionsReadView {
  *   `fyi` each. Limitation: a crash between the machine's commit and that release leaves the links
  *   until the initiative is next claimed (the check above treats them as free); an initiative that
  *   is not in the ledger is skipped (`initiative_unknown`) and linked on a later reconcile once it
- *   exists. `setMissionLink` is called from this file only (`compose-missions.test.ts`, "N6").
+ *   exists. An initiative of another personality than the mission's is refused
+ *   (`initiative_wrong_personality`, `reconcile`) and an existing such link feeds Think nothing
+ *   (`ownLinkedInitiatives`). `setMissionLink` is called from this file only (`compose-missions.test.ts`, "N6").
  */
 export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const { storage, dataDir, log, initiatives } = deps;
@@ -331,12 +333,30 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
    * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
    * Only called after `initiatives.ready()` (the runner's `think.available`), so it never opens the ledger.
    */
+  /**
+   * The linked initiatives that belong to the mission's personality. A link to another
+   * personality's initiative (written before `reconcile` refused it, or by hand) carries nothing
+   * into Think. Pinned by `compose-missions.test.ts`, "an existing cross-personality link carries
+   * no ideas and no briefs into Think".
+   */
+  const ownLinkedInitiatives = (missionId: string): string[] => {
+    const personalityId = build().view.getMission(missionId)?.personalityId;
+    return initiatives.missionLinks
+      .linkedTo(missionId)
+      .filter((id) => initiatives.store.getInitiative(id)?.personalityId === personalityId);
+  };
   const briefs: MissionBriefPort = {
-    listBriefsForMission: (missionId) => initiatives.store.listBriefsForMission(missionId),
+    listBriefsForMission: (missionId) => {
+      const own = new Set(ownLinkedInitiatives(missionId));
+      return initiatives.store.listBriefsForMission(missionId).filter((b) => {
+        const exploration = initiatives.store.getExploration(b.explorationId);
+        return exploration !== null && own.has(exploration.initiativeId);
+      });
+    },
   };
   const ideas: MissionIdeaPort = {
     ideasForMission: (missionId) =>
-      initiatives.missionLinks.linkedTo(missionId).flatMap((initiativeId) =>
+      ownLinkedInitiatives(missionId).flatMap((initiativeId) =>
         (initiatives.store.get(initiativeId)?.findings ?? []).map((f) => ({
           sourceRef: `finding:${f.id}`,
           title: f.claim.length > 120 ? `${f.claim.slice(0, 117)}...` : f.claim,
@@ -488,6 +508,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       if (owner === missionId) continue;
       if (initiatives.store.getInitiative(initiativeId) === null) {
         summary.refused.push({ initiativeId, code: 'initiative_unknown' });
+        continue;
+      }
+      // Enforced here and by `ownLinkedInitiatives`; pinned by `compose-missions.test.ts`,
+      // "refuses to link an initiative of another personality".
+      if (
+        initiatives.store.getInitiative(initiativeId)?.personalityId !==
+        build().view.getMission(missionId)?.personalityId
+      ) {
+        summary.refused.push({ initiativeId, code: 'initiative_wrong_personality' });
         continue;
       }
       // A holder that is stopped, ended or missing holds nothing: its link is stale, not "elsewhere".
