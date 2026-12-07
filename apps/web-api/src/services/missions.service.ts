@@ -72,7 +72,7 @@ export interface MissionsServiceOptions {
   dataDir: string;
   personalities: Pick<PersonalityRegistry, 'get'>;
   /** The runtime of the process hosting the loop, or a standalone one; resolved per call. */
-  runtime: () => MissionsRuntime;
+  runtime: () => MissionsRuntime | Promise<MissionsRuntime>;
   config: MissionsConfig;
   secrets: Parameters<typeof createMissionEnvironment>[0]['secrets'];
   /** Test seam: the environment probes. */
@@ -185,7 +185,7 @@ export class MissionsService {
     input: z.infer<typeof MissionsListInputSchema>,
   ): Promise<Out<typeof MissionsListOutputSchema>> {
     const enabled = await this.enabled();
-    const { view } = await this.opts.runtime().open();
+    const { view } = await (await this.opts.runtime()).open();
     const rows = view
       .listMissions()
       .filter(
@@ -198,7 +198,7 @@ export class MissionsService {
   }
 
   async get(id: string): Promise<Out<typeof MissionsGetOutputSchema>> {
-    const { view } = await this.opts.runtime().open();
+    const { view } = await (await this.opts.runtime()).open();
     const m = view.getMission(id);
     if (m === null) throw notFound(id);
     const file = await readMissionCharterFile(this.opts.storage, this.opts.dataDir, m.id);
@@ -251,7 +251,7 @@ export class MissionsService {
   async reports(
     input: z.infer<typeof MissionsReportsInputSchema>,
   ): Promise<Out<typeof MissionsReportsOutputSchema>> {
-    const { view } = await this.opts.runtime().open();
+    const { view } = await (await this.opts.runtime()).open();
     return MissionsReportsOutputSchema.parse({
       reports: listLocalReports(view, {
         personalityId: input.personalityId,
@@ -265,7 +265,7 @@ export class MissionsService {
   async ideaDecide(
     input: z.infer<typeof MissionsIdeaDecideInputSchema>,
   ): Promise<Out<typeof MissionsIdeaDecideOutputSchema>> {
-    const runtime = this.opts.runtime();
+    const runtime = await this.opts.runtime();
     const { view } = await runtime.open();
     if (view.getMission(input.id) === null) throw notFound(input.id);
     let item: Awaited<ReturnType<MissionsRuntime['decideIdea']>>;
@@ -292,7 +292,7 @@ export class MissionsService {
   async timeline(
     input: z.infer<typeof MissionsTimelineInputSchema>,
   ): Promise<Out<typeof MissionsTimelineOutputSchema>> {
-    const { view } = await this.opts.runtime().open();
+    const { view } = await (await this.opts.runtime()).open();
     if (view.getMission(input.id) === null) throw notFound(input.id);
     const events = view.listEvents(input.id, {
       limit: input.limit ?? DEFAULT_TIMELINE_LIMIT,
@@ -317,7 +317,7 @@ export class MissionsService {
     id: string,
     change: MissionChange,
   ): Promise<Out<typeof MissionsStateChangeOutputSchema>> {
-    const runtime = this.opts.runtime();
+    const runtime = await this.opts.runtime();
     const { view } = await runtime.open();
     if (view.getMission(id) === null) throw notFound(id);
     let moved: Mission | null;
@@ -379,7 +379,7 @@ export class MissionsService {
         `the charter is for "${parsed.charter.id}", not "${input.id}"`,
       );
     }
-    const result = await this.opts.runtime().save({
+    const result = await (await this.opts.runtime()).save({
       yaml: input.yaml,
       actor: { id: WEB_ADMIN_ACTOR },
       // The legacy `confirm` is reassign + link-elsewhere only; widening has its own flag.
@@ -397,7 +397,7 @@ export class MissionsService {
     if (!result.ok) {
       return refusal(result.code, result.message, { checks: result.checks, diff: result.diff });
     }
-    const { view } = await this.opts.runtime().open();
+    const { view } = await (await this.opts.runtime()).open();
     return MissionsCharterSaveOutputSchema.parse({
       mission: this.summary(result.mission, view, await this.enabled()),
       charterSha256: result.charterSha256,

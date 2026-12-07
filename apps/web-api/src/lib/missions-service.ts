@@ -24,14 +24,20 @@ export function buildMissionsService(
 ): MissionsService {
   let standalone: StandaloneMissions | undefined;
   disposers.push('missions (standalone)', async () => standalone?.dispose());
-  const runtime = (): MissionsRuntime => {
+  let building: Promise<StandaloneMissions> | undefined;
+  const runtime = async (): Promise<MissionsRuntime> => {
     if (opts.missions) return opts.missions;
-    standalone ??= createStandaloneMissions({
-      storage,
-      dataDir: opts.dataDir,
-      personalities: opts.personalities,
+    // The config at the first call feeds the posture and the coding-agent check (F5); one build, even for racing first calls.
+    building ??= readConfig().then((config) => {
+      standalone = createStandaloneMissions({
+        storage,
+        dataDir: opts.dataDir,
+        personalities: opts.personalities,
+        config,
+      });
+      return standalone;
     });
-    return standalone.missions;
+    return (await building).missions;
   };
   return new MissionsService({
     storage,

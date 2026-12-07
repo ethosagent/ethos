@@ -389,9 +389,17 @@ export function createStandaloneMissions(deps: {
   log?: Logger;
   probes?: Partial<PreflightProbes>;
   defaultSandboxProvider?: () => Promise<string | undefined>;
-  /** `createSurfaceMissionPosture`: without it a level 1+ mission cannot activate here (`posture_unchecked`, fail closed). */
+  /**
+   * The loaded config (a snapshot: the CLI's, or the web's at the first call). It derives the
+   * posture (`createSurfaceMissionPosture`) and the coding-agent registry (`surfaceCodingAgents`)
+   * unless those are passed. Absent: a level 1+ mission cannot activate here (`posture_unchecked`,
+   * fail closed). Limitation: a config edit is seen by the next process, not this one. Pinned by
+   * `mission-surface-ports.test.ts`.
+   */
+  config?: Pick<EthosConfig, 'executionSandbox' | 'background'> | null;
+  /** Overrides the posture `config` derives. */
   posture?: MissionPosturePorts;
-  /** `surfaceCodingAgents`: without it the coding agent is not checked at activation here. */
+  /** Overrides the coding-agent registry `config` derives. */
   codingAgents?: CodingAgentRegistry;
   /** How long a write waits for `missions.write.lock` before it answers `missions_busy`; default 15 s. */
   writeLockWaitMs?: number;
@@ -399,6 +407,17 @@ export function createStandaloneMissions(deps: {
   const disposers = new DisposerStack();
   const initiatives = createLazyInitiativeStore({ storage: deps.storage, dataDir: deps.dataDir });
   disposers.push('initiatives', () => initiatives.close());
+  const snapshot = deps.config;
+  const posture =
+    deps.posture ??
+    (snapshot === undefined
+      ? undefined
+      : createSurfaceMissionPosture({
+          personalities: deps.personalities,
+          config: async () => snapshot,
+        }));
+  const codingAgents =
+    deps.codingAgents ?? (snapshot === undefined ? undefined : surfaceCodingAgents(snapshot));
   const missions = composeMissions({
     storage: deps.storage,
     dataDir: deps.dataDir,
@@ -409,8 +428,8 @@ export function createStandaloneMissions(deps: {
     disposers,
     ...(deps.probes ? { probes: deps.probes } : {}),
     ...(deps.defaultSandboxProvider ? { defaultSandboxProvider: deps.defaultSandboxProvider } : {}),
-    ...(deps.posture ? { posture: deps.posture } : {}),
-    ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
+    ...(posture ? { posture } : {}),
+    ...(codingAgents ? { codingAgents } : {}),
     ...(deps.writeLockWaitMs !== undefined ? { writeLockWaitMs: deps.writeLockWaitMs } : {}),
   });
   return { missions, dispose: () => disposers.dispose() };

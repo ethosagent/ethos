@@ -633,6 +633,8 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     personalities,
     probes: env.probes,
     defaultSandboxProvider: env.defaultSandboxProvider,
+    // The posture and the coding-agent check read this config (F5): without it no level 1 mission activates here.
+    config,
   });
   try {
     const out = await runMissionsCommand(args, {
