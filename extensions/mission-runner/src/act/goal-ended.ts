@@ -1,10 +1,5 @@
-import type {
-  BacklogItem,
-  Goal,
-  MissionActor,
-  MissionStoreNoUpdate,
-  VerificationLevel,
-} from '@ethosagent/types';
+import type { BacklogItem, Goal, MissionStoreNoUpdate, VerificationLevel } from '@ethosagent/types';
+import { missionActor } from '../actor';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionBudget } from './budget';
 import { findGoalHold } from './goal-hold';
@@ -58,11 +53,7 @@ export function createOnGoalEnded(
     });
     const hold = findGoalHold(deps.store, item.missionId, item.id);
     if (hold !== null) {
-      deps.budget.settle(
-        hold.id,
-        goal.costUsd ?? hold.reservedUsd,
-        `mission:${item.missionId}` as MissionActor,
-      );
+      deps.budget.settle(hold.id, goal.costUsd ?? hold.reservedUsd, missionActor(item.missionId));
     }
   };
 }

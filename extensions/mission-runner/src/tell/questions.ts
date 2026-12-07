@@ -7,8 +7,9 @@ import type {
 } from '@ethosagent/types';
 import { MAX_OPTIONS } from '@ethosagent/types';
 import { clipText } from '../act/text-limits';
-import { isOwnerActor } from '../actor';
+import { isOwnerActor, missionActor } from '../actor';
 import type { MissionStateMachine } from '../state-machine';
+import { yoloActive } from '../yolo-active';
 import type { MissionAudit } from './audit';
 
 // Questions and FYIs (plan missions, Task 2.6a). A question is a `question` event; the owner's
@@ -120,8 +121,6 @@ const TEXT_MAX = 300;
 const LABEL_MAX = 40;
 const KEY_MAX = 64;
 
-const missionActor = (id: string): MissionActor => `mission:${id}` as MissionActor;
-
 interface Parsed {
   text: string;
   options: QuestionOption[];
@@ -170,14 +169,35 @@ function parse(e: MissionEvent): Parsed | null {
   }
 }
 
-const codeOf = (e: MissionEvent): string | null => {
+/** A `decision` row under a question or FYI: its `code` and whether it was an approving choice. */
+interface Verdict {
+  code: string | null;
+  approve: boolean;
+}
+
+const verdictOf = (e: MissionEvent): Verdict => {
   try {
-    const c = (JSON.parse(e.payloadJson) as { code?: unknown }).code;
-    return typeof c === 'string' ? c : null;
+    const p = JSON.parse(e.payloadJson) as { code?: unknown; approve?: unknown };
+    return { code: typeof p.code === 'string' ? p.code : null, approve: p.approve === true };
   } catch {
-    return null;
+    return { code: null, approve: false };
   }
 };
+
+const isClosing = (v: Verdict): boolean => v.code === 'answered' || v.code === 'skipped';
+
+/** The payload fields an answer and an override share. */
+const choicePayload = (index: number, chosen: QuestionOption) => ({
+  option: index,
+  label: chosen.label,
+  approve: chosen.approve === true,
+});
+
+/** A mission's events, read once: the decision rows by parent id, and the events in order. */
+interface Thread {
+  events: MissionEvent[];
+  verdicts: Map<string, Verdict[]>;
+}
 
 export class MissionDecisionService {
   readonly #deps: MissionDecisionDeps;
@@ -186,23 +206,29 @@ export class MissionDecisionService {
     this.#deps = deps;
   }
 
-  /** The decision rows under an event, by their `code`. */
-  #children(e: MissionEvent): Array<{ event: MissionEvent; code: string | null }> {
-    return this.#deps.store
-      .listEvents(e.missionId)
-      .filter((c) => c.kind === 'decision' && c.parentId === e.id)
-      .map((event) => ({ event, code: codeOf(event) }));
+  #thread(missionId: string): Thread {
+    const events = this.#deps.store.listEvents(missionId);
+    const verdicts = new Map<string, Verdict[]>();
+    for (const e of events) {
+      if (e.kind !== 'decision' || e.parentId === null) continue;
+      const list = verdicts.get(e.parentId) ?? [];
+      list.push(verdictOf(e));
+      verdicts.set(e.parentId, list);
+    }
+    return { events, verdicts };
   }
 
-  #isClosed(e: MissionEvent): boolean {
-    return this.#children(e).some((c) => c.code === 'answered' || c.code === 'skipped');
+  /** The decision rows under one event (one read of its mission's events). */
+  #verdictsOf(e: MissionEvent): Verdict[] {
+    return this.#thread(e.missionId).verdicts.get(e.id) ?? [];
   }
 
   /** Every question of the mission nobody has answered or skipped, oldest first. */
   open(missionId: string): OpenQuestion[] {
+    const { events, verdicts } = this.#thread(missionId);
     const out: OpenQuestion[] = [];
-    for (const e of this.#deps.store.listEvents(missionId)) {
-      if (e.kind !== 'question' || this.#isClosed(e)) continue;
+    for (const e of events) {
+      if (e.kind !== 'question' || (verdicts.get(e.id) ?? []).some(isClosing)) continue;
       const q = parse(e);
       if (q === null) continue;
       out.push({ id: e.id, missionId, at: e.at, ...q });
@@ -241,8 +267,7 @@ export class MissionDecisionService {
       ...(input.key !== undefined ? { key: clipText(input.key, KEY_MAX) } : {}),
     };
 
-    const yolo = mission.mode === 'yolo' && constitution.missions?.allowYolo === true;
-    if (yolo) {
+    if (yoloActive(mission.mode, constitution)) {
       const chosen = options[recommended];
       if (chosen === undefined) return { kind: 'refused', code: 'no_options' };
       const fyi = audit.append({
@@ -341,7 +366,7 @@ export class MissionDecisionService {
     if (q === null) return { ok: false, code: 'question_unreadable' };
 
     if (event.kind === 'question') {
-      if (this.#isClosed(event)) return { ok: false, code: 'already_answered' };
+      if (this.#verdictsOf(event).some(isClosing)) return { ok: false, code: 'already_answered' };
       if (input.option === 'skip') {
         audit.append({
           missionId: event.missionId,
@@ -359,12 +384,7 @@ export class MissionDecisionService {
         kind: 'decision',
         actor: input.actor,
         parentId: event.id,
-        payload: {
-          code: 'answered',
-          option: input.option,
-          label: chosen.label,
-          approve: chosen.approve === true,
-        },
+        payload: { code: 'answered', ...choicePayload(input.option, chosen) },
       });
       if (chosen.approve === true && q.itemId !== undefined) {
         try {
@@ -378,7 +398,7 @@ export class MissionDecisionService {
 
     // An FYI: the owner overrides what the mission decided for them.
     if (input.option === 'skip') return { ok: false, code: 'bad_option' };
-    if (this.#children(event).some((c) => c.code === 'override')) {
+    if (this.#verdictsOf(event).some((v) => v.code === 'override')) {
       return { ok: false, code: 'already_answered' };
     }
     const chosen = q.options[input.option];
@@ -396,9 +416,7 @@ export class MissionDecisionService {
       parentId: event.id,
       payload: {
         code: 'override',
-        option: input.option,
-        label: chosen.label,
-        approve: chosen.approve === true,
+        ...choicePayload(input.option, chosen),
         ...(q.undoActionId !== undefined ? { undone_action_id: q.undoActionId } : {}),
       },
     });
@@ -415,16 +433,9 @@ export class MissionDecisionService {
    * call is allowed one time. Records `approval_used` so a second call asks again.
    */
   takeApproval(missionId: string, key: string): boolean {
-    const wanted = clipText(key, KEY_MAX);
-    const events = this.#deps.store.listEvents(missionId);
-    for (const e of [...events].reverse()) {
-      if (e.kind !== 'question' || parse(e)?.key !== wanted) continue;
-      const kids = this.#children(e);
-      const approved = kids.some((c) => {
-        if (c.code !== 'answered') return false;
-        return (JSON.parse(c.event.payloadJson) as { approve?: unknown }).approve === true;
-      });
-      if (!approved || kids.some((c) => c.code === 'approval_used')) continue;
+    for (const { event: e, verdicts } of this.#keyed(missionId, key)) {
+      const approved = verdicts.some((v) => v.code === 'answered' && v.approve);
+      if (!approved || verdicts.some((v) => v.code === 'approval_used')) continue;
       this.#deps.audit.append({
         missionId,
         kind: 'decision',
@@ -439,18 +450,21 @@ export class MissionDecisionService {
 
   /** The newest question with this key: still `open`, `approved`, `declined`, or `none`. */
   answerOf(missionId: string, key: string): 'open' | 'approved' | 'declined' | 'none' {
+    const newest = this.#keyed(missionId, key)[0];
+    if (newest === undefined) return 'none';
+    const answer = newest.verdicts.find(isClosing);
+    if (answer === undefined) return 'open';
+    return answer.code === 'answered' && answer.approve ? 'approved' : 'declined';
+  }
+
+  /** The questions with this key, newest first, each with its decision rows (one read). */
+  #keyed(missionId: string, key: string): Array<{ event: MissionEvent; verdicts: Verdict[] }> {
     const wanted = clipText(key, KEY_MAX);
-    const events = this.#deps.store.listEvents(missionId);
-    for (const e of [...events].reverse()) {
-      if (e.kind !== 'question' || parse(e)?.key !== wanted) continue;
-      const answer = this.#children(e).find((c) => c.code === 'answered' || c.code === 'skipped');
-      if (answer === undefined) return 'open';
-      const approve =
-        answer.code === 'answered' &&
-        (JSON.parse(answer.event.payloadJson) as { approve?: unknown }).approve === true;
-      return approve ? 'approved' : 'declined';
-    }
-    return 'none';
+    const { events, verdicts } = this.#thread(missionId);
+    return events
+      .filter((e) => e.kind === 'question' && parse(e)?.key === wanted)
+      .reverse()
+      .map((event) => ({ event, verdicts: verdicts.get(event.id) ?? [] }));
   }
 
   /** Audit row for a tap from someone who is not the owner. The question is untouched. */

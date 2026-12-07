@@ -6,10 +6,12 @@ import type {
   MissionStoreNoUpdate,
   MissionVersion,
 } from '@ethosagent/types';
+import { missionActor } from '../actor';
 import { canonicalJson } from '../charter';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
+import { yoloActive } from '../yolo-active';
 import type { ActBridgeResult } from './bridge';
 
 export interface MissionVersionsDeps {
@@ -65,8 +67,7 @@ export class MissionVersions {
     if (current === undefined || current === versions[0]) return {};
     if (current.state !== 'draft' && current.state !== 'scoped') return {};
     const key = `version:${current.versionId}`;
-    const yolo =
-      mission.mode === 'yolo' && (await this.#deps.constitution()).missions?.allowYolo === true;
+    const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     const ask = () =>
       questions.ask({
         missionId: mission.id,
@@ -83,7 +84,7 @@ export class MissionVersions {
     }
     const answer = questions.answerOf(mission.id, key);
     if (answer === 'approved' && questions.takeApproval(mission.id, key)) {
-      this.#lock(mission, current, `mission:${mission.id}` as MissionActor);
+      this.#lock(mission, current, missionActor(mission.id));
       return { locked: current.versionId };
     }
     if (answer !== 'none') return {};

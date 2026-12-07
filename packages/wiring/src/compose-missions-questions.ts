@@ -123,9 +123,12 @@ export interface QuestionMethodsDeps {
  * the mission write lock like `decideIdea`. Pinned by `compose-missions-questions.test.ts`.
  */
 export function questionMethods(d: QuestionMethodsDeps) {
-  const live = async (): Promise<void> => {
+  const notDisposed = (): void => {
     if (d.disposed())
       throw new Error(`${d.refusals.disposed.code}: ${d.refusals.disposed.message}`);
+  };
+  const live = async (): Promise<void> => {
+    notDisposed();
     if (await d.inert()) {
       throw new Error(`${d.refusals.disabled.code}: ${d.refusals.disabled.message}`);
     }
@@ -133,8 +136,7 @@ export function questionMethods(d: QuestionMethodsDeps) {
   return {
     openQuestions: (missionId: string): Promise<OpenQuestion[]> =>
       d.guarded(async () => {
-        if (d.disposed())
-          throw new Error(`${d.refusals.disposed.code}: ${d.refusals.disposed.message}`);
+        notDisposed();
         if (await d.inert()) return [];
         return d.build().questions.open(missionId);
       }),

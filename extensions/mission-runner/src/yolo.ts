@@ -14,9 +14,11 @@ import {
 } from './act/grant-gate';
 import type { GuardResult } from './act/guard';
 import { clipText } from './act/text-limits';
+import { missionActor } from './actor';
 import { sha256 } from './sha256';
 import type { MissionAudit } from './tell/audit';
 import type { MissionDecisionService } from './tell/questions';
+import { yoloActive } from './yolo-active';
 
 // `composeMissions` binds `MissionAutoDecider.answer` to the predicate's `missionAsk` seam in Task
 // 2.5; the predicate prefixes a refusal with `out of mission grant: `.
@@ -118,9 +120,7 @@ export class MissionAutoDecider {
     );
     if (decision.verdict === 'pass') return { verdict: 'pass' };
     const yolo =
-      seen?.ok === true &&
-      seen.mission.mode === 'yolo' &&
-      (await this.#deps.constitution()).missions?.allowYolo === true;
+      seen?.ok === true && yoloActive(seen.mission.mode, await this.#deps.constitution());
     const meta = {
       ...(decision.class !== undefined ? { class: decision.class } : {}),
       ...(decision.target !== undefined ? { target: decision.target } : {}),
@@ -142,14 +142,7 @@ export class MissionAutoDecider {
       }
       return { verdict: 'refuse', why: decision.code };
     }
-    if (yolo) {
-      try {
-        this.decide({ ...base, verdict: 'allow' });
-      } catch {
-        return { verdict: 'refuse', why: 'decision_not_recorded' };
-      }
-      return { verdict: 'allow' };
-    }
+    if (yolo) return this.#allow({ ...base, verdict: 'allow' });
     // Standard: only a target matched against a named grant entry is allowed here. `workspace` is
     // covered unconditionally and an irreversible class needs the owner (D12), so those pass.
     const standard = { ...base, mode: 'standard' as const };
@@ -161,16 +154,11 @@ export class MissionAutoDecider {
       const asker = this.#deps.questions;
       const key = sha256(JSON.stringify([payload.toolName, payload.args])).slice(0, 24);
       if (asker?.takeApproval(decision.missionId, key) === true) {
-        try {
-          this.decide({
-            ...standard,
-            verdict: 'allow',
-            reasoning: `${reason} (approved by the owner)`,
-          });
-        } catch {
-          return { verdict: 'refuse', why: 'decision_not_recorded' };
-        }
-        return { verdict: 'allow' };
+        return this.#allow({
+          ...standard,
+          verdict: 'allow',
+          reasoning: `${reason} (approved by the owner)`,
+        });
       }
       try {
         this.decide({ ...standard, verdict: 'pass' });
@@ -180,13 +168,18 @@ export class MissionAutoDecider {
       if (asker === undefined) return { verdict: 'pass' };
       return this.#askOwner(asker, decision, payload, reason, key);
     }
+    return this.#allow({ ...standard, verdict: 'allow' });
+  };
+
+  /** An allow is returned only once its `decision` row is written; a failed write refuses the call. */
+  #allow(d: AutoDecision): MissionAskVerdict {
     try {
-      this.decide({ ...standard, verdict: 'allow' });
+      this.decide(d);
     } catch {
       return { verdict: 'refuse', why: 'decision_not_recorded' };
     }
     return { verdict: 'allow' };
-  };
+  }
 
   /**
    * Queues the non-blocking question for a call the owner would be asked about, parking the one
@@ -257,7 +250,7 @@ export class MissionAutoDecider {
     return this.#deps.audit.append({
       missionId: d.missionId,
       kind: 'decision',
-      actor: d.actor ?? (standard ? (`mission:${d.missionId}` as MissionActor) : 'mission:auto'),
+      actor: d.actor ?? (standard ? missionActor(d.missionId) : 'mission:auto'),
       payload: {
         verdict: d.verdict,
         mode: d.mode ?? 'yolo',

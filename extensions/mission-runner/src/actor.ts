@@ -41,3 +41,7 @@ export function isOwnerActor(actor: CharterActor): boolean {
   // `RegExp.test` coerces its argument, so `['cli']` would pass: only a real string can be an owner.
   return typeof actor.id === 'string' && OWNER_ID.test(actor.id);
 }
+
+/** `mission:<id>`: a mission acting on itself (never an owner). */
+export const missionActor = (missionId: string): MissionActor =>
+  `mission:${missionId}` as MissionActor;

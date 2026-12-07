@@ -13,6 +13,7 @@ import { sha256 } from '../sha256';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { briefOptions, type IntakeBrief, type MissionBriefPort } from '../think/brief-intake';
+import { yoloActive } from '../yolo-active';
 import {
   type AdoptVerdict,
   fitsBudget,
@@ -245,8 +246,7 @@ export class ActBridge {
   async run(mission: Mission, charter: MissionCharter): Promise<ActBridgeResult> {
     const out: ActBridgeResult = { adopted: [], rejected: [], waiting: [], goals: [] };
     if (mission.level < 1 || mission.state !== 'active') return out;
-    const yolo =
-      mission.mode === 'yolo' && (await this.#deps.constitution()).missions?.allowYolo === true;
+    const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     await this.#adopt(mission, charter, yolo, out);
     await this.#startGoals(mission, charter, out);
     return out;
