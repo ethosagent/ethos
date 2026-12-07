@@ -16,8 +16,11 @@ import type {
   BeforeToolCallPayload,
   ExecutionPosture,
   HookRegistry,
+  MissionAskVerdict,
   PersonalityConfig,
 } from '@ethosagent/types';
+
+export type { MissionAskVerdict };
 
 /** Result returned by a danger predicate. `null` = no approval needed. */
 export type DangerReason = string | null;
@@ -59,18 +62,7 @@ export type SmartApprovalCallback = (
   personality?: PersonalityConfig,
 ) => Promise<SmartVerdict>;
 
-/**
- * What a mission's grant says about a call the predicate would otherwise ASK about
- * (Missions P2 task 2.3a).
- *
- *   `allow`  — the grant pre-authorises it; the predicate returns `null`.
- *   `refuse` — outside the grant; the predicate returns `out of mission grant: <why>`.
- *   `pass`   — not a mission call, or no opinion; the predicate returns what it always did.
- */
-export type MissionAskVerdict =
-  | { verdict: 'allow' }
-  | { verdict: 'refuse'; why: string }
-  | { verdict: 'pass' };
+// `MissionAskVerdict` (Missions P2 task 2.3a) lives in `@ethosagent/types` (mission-act.ts).
 
 /**
  * Answers a call the predicate would ask a human about, on a mission turn. Consulted only at the
@@ -307,7 +299,8 @@ export interface CreateDangerPredicateOptions {
    * Consult points, all inside {@link createDangerPredicate}'s returned function: `manual` mode
    * (and `off` without `allowAutoApproveDangerousTools`, which behaves as `manual`), `smart` mode
    * when the reviewer says `ask` or no `smartApprove` is wired, and a `riskClassifiers` reason.
-   * NEVER consulted for: a hardline command (returned first), a command substitution, an
+   * NEVER consulted for: a hardline command (returned first), a command substitution, a failed
+   * risk classifier (`risk classifier failed: …`, refused as before), an
    * {@link ALWAYS_HUMAN_TOOLS} call, `off` + `allowAutoApproveDangerousTools` (already `null`), a
    * reviewer `approve` (`null`) or `deny` (denied; see {@link onSmartDeny}), or an unflagged call.
    * A throw is `out of mission grant: mission ask failed` (fail closed). Enforced by
@@ -319,7 +312,7 @@ export interface CreateDangerPredicateOptions {
    * deny; `missionAsk` never sees a deny. A throw is swallowed: the denial is returned regardless.
    * Pinned by `__tests__/danger-predicate-mission-ask.test.ts`.
    */
-  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void;
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
 }
 
 /**
@@ -508,6 +501,7 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // A human-only tool is flagged with a named reason and never auto-approved (see below).
     const humanOnly = ALWAYS_HUMAN_TOOLS.includes(payload.toolName);
     let dangerReason: string | null = null;
+    let classifierFailed = false;
     if (commandReason) {
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
     } else if (
@@ -524,6 +518,7 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
         try {
           dangerReason = await classify(payload);
         } catch (err) {
+          classifierFailed = true;
           dangerReason = `risk classifier failed: ${err instanceof Error ? err.message : String(err)}`;
         }
         if (dangerReason) break;
@@ -551,16 +546,17 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
       if (verdict.decision === 'deny') {
         const denied = `denied by reviewer: ${verdict.reason}`;
         try {
-          opts.onSmartDeny?.(payload, verdict.reason);
+          // An async callback's rejection is swallowed too: the denial is returned regardless.
+          Promise.resolve(opts.onSmartDeny?.(payload, verdict.reason)).catch(() => {});
         } catch {
           return denied;
         }
         return denied;
       }
     }
-    // Would be asked. A human-only tool and a command substitution never go to a mission
-    // (`missionAsk` docs); everything else may be answered by the mission's grant.
-    if (opts.missionAsk && !humanOnly && !commandReason) {
+    // Would be asked. A human-only tool, a command substitution and a failed risk classifier never
+    // go to a mission (`missionAsk` docs); everything else may be answered by the mission's grant.
+    if (opts.missionAsk && !humanOnly && !commandReason && !classifierFailed) {
       return askMission(opts.missionAsk, payload, dangerReason);
     }
     return dangerReason;

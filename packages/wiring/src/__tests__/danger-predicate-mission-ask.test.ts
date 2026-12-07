@@ -214,6 +214,41 @@ describe('createDangerPredicate missionAsk: never consulted', () => {
     });
     expect(await pred(call('write_file'))).toBe('denied by reviewer: why');
   });
+
+  it('an async-rejecting onSmartDeny is swallowed: denial returned, no unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', listener);
+    try {
+      const pred = createDangerPredicate({
+        getPersonality: () => person('smart'),
+        smartApprove: smart('deny'),
+        onSmartDeny: async () => {
+          throw new Error('async boom');
+        },
+      });
+      expect(await pred(call('write_file'))).toBe('denied by reviewer: why');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
+
+  it('a risk classifier failure is never put to missionAsk (refused, not auto-allowed)', async () => {
+    const missionAsk = vi.fn<MissionAsk>(async () => ({ verdict: 'allow' }));
+    const pred = createDangerPredicate({
+      getPersonality: () => person('manual'),
+      riskClassifiers: [
+        async () => {
+          throw new Error('classifier down');
+        },
+      ],
+      missionAsk,
+    });
+    expect(await pred(call('browser_click'))).toBe('risk classifier failed: classifier down');
+    expect(missionAsk).not.toHaveBeenCalled();
+  });
 });
 
 describe('createDangerPredicate missionAsk: consulted', () => {

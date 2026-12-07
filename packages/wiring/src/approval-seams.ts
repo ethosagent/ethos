@@ -118,7 +118,7 @@ export interface CreateApprovalDangerPredicateOptions {
    */
   missionAsk?: MissionAsk;
   /** Forwarded to `createDangerPredicate` — see `CreateDangerPredicateOptions.onSmartDeny`. */
-  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void;
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
   /**
    * The smart reviewer's decision site (plan decision-provider-jev §8.2) —
    * `CreateAgentLoopResult.approverDecision` of the build whose loops these

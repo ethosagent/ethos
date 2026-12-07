@@ -121,8 +121,8 @@ register_anchors:
     - { path: packages/surface-kit/src/approval-args.ts, line: 42, contains: "export function formatApprovalArgs" }
 
   G-APP:
-    - { path: packages/wiring/src/danger-predicate.ts, line: 545, contains: "mode === 'smart' && opts.smartApprove" }
-    - { path: packages/wiring/src/danger-predicate.ts, line: 475, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 540, contains: "mode === 'smart' && opts.smartApprove" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 468, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
@@ -203,7 +203,7 @@ register_anchors:
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 175 packages: 11 at Tier 0, 39 at Tier 1, 125 at Tier 2.
+# apps/ carries a tier. 176 packages: 11 at Tier 0, 40 at Tier 1, 125 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -1195,6 +1195,11 @@ tiers:
     package: "@ethosagent/tools-todo"
     tier: 2
     assigned: 2026-08-12
+
+  extensions/tools-missions:
+    package: "@ethosagent/tools-missions"
+    tier: 1
+    assigned: 2026-12-07
 
   extensions/tools-ui:
     package: "@ethosagent/tools-ui"

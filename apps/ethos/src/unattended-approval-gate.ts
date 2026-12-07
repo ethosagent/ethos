@@ -92,6 +92,9 @@ export function createUnattendedApprovalGate(
 
 /** What the agent is told when a flagged call is refused on the systemLoop. */
 export function unattendedApprovalRejection(toolName: string, reason: string): string {
+  // A mission-grant refusal already says what to do; wrapping it in "no human is present" misleads.
+  // Pinned by `__tests__/unattended-approval-gate-mission-ask.test.ts`.
+  if (reason.startsWith('out of mission grant:')) return reason;
   return `no human is present to approve ${toolName} (${reason})`;
 }
 
@@ -129,7 +132,7 @@ export interface WireUnattendedApprovalGateOptions {
    *  `__tests__/unattended-approval-gate-mission-ask.test.ts`. */
   missionAsk?: MissionAsk;
   /** Forwarded smart-reviewer deny callback (`CreateDangerPredicateOptions.onSmartDeny`). */
-  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void;
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
   /** `CreateAgentLoopResult.executionPostureFor` of the build these loops come
    *  from, forwarded to `createApprovalDangerPredicate` (required there): under a
    *  host-local posture the shell tools are flagged, so with nobody to ask they

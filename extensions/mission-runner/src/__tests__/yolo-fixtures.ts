@@ -25,6 +25,10 @@ export const META: MissionToolMetaTable = {
     classOf: (a) => ({ class: 'pr_open', target: `github:${String(a.repo)}` }),
   },
   sandbox_tool: { effect: 'none' },
+  pay: {
+    effect: 'class',
+    classOf: (a) => ({ class: 'payment', target: 'service:pay', usd: Number(a.usd) }),
+  },
 };
 
 export interface Appended {
@@ -39,13 +43,14 @@ export interface SetupOptions {
   level?: MissionLevel;
   allowYolo?: boolean;
   auditThrows?: boolean;
+  grant?: MissionGrant;
 }
 
 export function setup(o: SetupOptions = {}) {
   const mode = o.mode ?? 'yolo';
   const level = o.level ?? 1;
   const appended: Appended[] = [];
-  const charter = charterDoc({ level, mode, grant: GRANT }) as unknown as MissionCharter;
+  const charter = charterDoc({ level, mode, grant: o.grant ?? GRANT }) as unknown as MissionCharter;
   const decider = new MissionAutoDecider({
     sessionMission: (id) => (id.startsWith('goal:g1') ? 'habit-coach' : null),
     guard: {

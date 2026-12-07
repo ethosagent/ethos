@@ -16,6 +16,12 @@ export {
   type UndoResult,
   type UndoSinceOutcome,
 } from './act/action-ledger';
+export {
+  createMissionAcpGate,
+  type MissionAcpAnswer,
+  type MissionAcpGateDeps,
+  type MissionAcpRequest,
+} from './act/acp-gate';
 export { type MissionGoalPort, ShadowBridge, type ShadowBridgeDeps } from './act/bridge';
 export {
   type BudgetDeps,
@@ -41,7 +47,18 @@ export {
   type MissionActGuardDeps,
   type PostureResult,
 } from './act/guard';
-export { STATIC_TOOL_META, terminalEffect } from './act/tool-meta';
+export {
+  assertMissionPosture,
+  type CodingAgentRegistry,
+  type CodingAgentResolution,
+  charterPostureRefusal,
+  createMissionPosture,
+  DEFAULT_CODING_AGENT,
+  LOCAL_PROVIDER,
+  type MissionPosturePorts,
+  resolveMissionCodingAgent,
+} from './act/posture';
+export { GIT_PUSH_META, STATIC_TOOL_META, terminalEffect } from './act/tool-meta';
 export { type CharterActor, isOwnerActor, WIDENING_REQUIRES_OWNER } from './actor';
 export {
   type CharterDiff,
@@ -172,7 +189,6 @@ export {
 } from './think/feature-discovery';
 export {
   type AutoDecision,
-  type MissionAskAnswer,
   MissionAutoDecider,
   type MissionAutoDeciderDeps,
 } from './yolo';

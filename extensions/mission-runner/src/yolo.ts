@@ -1,23 +1,22 @@
 import type {
   BeforeToolCallPayload,
   Constitution,
+  MissionActor,
+  MissionAskVerdict,
   MissionEvent,
   MissionGateClass,
 } from '@ethosagent/types';
-import { type DecideMissionCallDeps, decideMissionCall } from './act/grant-gate';
+import {
+  type DecideMissionCallDeps,
+  decideMissionCall,
+  irreversibleClassOf,
+} from './act/grant-gate';
 import type { GuardResult } from './act/guard';
+import { clipText } from './act/text-limits';
 import type { MissionAudit } from './tell/audit';
 
-/**
- * The answer to a call the danger predicate would otherwise ASK a human about. Structurally the
- * same as `MissionAskVerdict` in `packages/wiring/src/danger-predicate.ts` (an extension never
- * imports wiring); `composeMissions` binds `MissionAutoDecider.answer` to that seam in Task 2.5.
- * The predicate prefixes a refusal with `out of mission grant: `.
- */
-export type MissionAskAnswer =
-  | { verdict: 'allow' }
-  | { verdict: 'refuse'; why: string }
-  | { verdict: 'pass' };
+// `composeMissions` binds `MissionAutoDecider.answer` to the predicate's `missionAsk` seam in Task
+// 2.5; the predicate prefixes a refusal with `out of mission grant: `.
 
 export interface MissionAutoDeciderDeps extends DecideMissionCallDeps {
   audit: Pick<MissionAudit, 'append'>;
@@ -30,15 +29,23 @@ export interface AutoDecision {
   tool: string;
   class?: MissionGateClass;
   target?: string;
-  verdict: 'allow' | 'refuse';
+  verdict: 'allow' | 'refuse' | 'pass' | 'deny';
   /** The danger reason (or reviewer reason) the call was asked with. */
   reasoning: string;
   alternatives: readonly string[];
   /** The refusal code, for a `refuse`. */
   code?: string;
+  /** `standard`: logged as the mission itself, never as `mission:auto`. Default `yolo`. */
+  mode?: 'yolo' | 'standard';
+  /** Overrides the actor (the smart reviewer's deny is `reviewer`). */
+  actor?: MissionActor;
 }
 
 const ALTERNATIVES = ['refuse the call', 'ask the owner'] as const;
+/** Audit payload limits: tool and target come from model arguments, so they are clipped. */
+const TOOL_MAX = 200;
+const TARGET_MAX = 200;
+const REASONING_MAX = 500;
 
 /**
  * Decides, without a person, the calls a mission's approval path would ask about (plan D11).
@@ -49,10 +56,19 @@ const ALTERNATIVES = ['refuse the call', 'ask the owner'] as const;
  *   grant, `refuse` with the code. Both are logged as a `decision` event with actor `mission:auto`
  *   (reasoning and alternatives). It never waits. An allow whose decision cannot be recorded is a
  *   refusal (`decision_not_recorded`); a refusal stays a refusal when its log write fails.
- * - `standard`, or `yolo` while `allowYolo` is off: `allow` only for a call in a class the level
- *   grants and the grant covers (the grant is the owner's signed approval of that class), `refuse`
- *   out of grant, and `pass` for everything else (sandbox-local calls with no class), so the
- *   existing ask path runs. Nothing is written and nothing is ever logged as `mission:auto`.
+ *   (A `yolo` mission while `allowYolo` is off is treated as `standard` here; that is defence in
+ *   depth, because `validateCharter` (charter.ts:313, `yolo_not_allowed`) makes the charter invalid
+ *   first.)
+ * - `standard`: `allow` only for a call whose target was matched against a NAMED grant entry (a
+ *   class the level grants and the grant covers; the grant is the owner's signed approval of that
+ *   class). `workspace` (terminal, process_start, run_tests, lint) is covered unconditionally by
+ *   `grantCovers`, and the irreversible classes need the owner once per action (D12), so both, and
+ *   every call with no class, `pass`. Each allow and each pass is logged as a `decision` event with
+ *   actor `mission:<id>` and payload `mode: 'standard'` (never `mission:auto`); an allow whose write
+ *   fails is refused (`decision_not_recorded`), a pass stays a pass. A refusal out of grant is not
+ *   logged here (the grant gate's `tool_blocked` is its record).
+ *   Limitation: until Task 2.6a a standard `pass` reaches the existing ask path, which on an
+ *   unattended turn is a refusal ("no human is present to approve ..."); nothing yet asks the owner.
  * - a session that is not a mission's: `pass`.
  *
  * What never reaches it: a hardline command, a command substitution, a smart-reviewer deny and a
@@ -73,7 +89,7 @@ export class MissionAutoDecider {
   readonly answer = async (
     payload: BeforeToolCallPayload,
     reason: string,
-  ): Promise<MissionAskAnswer> => {
+  ): Promise<MissionAskVerdict> => {
     let seen: GuardResult | undefined;
     const guard = {
       check: async (id: string) => {
@@ -119,21 +135,71 @@ export class MissionAutoDecider {
       }
       return { verdict: 'allow' };
     }
-    return decision.class !== undefined ? { verdict: 'allow' } : { verdict: 'pass' };
+    // Standard: only a target matched against a named grant entry is allowed here. `workspace` is
+    // covered unconditionally and an irreversible class needs the owner (D12), so those pass.
+    const standard = { ...base, mode: 'standard' as const };
+    const named =
+      decision.class !== undefined &&
+      decision.class !== 'workspace' &&
+      irreversibleClassOf(decision.class) === null;
+    if (!named) {
+      try {
+        this.decide({ ...standard, verdict: 'pass' });
+      } catch {
+        // A pass stays a pass; the eventual refusal by the unattended gate is its own record.
+      }
+      return { verdict: 'pass' };
+    }
+    try {
+      this.decide({ ...standard, verdict: 'allow' });
+    } catch {
+      return { verdict: 'refuse', why: 'decision_not_recorded' };
+    }
+    return { verdict: 'allow' };
   };
 
-  /** Appends one `decision` event, actor `mission:auto`. Throws when the audit does. */
+  /**
+   * Logs a smart-reviewer deny as a `decision` (verdict `deny`, actor `reviewer`) on the call's
+   * mission. A session that is not a mission's is a no-op; every error is swallowed, because the
+   * denial itself is already returned by the predicate. Bound to `onSmartDeny`.
+   */
+  readonly reviewerDenied = async (
+    payload: BeforeToolCallPayload,
+    reason: string,
+  ): Promise<void> => {
+    try {
+      const missionId = await this.#deps.sessionMission(payload.sessionId);
+      if (missionId === null) return;
+      this.decide({
+        missionId,
+        tool: payload.toolName,
+        verdict: 'deny',
+        reasoning: reason,
+        alternatives: ALTERNATIVES,
+        actor: 'reviewer',
+      });
+    } catch {
+      // Best effort: the denial stands either way.
+    }
+  };
+
+  /**
+   * Appends one `decision` event: actor `mission:auto` (YOLO), `mission:<id>` (`mode: 'standard'`)
+   * or the given `actor`. Free text is clipped (`clipText`). Throws when the audit does.
+   */
   decide(d: AutoDecision): MissionEvent {
+    const standard = d.mode === 'standard';
     return this.#deps.audit.append({
       missionId: d.missionId,
       kind: 'decision',
-      actor: 'mission:auto',
+      actor: d.actor ?? (standard ? (`mission:${d.missionId}` as MissionActor) : 'mission:auto'),
       payload: {
         verdict: d.verdict,
-        tool: d.tool,
+        mode: d.mode ?? 'yolo',
+        tool: clipText(d.tool, TOOL_MAX),
         class: d.class ?? null,
-        target: d.target ?? null,
-        reasoning: d.reasoning,
+        target: d.target === undefined ? null : clipText(d.target, TARGET_MAX),
+        reasoning: clipText(d.reasoning, REASONING_MAX),
         alternatives: [...d.alternatives],
         ...(d.code !== undefined ? { code: d.code } : {}),
         gate: 'approval',

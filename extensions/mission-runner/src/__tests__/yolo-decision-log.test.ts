@@ -99,13 +99,16 @@ describe('MissionAutoDecider (standard mode, or yolo not allowed)', () => {
     expect(await predicateOf(decider, ['sandbox_tool'])(call('sandbox_tool'))).toBe(
       'sandbox_tool requires explicit approval',
     );
-    expect(appended).toEqual([]);
+    expect(appended.map((a) => [a.actor, a.payload.verdict])).toEqual([
+      ['mission:habit-coach', 'pass'],
+      ['mission:habit-coach', 'pass'],
+    ]);
   });
 
-  it('standard mode: a call in a class the level grants is allowed, unlogged', async () => {
+  it('standard mode: a call in a named-grant class is allowed and logged as the mission', async () => {
     const { decider, appended } = setup({ mode: 'standard' });
     expect(await decider.answer(call('pr_open', IN_GRANT), 'r')).toEqual({ verdict: 'allow' });
-    expect(appended).toEqual([]);
+    expect(appended.map((a) => a.actor)).toEqual(['mission:habit-coach']);
   });
 
   it('standard mode: out of grant refuses with the fixed text and writes no mission:auto row', async () => {
@@ -120,7 +123,7 @@ describe('MissionAutoDecider (standard mode, or yolo not allowed)', () => {
     const { decider, appended } = setup({ mode: 'yolo', allowYolo: false });
     expect(await decider.answer(call('sandbox_tool'), 'r')).toEqual({ verdict: 'pass' });
     expect(await decider.answer(call('pr_open', IN_GRANT), 'r')).toEqual({ verdict: 'allow' });
-    expect(appended).toEqual([]);
+    expect(appended.some((a) => a.actor === 'mission:auto')).toBe(false);
   });
 
   it('answer is safe to pass unbound (arrow property)', async () => {

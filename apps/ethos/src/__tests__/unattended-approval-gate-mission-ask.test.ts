@@ -4,7 +4,10 @@
 import { DefaultHookRegistry, DefaultPersonalityRegistry } from '@ethosagent/core';
 import type { MissionAsk } from '@ethosagent/wiring';
 import { describe, expect, it, vi } from 'vitest';
-import { wireUnattendedApprovalGate } from '../unattended-approval-gate';
+import {
+  unattendedApprovalRejection,
+  wireUnattendedApprovalGate,
+} from '../unattended-approval-gate';
 
 function setup(remote: boolean, missionAsk: MissionAsk) {
   const hooks = new DefaultHookRegistry();
@@ -42,7 +45,16 @@ describe('wireUnattendedApprovalGate missionAsk', () => {
   it('a trusted turn: refuse is surfaced as the unattended rejection', async () => {
     const missionAsk = vi.fn<MissionAsk>(async () => ({ verdict: 'refuse', why: 'nope' }));
     const result = await setup(false, missionAsk)('call');
-    expect(result?.error).toContain('out of mission grant: nope');
+    expect(result?.error).toBe('out of mission grant: nope');
+  });
+
+  it('unattendedApprovalRejection returns an out-of-grant reason bare, wraps any other', () => {
+    expect(unattendedApprovalRejection('call', 'out of mission grant: over_cap')).toBe(
+      'out of mission grant: over_cap',
+    );
+    expect(unattendedApprovalRejection('call', 'call requires explicit approval')).toBe(
+      'no human is present to approve call (call requires explicit approval)',
+    );
   });
 
   it('a remote-sender turn never consults missionAsk and is refused', async () => {

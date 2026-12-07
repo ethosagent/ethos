@@ -34,4 +34,16 @@ export type MissionToolEffect =
       classOf(args: Record<string, unknown>): MissionCallEffect | { refuse: string };
     };
 
+/**
+ * What a mission's grant says about a call the danger predicate would otherwise ASK about:
+ * `allow` (the predicate returns `null`), `refuse` (it returns `out of mission grant: <why>`) or
+ * `pass` (not a mission call, or no opinion: the predicate returns what it always did).
+ * Produced by `MissionAutoDecider.answer` (extensions/mission-runner/src/yolo.ts), consumed by
+ * `createDangerPredicate` (packages/wiring/src/danger-predicate.ts).
+ */
+export type MissionAskVerdict =
+  | { verdict: 'allow' }
+  | { verdict: 'refuse'; why: string }
+  | { verdict: 'pass' };
+
 export type MissionToolMetaTable = Readonly<Record<string, MissionToolEffect>>;
