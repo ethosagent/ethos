@@ -30,7 +30,7 @@ import {
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
-import { runUndoVerb } from './missions-undo';
+import { runResumeClass, runUndoVerb } from './missions-undo';
 
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
@@ -46,7 +46,8 @@ import { runUndoVerb } from './missions-undo';
 // `questions <id>` lists the open questions (full text) and recent FYIs; `answer <id> <questionId>
 // <option|skip|undo>` answers one as actor `cli` and is refused from an agent shell (`agentShellGuard`).
 // `undo <id> <actionId>`, `promote <id>` and `demote <id>` live in missions-undo.ts and are refused from an
-// agent shell too (`missions-cli-undo.test.ts`).
+// agent shell too (`missions-cli-undo.test.ts`); so is `resume-class <id> <class>`
+// (`missions-cli-resume-class.test.ts`).
 // Agent shell guard: `answer`, `activate`, `resume`, `idea ... adopt` and `idea ... reject` (both decisions are
 // the owner's) and a `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
@@ -62,7 +63,7 @@ import { runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -85,6 +86,7 @@ export interface MissionsCommandDeps {
     | 'answerQuestion'
     | 'save'
     | 'undoAction'
+    | 'resumeClass'
   >;
   storage: Storage;
   dataDir: string;
@@ -402,6 +404,10 @@ export async function runMissionsCommand(
         `${m.id}  ${m.state}  ${m.title}`,
         `Status: ${status.sentence}`,
         ...(status.verb === null ? [] : [`Next: ${status.verb}`]),
+        ...(status.pausedClasses ?? []).map(
+          (p) =>
+            `Paused: ${p.class} (${p.failures} failures). Resume: ethos missions resume-class ${m.id} ${p.class}`,
+        ),
         ...(latest === null
           ? []
           : [
@@ -565,6 +571,9 @@ export async function runMissionsCommand(
     case 'promote':
     case 'demote':
       return runUndoVerb(verb, positionals(rest), deps, (what) => agentShellGuard(deps, what));
+
+    case 'resume-class':
+      return runResumeClass(positionals(rest), deps, (what) => agentShellGuard(deps, what));
 
     case 'trace': {
       const missionId = needId();

@@ -230,6 +230,15 @@ export interface MissionsRuntime {
     actor: MissionActor,
   ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null>;
   /**
+   * The owner lifts the circuit breaker's pause on one action class under the write lock; `null`
+   * when busy. A refusal carries a code: `owner_required`, `not_paused`, `mission_not_found`.
+   */
+  resumeClass(
+    missionId: string,
+    cls: string,
+    actor: MissionActor,
+  ): Promise<{ ok: true } | { ok: false; code: string } | null>;
+  /**
    * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
    * `decision` event and the item's new state in one transaction), under the write lock. `null`
    * when the lock stayed busy. Throws like the machine (`owner_required`, `illegal_transition`,

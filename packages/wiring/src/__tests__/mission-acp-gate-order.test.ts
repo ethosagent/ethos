@@ -25,7 +25,7 @@ const request = (command: string) => ({
   options: OPTIONS,
 });
 
-function gates(denyRules: string[]) {
+function gates(denyRules: string[], paused?: (missionId: string, cls: string) => boolean) {
   const events: Array<{ payload: Record<string, unknown> }> = [];
   const reached: string[] = [];
   const guardCalls: string[] = [];
@@ -49,6 +49,7 @@ function gates(denyRules: string[]) {
             : { class: 'workspace', target: 'shell' },
       },
     },
+    ...(paused ? { paused } : {}),
     audit: {
       append: (e) => {
         events.push(e as never);
@@ -84,6 +85,13 @@ describe('mission ACP gate order', () => {
     });
     expect(events).toHaveLength(1);
     expect(events[0]?.payload).toMatchObject({ code: 'use_mission_tool', gate: 'acp' });
+    expect(reached).toEqual([]);
+  });
+
+  it('a class the circuit breaker paused is refused class_paused_by_breaker (the wrap takes `paused`)', async () => {
+    const { gate, events, reached } = gates([], (_id, cls) => cls === 'workspace');
+    expect(await gate(request('pnpm test'))).toEqual({ outcome: 'selected', optionId: 'deny' });
+    expect(events[0]?.payload).toMatchObject({ code: 'class_paused_by_breaker', gate: 'acp' });
     expect(reached).toEqual([]);
   });
 

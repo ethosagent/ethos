@@ -209,6 +209,23 @@ function promotableDetailPage(): string {
   qc.setQueryData(missionsKeys.detail('m1'), { ...detail, charterLevel: 1 });
   return detailPage(qc);
 }
+/** An active mission whose deploys the circuit breaker paused: Resume shows beside the status line. */
+function breakerPausedPage(): string {
+  const qc = seeded();
+  const detail = qc.getQueryData<{ mission: typeof SUMMARY }>(missionsKeys.detail('m1'));
+  qc.setQueryData(missionsKeys.detail('m1'), {
+    ...detail,
+    mission: {
+      ...SUMMARY,
+      status: {
+        sentence: 'Deploying is paused after 2 failures. Everything else continues.',
+        verb: 'Undo last',
+        pausedClasses: [{ class: 'deploy', label: 'Deploying', failures: 2 }],
+      },
+    },
+  });
+  return detailPage(qc);
+}
 /** Paused by the engine because the charter file was edited by hand. */
 function changedOutsidePage(): string {
   const qc = seeded();
@@ -280,6 +297,7 @@ describe('missions parity: CLI verbs', () => {
       actionsDetailPage(),
       demotableDetailPage(),
       promotableDetailPage(),
+      breakerPausedPage(),
       editor(),
       settingsPane(),
     ].join('\n');
@@ -296,6 +314,14 @@ describe('missions parity: CLI verbs', () => {
     expect(promotableDetailPage()).toContain('data-mission-verb="promote"');
     expect(promotableDetailPage()).not.toContain('data-mission-verb="demote"');
     expect(detailPage()).not.toContain('data-mission-verb="promote"');
+  });
+
+  it('resume-class shows only for a class the breaker paused, with its label', () => {
+    const html = breakerPausedPage();
+    expect(html).toContain('data-mission-verb="resume-class"');
+    expect(html).toContain('data-mission-paused-class="deploy"');
+    expect(html).toContain('Resume deploying');
+    expect(detailPage()).not.toContain('data-mission-verb="resume-class"');
   });
 
   it('pause shows for an active mission and resume for a paused one', () => {

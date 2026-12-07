@@ -44,6 +44,47 @@ function undoRefused(code: string, missionId: string): never {
   });
 }
 
+/**
+ * `ethos missions resume-class <id> <class>`: the owner lifts the circuit breaker's pause on one
+ * action class, as actor `cli` (`MissionsRuntime.resumeClass`, the path `missions.resumeClass` runs).
+ * Refused from an agent shell through `guard` (`missions-cli-resume-class.test.ts`, "from an agent
+ * shell"). `ethos missions show <id>` prints each paused class with this command.
+ */
+export async function runResumeClass(
+  positionals: readonly string[],
+  deps: { missions: Pick<MissionsRuntime, 'resumeClass'> },
+  guard: (what: string) => void,
+): Promise<MissionsOutput> {
+  const [missionId, cls] = positionals;
+  if (missionId === undefined || cls === undefined) {
+    throw invalid(
+      'resume-class needs a mission id and an action class',
+      'ethos missions resume-class <id> <class>',
+    );
+  }
+  guard('resuming a paused action class');
+  const r = await deps.missions.resumeClass(missionId, cls, 'cli');
+  if (r === null) throw busy();
+  if (!r.ok) {
+    if (r.code === 'mission_not_found') {
+      throw notFound(
+        `mission "${missionId}" does not exist`,
+        'Check the id with "ethos missions list".',
+      );
+    }
+    throw new EthosError({
+      code: r.code === 'owner_required' ? 'FORBIDDEN' : 'INVALID_INPUT',
+      cause: `${r.code}: ${r.code === 'not_paused' ? `"${cls}" is not paused` : 'only the owner can resume a class'}`,
+      action: `Nothing was changed. See what is paused with "ethos missions show ${missionId}".`,
+      details: { reason: r.code },
+    });
+  }
+  return {
+    lines: [`${missionId}: ${cls} resumed`],
+    data: { mission: { id: missionId, resumed: cls } },
+  };
+}
+
 /** `undo`, `promote` or `demote`; `positionals` are the arguments after the verb, flags removed. */
 export async function runUndoVerb(
   verb: 'undo' | 'promote' | 'demote',

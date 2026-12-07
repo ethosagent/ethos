@@ -12,6 +12,7 @@ import {
   type OpenQuestion,
   parseMissionOwnerChannel,
   type QuestionDelivery,
+  unpauseClass,
 } from '@ethosagent/mission-runner';
 import type {
   Constitution,
@@ -161,6 +162,8 @@ export interface QuestionMethodsDeps {
   build(): {
     questions: MissionDecisionService;
     act: { ledger: Pick<MissionActionLedger, 'undo'> };
+    view: MissionStoreNoUpdate;
+    audit: MissionAudit;
   };
   refusals: {
     disabled: { code: string; message: string };
@@ -234,6 +237,29 @@ export function questionMethods(d: QuestionMethodsDeps) {
                 },
               } as const)
             : ({ ok: false, code: r.code } as const);
+        });
+        return done.held ? done.value : null;
+      }),
+    /**
+     * The owner lifts a breaker pause on one action class (`unpauseClass`) under the write lock; `null`
+     * when busy. The one path the web (`missions.resumeClass`) and the CLI (`resume-class`) share, so
+     * a pause never depends on an FYI card still being on screen. Enforcer of "only an owner": here
+     * and in `unpauseClass`. Pinned by `__tests__/compose-missions-resume-class.test.ts`.
+     */
+    resumeClass: (
+      missionId: string,
+      cls: string,
+      actor: MissionActor,
+    ): Promise<{ ok: true } | { ok: false; code: string } | null> =>
+      d.guarded(async () => {
+        await live();
+        if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' } as const;
+        const done = await d.locked(async () => {
+          const b = d.build();
+          if (b.view.getMission(missionId) === null) {
+            return { ok: false, code: 'mission_not_found' } as const;
+          }
+          return unpauseClass({ store: b.view, audit: b.audit }, missionId, cls, actor);
         });
         return done.held ? done.value : null;
       }),

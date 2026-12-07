@@ -71,6 +71,15 @@ export function useUndoAction() {
   });
 }
 
+/** Lift the circuit breaker's pause on one action class (`missions.resumeClass`); every missions read is stale after. */
+export function useResumeClass() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; class: string }) => rpc.missions.resumeClass(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}
+
 /** Promote or demote one step (`missions.promote`, `missions.demote`). */
 export function useMoveLevel() {
   const qc = useQueryClient();

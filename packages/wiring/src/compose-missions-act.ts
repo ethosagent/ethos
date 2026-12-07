@@ -310,7 +310,12 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
   const sessionMission = createMissionSessionResolver({ ...resolverDeps, sessionKeyOf });
   const guard = { check: (missionId: string) => d.built().act.guard.check(missionId) };
   const audit = { append: (e: Parameters<MissionAudit['append']>[0]) => d.built().audit.append(e) };
-  // `paused`: a class the circuit breaker paused is refused `class_paused_by_breaker` (Task 3.3).
+  // `paused`: a class the circuit breaker paused is refused `class_paused_by_breaker` (Task 3.3); the
+  // ACP wrap below gets the same dependency, so a coding agent's call is refused the same way.
+  // Limitation: a `terminal` call that runs `docker compose up` is class `workspace`, not `deploy`, so a
+  // deploy pause does not stop it, the same tripwire limit as the grant. Inside a sandbox it cannot
+  // reach a host daemon (execution-docker `mount-vet.ts` forbids the docker socket mount, and the
+  // sandbox backend attests `noDockerSocket`); on a `local` workspace it can.
   const decide = {
     sessionMission,
     guard,
@@ -364,7 +369,10 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     canStart: (missionId, runnerName) =>
       createMissionCanStart({ guard, codingAgents })(missionId, runnerName),
     wrapGate: (inner, missionId) =>
-      createMissionAcpWrap({ guard, meta: MISSION_TOOL_META, audit })(inner, missionId),
+      createMissionAcpWrap({ guard, meta: MISSION_TOOL_META, audit, paused: decide.paused })(
+        inner,
+        missionId,
+      ),
     providerOf,
     runnerFor: async (goalId) => {
       const { view, charters } = d.built();

@@ -59,7 +59,11 @@ export {
   DEFAULT_REVERTS,
   isClassPaused,
   MissionCircuitBreaker,
+  type PausedClass,
   pausedClasses,
+  pausedClassesOf,
+  type UnpauseDeps,
+  unpauseClass,
 } from './act/circuit-breaker';
 export {
   createOnGoalEnded,

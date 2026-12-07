@@ -33,9 +33,11 @@ import {
   type MissionPosturePorts,
   type MissionRuntimePorts,
   type MissionStatus,
+  type PausedClass,
   type PreflightProbes,
   type PreflightResult,
   parseCharter,
+  pausedClassesOf,
   preflightMission,
   renderMissionStatus,
 } from '@ethosagent/mission-runner';
@@ -114,7 +116,7 @@ export function missionStatusOf(
   m: Mission,
   view: Pick<MissionsReadView, 'listEvents' | 'listBacklog'>,
   ctx: { personalityName: string | null; enabled: boolean },
-): MissionStatus {
+): MissionStatus & { pausedClasses?: PausedClass[] } {
   let last: string | undefined;
   let next: string | undefined;
   if (m.state === 'active' && m.level > 0) {
@@ -133,15 +135,20 @@ export function missionStatusOf(
       }
     }
   }
-  const breaker = m.state === 'active' ? breakerStatusOf(view.listEvents(m.id)) : undefined;
-  return renderMissionStatus({
-    mission: m,
-    ...(breaker !== undefined ? { breaker } : {}),
-    personality: ctx.personalityName === null ? null : { name: ctx.personalityName },
-    missionsEnabled: ctx.enabled,
-    ...(last !== undefined ? { last } : {}),
-    ...(next !== undefined ? { next } : {}),
-  });
+  const paused = m.state === 'active' ? pausedClassesOf(view.listEvents(m.id)) : [];
+  const breaker = breakerStatusOf(paused);
+  return {
+    ...renderMissionStatus({
+      mission: m,
+      ...(breaker !== undefined ? { breaker } : {}),
+      personality: ctx.personalityName === null ? null : { name: ctx.personalityName },
+      missionsEnabled: ctx.enabled,
+      ...(last !== undefined ? { last } : {}),
+      ...(next !== undefined ? { next } : {}),
+    }),
+    // Every surface reads the paused classes from here, so a pause is never only on a chat card.
+    ...(paused.length > 0 ? { pausedClasses: paused } : {}),
+  };
 }
 
 export interface MissionEnvironment {

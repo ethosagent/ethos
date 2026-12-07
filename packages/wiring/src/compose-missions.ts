@@ -1,5 +1,4 @@
 import { loadConstitution } from '@ethosagent/constitution';
-import { parseInitiativeFile } from '@ethosagent/initiative-runner';
 import {
   createMissionAuditView,
   createMissionPosture,
@@ -33,7 +32,8 @@ import {
   createMissionGoalPort,
   UNBOUND_GITHUB_TOKENS,
 } from './compose-missions-act';
-import { createBreakerPass } from './compose-missions-breaker';
+import { type BreakerSends, createBreakerPass } from './compose-missions-breaker';
+import { initiativeDigestTime } from './compose-missions-digest-time';
 import {
   buildQuestionParts,
   questionMethods,
@@ -159,6 +159,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     charters: MissionCharterService;
     act: ActParts;
     questions: MissionDecisionService;
+    atomic: <T>(fn: () => T) => T;
     close(): void;
   }
   let built: Built | undefined;
@@ -190,10 +191,6 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     deps.startGoal ?? (async () => {}),
   );
 
-  /**
-   * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
-   * Only called after `initiatives.ready()` (the runner's `think.available`), so it never opens the ledger.
-   */
   /**
    * The linked initiatives that belong to the mission's personality. A link to another
    * personality's initiative (written before `reconcile` refused it, or by hand) carries nothing
@@ -233,6 +230,10 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         ctx,
       ),
   };
+  /**
+   * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
+   * Only called after `initiatives.ready()` (the runner's `think.available`), so it never opens the ledger.
+   */
   const ideas: MissionIdeaPort = {
     ideasForMission: (missionId) =>
       ownLinkedInitiatives(missionId).flatMap((initiativeId) =>
@@ -299,7 +300,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
               notify: () => notify,
               now: deps.now ?? (() => new Date()),
               timeZone: deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone),
-              defaultReportTime: initiativeDigestTime,
+              defaultReportTime: (id) => initiativeDigestTime(initiatives, storage, id),
               ...(deps.isOwnerDm ? { ownerDm: deps.isOwnerDm } : {}),
               ...(deps.reportTurnTimeoutMs !== undefined
                 ? { turnTimeoutMs: deps.reportTurnTimeoutMs }
@@ -392,6 +393,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         charters: service,
         act,
         questions: asking.questions,
+        atomic: (fn) => store.atomic(fn),
         close: () => store.close(),
       };
       return built;
@@ -401,29 +403,20 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     }
   };
 
+  /** The circuit breaker's tick pass (Task 3.3), built once here; it reads `build()` lazily. */
+  const breakerPass = createBreakerPass({
+    built: build,
+    constitution: readConstitution,
+    notify: () => notify,
+    atomic: (fn) => build().atomic(fn),
+    warn: (m) => log.warn(m),
+  });
+
   /** True while nothing is built, missions are off and no ledger exists: nothing to do, nothing to open. */
   async function inert(): Promise<boolean> {
     if (built) return false;
     if ((await readConstitution()).missions?.enabled === true) return false;
     return !(await storage.exists(dbPath));
-  }
-
-  /**
-   * `cadence.report` default: the linked initiative's `delivery.digest_time` (its file, read through
-   * Storage). `undefined` when nothing is linked or the file has no usable time.
-   */
-  async function initiativeDigestTime(missionId: string): Promise<string | undefined> {
-    if (!(await initiatives.ready())) return undefined;
-    for (const initiativeId of initiatives.missionLinks.linkedTo(missionId)) {
-      const row = initiatives.store.getInitiative(initiativeId);
-      const text = row === null ? null : await storage.read(row.configPath);
-      if (text === null) continue;
-      const parsed = parseInitiativeFile(text);
-      if (parsed.ok && /^\d{1,2}:\d{2}$/.test(parsed.file.delivery.digest_time)) {
-        return parsed.file.delivery.digest_time;
-      }
-    }
-    return undefined;
   }
 
   /** A mission whose row is live: present and not stopped or ended. */
@@ -599,18 +592,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         }
         let result: TickResult;
         let runner: MissionRunner;
+        let sendBreakerCards: BreakerSends;
         try {
           if (disposed) return { skipped: 'disposed' };
           runner = build().runner;
           // Phase 1, under the lock: decide, collect facts, write the report rows.
           result = await runner.tick({ deferReports: true });
-          // Task 3.3: trip the circuit breaker for failures that settled since the last tick.
-          await createBreakerPass({
-            built: build,
-            constitution: readConstitution,
-            notify: () => notify,
-            warn: (m) => log.warn(m),
-          })();
+          // Task 3.3: trip the circuit breaker for failures that settled since the last tick; its
+          // cards are queued here and sent below, after the lock.
+          sendBreakerCards = await breakerPass();
           // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.
           for (const m of result.missions) {
             if (m.outcome === 'ended') await reconcileQuietly(m.id, []);
@@ -619,6 +609,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           lock.release();
         }
         // Phases 2 and 3, lock released: the LLM turns and sends; each store write re-takes the lock.
+        await sendBreakerCards();
         await runner.flushReports({ signal: disposeController.signal, lock: reportLock });
         return { result };
       }),

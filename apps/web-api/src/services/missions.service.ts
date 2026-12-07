@@ -22,6 +22,7 @@ import {
   MissionsQuestionsOutputSchema,
   type MissionsReportsInputSchema,
   MissionsReportsOutputSchema,
+  MissionsResumeClassOutputSchema,
   MissionsSettingsOutputSchema,
   type MissionsSettingsSaveBlockSchema,
   MissionsSettingsSaveOutputSchema,
@@ -446,6 +447,35 @@ export class MissionsService {
       throw new ORPCError(code, { status, message: why.message, data: { reason: why.reason } });
     }
     return MissionsUndoOutputSchema.parse({ action: r.action });
+  }
+
+  /**
+   * Lifts the circuit breaker's pause on one action class as `web:admin`
+   * (`MissionsRuntime.resumeClass`). `not_paused` is 409 `CONFLICT` with that reason, an unknown
+   * mission 404, a non-owner actor 403. Pinned by `missions-rpc-resume-class.test.ts`.
+   */
+  async resumeClass(id: string, cls: string): Promise<Out<typeof MissionsResumeClassOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    let r: Awaited<ReturnType<MissionsRuntime['resumeClass']>>;
+    try {
+      r = await runtime.resumeClass(id, cls, WEB_ADMIN_ACTOR);
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      return refusal(coded.code, coded.message);
+    }
+    if (r === null) throw busy();
+    if (!r.ok) {
+      if (r.code === 'not_paused') {
+        throw new ORPCError('CONFLICT', {
+          status: 409,
+          message: `not_paused: "${cls}" is not paused`,
+          data: { reason: 'not_paused' },
+        });
+      }
+      return refusal(r.code, `"${cls}" was not resumed`);
+    }
+    return MissionsResumeClassOutputSchema.parse({ id, class: cls, resumed: true });
   }
 
   /** Raises or lowers the level one step as `web:admin` (`moveMissionLevel`). */

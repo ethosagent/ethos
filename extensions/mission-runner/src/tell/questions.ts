@@ -207,6 +207,23 @@ export class MissionDecisionService {
     this.#deps = deps;
   }
 
+  /**
+   * A service that stores exactly as this one does but hands each card to `sink` instead of sending
+   * it, so the caller sends after it has released a lock (`createBreakerPass`). `ask` itself is not
+   * changed for anyone else. Pinned by `compose-missions-breaker.test.ts`, "no send happens while
+   * the lock is held".
+   */
+  deferDelivery(sink: Array<() => Promise<void>>): MissionDecisionService {
+    const send = this.#deps.deliver;
+    if (send === undefined) return this;
+    return new MissionDecisionService({
+      ...this.#deps,
+      deliver: async (mission, card) => {
+        sink.push(() => send(mission, card));
+      },
+    });
+  }
+
   #atomic<T>(fn: () => T): T {
     return this.#deps.atomic === undefined ? fn() : this.#deps.atomic(fn);
   }

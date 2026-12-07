@@ -68,7 +68,7 @@ describe('missions contract drift', () => {
       'utf8',
     );
     const body = source.slice(source.indexOf('export async function runMissionsCommand'));
-    const handled = [...body.matchAll(/^ {4}case '([a-z]+)':/gm)].map((m) => m[1]);
+    const handled = [...body.matchAll(/^ {4}case '([a-z-]+)':/gm)].map((m) => m[1]);
     expect([...MISSION_CLI_VERBS].sort()).toEqual(handled.sort());
   });
 

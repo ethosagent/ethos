@@ -93,4 +93,8 @@ export const missionsRouter = {
     requireAdminSession(context);
     return context.missions.moveLevel(input.id, 'demote');
   }),
+  resumeClass: os.missions.resumeClass.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.resumeClass(input.id, input.class);
+  }),
 };

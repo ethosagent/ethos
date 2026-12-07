@@ -102,7 +102,13 @@ export function createMissionAcpGate(
         if (mapped.length === 0) return refuse('tool_unclassified');
         for (const toolName of mapped) {
           const decision = await decideMissionCall(
-            { guard: deps.guard, meta: deps.meta, sessionMission: () => missionId },
+            {
+              guard: deps.guard,
+              meta: deps.meta,
+              sessionMission: () => missionId,
+              // A class the circuit breaker paused is refused here too (`mission-acp-gate-order.test.ts`).
+              ...(deps.paused ? { paused: deps.paused } : {}),
+            },
             { sessionId: req.jobId, toolName, args: req.rawInput },
           );
           if (decision.verdict === 'refuse') return refuse(decision.code, decision);

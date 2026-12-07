@@ -45,9 +45,20 @@ export const MISSION_STATUS_VERBS = [
   'Undo last',
   'Pick a personality',
 ] as const;
+/**
+ * `pausedClasses`: the action classes the circuit breaker paused (`pausedClassesOf`), present only
+ * while there are some. Each is lifted with `missions.resumeClass`, so a pause never depends on a
+ * chat card still being on screen.
+ */
+export const MissionPausedClassSchema = z.object({
+  class: z.string(),
+  label: z.string(),
+  failures: z.number().int().nonnegative(),
+});
 export const MissionStatusSchema = z.object({
   sentence: z.string(),
   verb: z.enum(MISSION_STATUS_VERBS).nullable(),
+  pausedClasses: z.array(MissionPausedClassSchema).optional(),
 });
 export type MissionStatus = z.infer<typeof MissionStatusSchema>;
 
@@ -255,6 +266,19 @@ export const MissionsUndoOutputSchema = z.object({
     parentActionId: z.string().nullable(),
     state: MissionActionRowSchema.shape.state,
   }),
+});
+/**
+ * Lift the circuit breaker's pause on one action class as the owner (`MissionsRuntime.resumeClass`,
+ * actor `web:admin`). 409 `CONFLICT` with `data.reason` `not_paused` when the class is not paused,
+ * 404 for an unknown mission, 403 for a non-owner session.
+ */
+export const MissionsResumeClassInputSchema = z
+  .object({ id: z.string().min(1), class: z.string().min(1) })
+  .strict();
+export const MissionsResumeClassOutputSchema = z.object({
+  id: z.string(),
+  class: z.string(),
+  resumed: z.literal(true),
 });
 /**
  * Move the level one step as the owner (`moveMissionLevel`). 409 `CONFLICT` with `data.reason`:
@@ -528,4 +552,5 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'undo',
   'promote',
   'demote',
+  'resume-class',
 ];

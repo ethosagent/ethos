@@ -20,6 +20,8 @@ import {
   MissionsQuestionsOutputSchema,
   MissionsReportsInputSchema,
   MissionsReportsOutputSchema,
+  MissionsResumeClassInputSchema,
+  MissionsResumeClassOutputSchema,
   MissionsResumeInputSchema,
   MissionsSettingsOutputSchema,
   MissionsSettingsSaveInputSchema,
@@ -61,4 +63,5 @@ export const missions = {
   undo: oc.input(MissionsUndoInputSchema).output(MissionsUndoOutputSchema),
   promote: oc.input(MissionsLevelInputSchema).output(MissionsLevelOutputSchema),
   demote: oc.input(MissionsLevelInputSchema).output(MissionsLevelOutputSchema),
+  resumeClass: oc.input(MissionsResumeClassInputSchema).output(MissionsResumeClassOutputSchema),
 };

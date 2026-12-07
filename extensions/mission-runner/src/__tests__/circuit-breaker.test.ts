@@ -5,95 +5,17 @@
 
 import type {
   BeforeToolCallPayload,
-  Mission,
-  MissionActionClass,
   MissionCharter,
   MissionToolMetaTable,
 } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { isClassPaused, MissionCircuitBreaker } from '../act/circuit-breaker';
+import { isClassPaused } from '../act/circuit-breaker';
 import { createMissionGrantGate } from '../act/grant-gate';
 import { STATIC_TOOL_META } from '../act/tool-meta';
-import { createMissionStateMachine } from '../state-machine';
-import { createMissionStoreView } from '../store-view';
-import { MissionDecisionService, type QuestionDelivery } from '../tell/questions';
+import { MissionDecisionService } from '../tell/questions';
+import { HOUR, payloadOf, world } from './breaker-fixtures';
 import { OPEN_CONSTITUTION } from './fixtures';
-import { input, ledgerSetup, T0 } from './ledger-fixtures';
-
-const HOUR = 60 * 60 * 1000;
-
-function world(mode: 'standard' | 'yolo', opts: { breaker?: MissionCharter['breaker'] } = {}) {
-  const s = ledgerSetup();
-  const { store, audit, ledger, clock } = s;
-  const { machine } = createMissionStateMachine({ store, audit });
-  machine.transition('m1', { state: 'active', expectedCharterSha256: 'a'.repeat(64) }, 'web:admin');
-  store.updateMission('m1', { level: 3, mode });
-  const view = createMissionStoreView(store);
-  const cards: QuestionDelivery[] = [];
-  const questions = new MissionDecisionService({
-    store: view,
-    audit,
-    machine,
-    constitution: async () => OPEN_CONSTITUTION,
-    deliver: async (_m, card) => {
-      cards.push(card);
-    },
-  });
-  const reports: string[] = [];
-  const breaker = new MissionCircuitBreaker({
-    store: view,
-    machine,
-    audit,
-    questions,
-    constitution: async () => OPEN_CONSTITUTION,
-    charter: async () => ({ breaker: opts.breaker }),
-    report: async (_m: Mission, text: string) => {
-      reports.push(text);
-    },
-    now: () => clock.t,
-  });
-  let n = 0;
-  const act = async (
-    cls: MissionActionClass,
-    state: 'done' | 'failed',
-    extra: Record<string, unknown> = {},
-  ) => {
-    n += 1;
-    await ledger.run(
-      input({
-        class: cls,
-        toolName: cls,
-        target: `t${n}`,
-        reversible: false,
-        undoRecipe: undefined,
-        idempotencyKey: `m1:b:${cls}:t${n}`,
-        ...extra,
-      }),
-      async () => ({ state }),
-    );
-    return store.listActions('m1').at(-1);
-  };
-  const failDeploy = () => act('deploy', 'failed');
-  const events = (kind: string) => store.listEvents('m1').filter((e) => e.kind === kind);
-  const mission = () => store.getMission('m1') as Mission;
-  return {
-    s,
-    store,
-    view,
-    breaker,
-    machine,
-    act,
-    failDeploy,
-    events,
-    mission,
-    cards,
-    reports,
-    clock,
-  };
-}
-
-const payloadOf = (e: { payloadJson: string } | undefined) =>
-  JSON.parse(e?.payloadJson ?? '{}') as Record<string, unknown>;
+import { T0 } from './ledger-fixtures';
 
 describe('circuit breaker, standard mode', () => {
   it('2 failed deploys in 24h demote one level as system, with a level_changed event and a report card', async () => {

@@ -119,4 +119,8 @@ export const VERB_CONTROLS: Readonly<Record<string, { id: string; where: string 
   undo: { id: 'undo', where: 'Mission page, Actions tab (an Undo on each reversible action)' },
   promote: { id: 'promote', where: 'Mission page, head (while the level is below the charter)' },
   demote: { id: 'demote', where: 'Mission page, head (while the level is above 0)' },
+  'resume-class': {
+    id: 'resume-class',
+    where: 'Mission page, next to the status line (a Resume for each class the breaker paused)',
+  },
 };

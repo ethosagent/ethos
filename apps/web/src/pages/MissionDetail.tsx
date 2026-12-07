@@ -11,6 +11,7 @@ import {
   useIdeaDecide,
   useMissionControl,
   useMoveLevel,
+  useResumeClass,
   useUndoAction,
 } from '../features/missions/api/mutations';
 import {
@@ -63,6 +64,7 @@ export function MissionDetail() {
   const answer = useAnswerQuestion();
   const undo = useUndoAction();
   const level = useMoveLevel();
+  const resumeClass = useResumeClass();
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>(tabOf(params.get('tab')));
   const [confirmingStop, setConfirmingStop] = useState(false);
@@ -94,6 +96,7 @@ export function MissionDetail() {
     control.stop.error ??
     level.promote.error ??
     level.demote.error ??
+    resumeClass.error ??
     decide.error;
   const moveable =
     mission.state === 'draft' || mission.state === 'active' || mission.state === 'paused';
@@ -138,6 +141,18 @@ export function MissionDetail() {
           {mission.status.sentence}
         </span>
       </div>
+      {(mission.status.pausedClasses ?? []).map((p) => (
+        <div key={p.class} className="mission-actions" data-mission-paused-class={p.class}>
+          <button
+            type="button"
+            data-mission-verb="resume-class"
+            disabled={resumeClass.isPending}
+            onClick={() => resumeClass.mutate({ id, class: p.class })}
+          >
+            Resume {p.label.toLowerCase()}
+          </button>
+        </div>
+      ))}
       {primary === null ? null : (
         <div className="mission-actions" data-mission-primary-row>
           {primary.kind === 'link' ? (
