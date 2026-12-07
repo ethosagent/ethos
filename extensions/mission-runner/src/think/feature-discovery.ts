@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { sha256 } from '../sha256';
 import { backlogIdOf } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
-import { oneLine, Text } from './model-text';
+import { fyiPayloads, oneLine, Text } from './model-text';
 
 /** Most new backlog items one tick adds; the rest wait for later ticks (same order, deduped by `sourceRef`). */
 export const MAX_NEW_ITEMS_PER_TICK = 10;
@@ -189,33 +189,17 @@ export interface DiscoverFeaturesDeps extends Omit<FeatureDiscoveryDeps, 'ideas'
   llm?: IdeaDraftPort | undefined;
 }
 
+/**
+ * A marker `fyi` event (read with `fyiPayloads`, oldest first): per signal set (`discovery_attempt` =
+ * digest of the refs), `ok` once it was answered, `error`/`unparseable` per failed attempt. A mark with
+ * `skipped` closes its set: those refs are left out of later passes.
+ */
 const MarkSchema = z.object({
   discovery_attempt: z.string(),
   outcome: z.enum(['ok', 'error', 'unparseable']),
   skipped: z.array(z.string()).max(MAX_SIGNALS_PER_PASS).optional(),
 });
 type Mark = z.infer<typeof MarkSchema>;
-
-/**
- * The marker events of the mission, oldest first: per signal set (`discovery_attempt` = digest of the
- * refs), `ok` once it was answered, `error`/`unparseable` per failed attempt. A mark with `skipped`
- * closes its set: those refs are left out of later passes. An event of another shape is skipped.
- */
-function discoveryMarks(deps: DiscoverFeaturesDeps, missionId: string): Mark[] {
-  const out: Mark[] = [];
-  for (const e of deps.events.listEvents(missionId)) {
-    if (e.kind !== 'fyi') continue;
-    let json: unknown;
-    try {
-      json = JSON.parse(e.payloadJson);
-    } catch {
-      continue; // An unreadable event is not ours.
-    }
-    const p = MarkSchema.safeParse(json);
-    if (p.success) out.push(p.data);
-  }
-  return out;
-}
 
 /**
  * Asks the model for ideas about the signals that have no discovery item yet (at most
@@ -246,7 +230,7 @@ export async function discoverFeatures(
   const heal = () => featureDiscovery(missionId, { ...deps, ideas: { ideasForMission: () => [] } });
   // Nothing to ask without a model; skip the timeline scan too.
   if (deps.llm === undefined) return heal();
-  const marks = discoveryMarks(deps, missionId);
+  const marks = fyiPayloads(deps.events.listEvents(missionId), MarkSchema);
   const skipped = new Set(marks.flatMap((m) => m.skipped ?? []));
   const fresh = deps.signals
     .signalsForMission(missionId)

@@ -1,7 +1,7 @@
 import type { BacklogState, MissionCharter, MissionStore } from '@ethosagent/types';
 import { z } from 'zod';
 import type { MissionAudit } from '../tell/audit';
-import { Text } from './model-text';
+import { fyiPayloads, Text } from './model-text';
 
 /** The drift check runs once a week. */
 export const DRIFT_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -81,24 +81,6 @@ const DriftEventSchema = z.union([
   }),
   z.object({ drift_failed: z.enum(['error', 'unparseable']), at: IsoTime }),
 ]);
-type DriftEventPayload = z.infer<typeof DriftEventSchema>;
-
-/** The drift events of the mission, oldest first. An event that does not parse is skipped. */
-function driftEvents(deps: DriftDeps, missionId: string): DriftEventPayload[] {
-  const out: DriftEventPayload[] = [];
-  for (const e of deps.store.listEvents(missionId)) {
-    if (e.kind !== 'fyi') continue;
-    let json: unknown;
-    try {
-      json = JSON.parse(e.payloadJson);
-    } catch {
-      continue; // An unreadable event is not ours.
-    }
-    const p = DriftEventSchema.safeParse(json);
-    if (p.success) out.push(p.data);
-  }
-  return out;
-}
 
 /** The backlog items the model is shown: `WORK_STATES` only, newest update first, at most `MAX_RECENT_WORK`. */
 function recentWorkOf(deps: DriftDeps, missionId: string): DriftInput['recentWork'] {
@@ -134,7 +116,7 @@ export async function driftCheck(
   const charter = deps.charter.read(missionId);
   if (charter === null) return null;
   const weekAgo = now.getTime() - DRIFT_EVERY_MS;
-  const events = driftEvents(deps, missionId);
+  const events = fyiPayloads(deps.store.listEvents(missionId), DriftEventSchema);
   const results = events.flatMap((e) => ('drift' in e ? [e.drift] : []));
   const last = results.at(-1);
   if (last !== undefined && ms(last.checkedAt) > weekAgo) return null;

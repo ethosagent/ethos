@@ -263,7 +263,7 @@ function globToRegExp(glob: string): RegExp {
 }
 
 /** True only for a clean path that matches one of `globs`. A path that climbs out is never in scope. */
-export function inScope(path: unknown, globs: readonly string[]): boolean {
+function inScope(path: unknown, globs: readonly string[]): boolean {
   const clean = cleanPath(path);
   if (clean === null) return false;
   return globs.some((g) => globToRegExp(g).test(clean));

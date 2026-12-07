@@ -105,7 +105,6 @@ export {
 } from './act/guard';
 export { buildMilestoneMessage, renderFindings } from './act/milestone-context';
 export {
-  inScope,
   judgeRecordingChecks,
   type MilestoneVerdict,
   parseScope,
