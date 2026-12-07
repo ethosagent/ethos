@@ -84,6 +84,9 @@ ethos personality create my-team  # scaffold ~/.ethos/personalities/my-team/
 ethos gateway                     # run all configured bot adapters (Telegram + Slack + ...)
 ethos run-all                     # supervisor: gateway + web dashboard, one command
 
+ethos sessions list               # browse past conversations
+ethos sessions show <id>          # full transcript + tool calls
+
 ethos memory show                 # MEMORY.md + USER.md for the active personality
 ethos memory add "We use ESM, never CJS"   # durable note — survives sessions
 
@@ -109,8 +112,6 @@ The same actions are available on every surface. Pick the one the conversation l
 | Start a fresh session | `/new` | `/new` |
 | See what the active personality is | `/personality` | `/personality` (or `/ethos personality` on Slack) |
 | Inspect the full character sheet | `ethos personality show <id>` | `/ethos personality rich` (Slack) |
-| Check what tools/skills are loaded | `ethos personality show <id>` | `/ethos skills` |
-| Run a quick lookup against memory | `ethos memory show` | `/ethos memory show` |
 | Append a durable note | `ethos memory add "..."` | `/ethos memory add ...` |
 | List recent sessions | `ethos sessions list` | (CLI-only today) |
 | Bring up the production stack | `ethos run-all` | (operator-only command) |
