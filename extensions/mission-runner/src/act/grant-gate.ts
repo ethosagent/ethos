@@ -12,6 +12,7 @@ import { IRREVERSIBLE_CLASSES } from '../charter';
 import type { MissionAudit } from '../tell/audit';
 import { normalizeGitRemotePath } from './git-remote';
 import type { MissionActGuard } from './guard';
+import { clipText } from './text-limits';
 
 /**
  * Maps the hook payload's `sessionId` (the session row id, not its key) to the mission that owns it,
@@ -214,8 +215,10 @@ export interface DecideMissionCallDeps {
  * session that is not a mission's, otherwise `allow` or `refuse` with a code. Order: guard (the
  * mission must be actionable) then the tool's declared effect (`tool_unclassified` when it has none)
  * then `grantCovers`. Effect `none` is sandbox-local work: allowed at level 1+, refused at level 0
- * (a level-0 mission executes nothing). It never writes: the grant gate logs the refusal and later
- * deciders reuse this answer without a second event.
+ * (a level-0 mission executes nothing). It never writes: the grant gate logs the refusal as
+ * `tool_blocked`, and later deciders reuse this answer. Under YOLO a flagged out-of-grant call can
+ * therefore leave two events, the gate's `tool_blocked` and the decider's `decision` refuse; the
+ * plan allows both (they record different things: the block, and the decision not to ask).
  */
 export async function decideMissionCall(
   deps: DecideMissionCallDeps,
@@ -325,4 +328,4 @@ export function createMissionGrantGate(
 
 /** Longest tool name or target the audit payload keeps. */
 const AUDIT_FIELD_MAX = 200;
-const clip = (s: string): string => (s.length > AUDIT_FIELD_MAX ? s.slice(0, AUDIT_FIELD_MAX) : s);
+const clip = (s: string): string => clipText(s, AUDIT_FIELD_MAX);
