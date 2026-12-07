@@ -124,6 +124,7 @@ export const INITIATIVE_NEVER_TOOLS: ReadonlySet<string> = new FrozenSet<string>
   'mission_define',
   'mission_status',
   'mission_report',
+  'mission_schedule',
   // outbound messaging and scheduling
   'send_message',
   'cron',
