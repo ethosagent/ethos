@@ -527,7 +527,7 @@ export async function runMissionsCommand(
         throw invalid(`idea decision is adopt or reject, not "${decision ?? ''}"`);
       }
       // Both decisions are the owner's: an agent that could reject could also bury the ideas it dislikes.
-      // Pinned by `missions-cli.test.ts` "idea adopt and reject from an agent shell".
+      // Pinned by `missions-cli-reports-ideas.test.ts` "idea adopt and reject from an agent shell".
       agentShellGuard(deps, `${decision === 'adopt' ? 'adopting' : 'rejecting'} an idea`);
       const reason = reasonOf(rest);
       const { view } = await deps.missions.open();

@@ -1,22 +1,15 @@
 // `ethos missions` (plan missions Task 1.9): the P1 verbs against a real standalone runtime and a
 // real ledger in a temp dir, with fakes only for the host (docker, the claude binary, ports).
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FsStorage, InMemorySecretsResolver } from '@ethosagent/storage-fs';
-import { EthosError, type PersonalityConfig } from '@ethosagent/types';
 import {
-  createMissionEnvironment,
-  createStandaloneMissions,
-  type MissionEnvironment,
   readMissionsSettingsSha256,
-  type StandaloneMissions,
   saveMissionsSettings,
   tryAcquireMissionWriteLock,
 } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const seen = vi.hoisted(() => ({ resolveCalls: 0 }));
 vi.mock('@ethosagent/wiring', async (importOriginal) => {
@@ -31,99 +24,24 @@ vi.mock('@ethosagent/wiring', async (importOriginal) => {
 });
 
 import { runMissionsCommand } from '../missions';
-
-const PERSONALITIES: Record<string, Partial<PersonalityConfig>> = {
-  engineer: { id: 'engineer', name: 'Engineer', model: 'claude-opus-4', provider: 'anthropic' },
-};
-const endsOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-const charter = (id = 'habit-coach', extra = ''): string => `id: ${id}
-title: Habit Coach
-personality: engineer
-outcome: A habit-coaching app people pay for
-level: 0
-mode: standard
-versions: [{ id: v0, done_when: sign-up works }]
-grant: {}
-stop: { ends_on: ${endsOn} }
-${extra}`;
-
-let home: string;
-let dataDir: string;
-let standalone: StandaloneMissions;
-let env: MissionEnvironment;
-const storage = new FsStorage();
-
-function build(over: Partial<Parameters<typeof createMissionEnvironment>[0]> = {}) {
-  env = createMissionEnvironment({
-    personalities: { get: (id) => PERSONALITIES[id] as PersonalityConfig | undefined },
-    config: async () => ({ provider: 'anthropic', model: 'claude-sonnet-4', apiKey: 'sk-test' }),
-    secrets: new InMemorySecretsResolver(),
-    dockerInfo: async () => ({ ok: true }),
-    claudeAvailable: async () => true,
-    portFree: async () => true,
-    ...over,
-  });
-  standalone = createStandaloneMissions({
-    storage,
-    dataDir,
-    personalities: { get: (id) => PERSONALITIES[id] as PersonalityConfig | undefined },
-    writeLockWaitMs: 50,
-  });
-}
-
-const run = (...args: string[]) =>
-  runMissionsCommand(args, { missions: standalone.missions, storage, dataDir, env });
-/** The same command started from an agent's shell (`tools-terminal` sets ETHOS_AGENT_SHELL=1). */
-const runAgent = (...args: string[]) =>
-  runMissionsCommand(args, {
-    missions: standalone.missions,
-    storage,
-    dataDir,
-    env,
-    shellEnv: { ETHOS_AGENT_SHELL: '1' },
-  });
-
-async function seed(id = 'habit-coach'): Promise<void> {
-  const saved = await standalone.missions.save({ yaml: charter(id), actor: { id: 'cli' } });
-  expect(saved.ok, JSON.stringify(saved)).toBe(true);
-}
-
-/** A draft is activated by the owner on the charter they reviewed (Task 1.10 owns that verb). */
-async function activate(id = 'habit-coach'): Promise<void> {
-  const { view } = await standalone.missions.open();
-  const sha = view.getMission(id)?.charterSha256;
-  await standalone.missions.transition(
-    id,
-    { state: 'active', expectedCharterSha256: sha as string },
-    'cli',
-  );
-}
+import {
+  activate,
+  build,
+  charter,
+  dataDir,
+  env,
+  errorOf,
+  home,
+  run,
+  runAgent,
+  seed,
+  standalone,
+  storage,
+} from './missions-cli-fixtures';
 
 beforeEach(() => {
   seen.resolveCalls = 0;
-  home = mkdtempSync(join(tmpdir(), 'ethos-missions-cli-'));
-  dataDir = join(home, '.ethos');
-  mkdirSync(dataDir, { recursive: true });
-  writeFileSync(
-    join(dataDir, 'constitution.yaml'),
-    'missions:\n  enabled: true\n  maxLevel: 4\n  allowYolo: true\n  maxUsdPerDay: 50\n',
-  );
-  build();
 });
-afterEach(async () => {
-  await standalone.dispose();
-  rmSync(home, { recursive: true, force: true });
-});
-
-async function errorOf(p: Promise<unknown>): Promise<EthosError> {
-  try {
-    await p;
-  } catch (err) {
-    if (err instanceof EthosError) return err;
-    throw err;
-  }
-  throw new Error('expected the command to throw');
-}
 
 describe('ethos missions list', () => {
   it('says there are none, then lists id, state and title', async () => {
@@ -497,142 +415,5 @@ describe('usage', () => {
       expect(err.code).toBe('INVALID_INPUT');
       expect(err.action).toContain('preflight');
     }
-  });
-});
-
-// A runtime whose read view also holds rows the CLI cannot create (ideas, reports): the real
-// view for everything else, `decideIdea` recorded.
-function withRows(rows: { reports?: unknown[]; decideThrows?: Error }) {
-  const decided: unknown[][] = [];
-  const missions: Parameters<typeof runMissionsCommand>[1]['missions'] = {
-    open: async () => {
-      const { view } = await standalone.missions.open();
-      return {
-        view: {
-          ...view,
-          listReports: () => (rows.reports ?? []) as ReturnType<typeof view.listReports>,
-        },
-      };
-    },
-    transition: standalone.missions.transition,
-    decideIdea: async (...a) => {
-      decided.push(a);
-      if (rows.decideThrows) throw rows.decideThrows;
-      return { id: a[1], state: a[2] === 'adopt' ? 'adopted' : 'rejected' } as never;
-    },
-  };
-  const go = (args: string[], shellEnv?: Record<string, string>) =>
-    runMissionsCommand(args, {
-      missions,
-      storage,
-      dataDir,
-      env,
-      ...(shellEnv ? { shellEnv } : {}),
-    });
-  return { go, decided };
-}
-
-describe('ethos missions reports in show and export', () => {
-  const REPORTS = [
-    {
-      id: 'r1',
-      missionId: 'habit-coach',
-      kind: 'daily',
-      state: 'sent',
-      bodyMd: 'Old news.',
-      sentAt: null,
-      createdAt: '2026-12-01T08:00:00.000Z',
-      deliveryRef: 'telegram:1',
-    },
-    {
-      id: 'r2',
-      missionId: 'habit-coach',
-      kind: 'fyi',
-      state: 'owed',
-      bodyMd: 'Newest words.',
-      sentAt: null,
-      createdAt: '2026-12-02T08:00:00.000Z',
-      deliveryRef: null,
-    },
-    {
-      id: 'r3',
-      missionId: 'habit-coach',
-      kind: 'daily',
-      state: 'skipped_empty',
-      bodyMd: null,
-      sentAt: null,
-      createdAt: '2026-12-03T08:00:00.000Z',
-      deliveryRef: null,
-    },
-  ];
-
-  it('show prints the newest report body (any channel) under the status sentence', async () => {
-    await seed();
-    const { go } = withRows({ reports: REPORTS });
-    const out = await go(['show', 'habit-coach']);
-    const at = out.lines.findIndex((l) => l.startsWith('Status:'));
-    expect(out.lines[at + 1]).toBe('Next: Start');
-    expect(out.lines.slice(at + 2, at + 4)).toEqual([
-      'Latest report (fyi, 2026-12-02T08:00:00.000Z):',
-      'Newest words.',
-    ]);
-  });
-
-  it('show prints no report block when there is none, and export includes reports', async () => {
-    await seed();
-    expect((await run('show', 'habit-coach')).lines.join('\n')).not.toContain('Latest report');
-    const { go } = withRows({ reports: REPORTS });
-    const out = await go(['export', 'habit-coach']);
-    expect((out.data.reports as unknown[]).length).toBe(3);
-  });
-});
-
-describe('ethos missions idea', () => {
-  it('adopt and reject call decideIdea as cli and print the new state', async () => {
-    await seed();
-    const { go, decided } = withRows({});
-    const adopted = await go(['idea', 'habit-coach', 'i1', 'adopt', '--reason', 'good one']);
-    expect(adopted.lines).toEqual(['habit-coach: idea i1 adopted']);
-    expect(adopted.data).toEqual({ item: { id: 'i1', state: 'adopted' } });
-    await go(['idea', 'habit-coach', 'i2', 'reject']);
-    expect(decided).toEqual([
-      ['habit-coach', 'i1', 'adopt', 'cli', 'good one'],
-      ['habit-coach', 'i2', 'reject', 'cli', undefined],
-    ]);
-  });
-
-  it('idea adopt and reject from an agent shell are both refused', async () => {
-    await seed();
-    const { go, decided } = withRows({});
-    const err = await errorOf(
-      go(['idea', 'habit-coach', 'i1', 'adopt'], { ETHOS_AGENT_SHELL: '1' }),
-    );
-    expect(err.code).toBe('FORBIDDEN');
-    expect(err.cause).toContain('owner_terminal_required');
-    expect(decided).toEqual([]);
-    const rejected = await errorOf(
-      go(['idea', 'habit-coach', 'i1', 'reject'], { ETHOS_AGENT_SHELL: '1' }),
-    );
-    expect(rejected.code).toBe('FORBIDDEN');
-    expect(rejected.cause).toContain('owner_terminal_required');
-    expect(rejected.cause).toContain('rejecting an idea');
-    expect(decided).toEqual([]);
-    await go(['idea', 'habit-coach', 'i1', 'reject']);
-    expect(decided).toHaveLength(1);
-  });
-
-  it('refuses bad input, an unknown mission and an unknown item', async () => {
-    await seed();
-    const { go } = withRows({ decideThrows: new Error('backlog_item_not_found: nope') });
-    expect((await errorOf(go(['idea', 'habit-coach']))).code).toBe('INVALID_INPUT');
-    expect((await errorOf(go(['idea', 'habit-coach', 'i1', 'maybe']))).code).toBe('INVALID_INPUT');
-    expect((await errorOf(go(['idea', 'ghost', 'i1', 'adopt']))).code).toBe('NOT_FOUND');
-    expect((await errorOf(go(['idea', 'habit-coach', 'nope', 'adopt']))).code).toBe('NOT_FOUND');
-    const illegal = withRows({
-      decideThrows: new Error('illegal_transition: item i1 is adopted, not proposed'),
-    });
-    const e = await errorOf(illegal.go(['idea', 'habit-coach', 'i1', 'adopt']));
-    expect(e.code).toBe('INVALID_INPUT');
-    expect(e.cause).toContain('illegal_transition');
   });
 });

@@ -58,7 +58,7 @@ import type { z } from 'zod';
 // 503 DB_BUSY, which clients retry. Nothing here opens a ledger while missions are off and none
 // exists (the runtime's own rule).
 // Settings: `settingsSave` carries the sha the page read (`settings().sha256`) and a changed block is
-// 409 `settings_conflict` (`saveMissionsSettings`, pinned by `missions-rpc.test.ts`). Limitation: a
+// 409 `settings_conflict` (`saveMissionsSettings`, pinned by `missions-rpc-settings.test.ts`). Limitation: a
 // caller that omits `expectedSha256` saves last-write-wins on the block.
 
 /** The audit actor for every write this service makes. `web:admin` is an owner id (`isOwnerActor`). */

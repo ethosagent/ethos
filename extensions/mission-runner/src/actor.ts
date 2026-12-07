@@ -23,8 +23,8 @@ export interface CharterActor {
  * (`apps/ethos/src/commands/missions.ts`: activate, resume, a widening `settings` change, and idea
  * adopt and reject), which reads `ETHOS_AGENT_SHELL=1` that `extensions/tools-terminal/src/index.ts`,
  * `extensions/tools-process/src/spawn.ts` and `extensions/tools-code/src/index.ts` set on every
- * command they run; pinned by `missions-cli.test.ts` "from an agent shell" and "idea adopt and
- * reject from an agent shell are both refused", `tools-terminal.test.ts` "agent-shell marker",
+ * command they run; pinned by `missions-cli.test.ts` "from an agent shell" and and `missions-cli-reports-ideas.test.ts`
+ * "idea adopt and reject from an agent shell are both refused", `tools-terminal.test.ts` "agent-shell marker",
  * `spawn.test.ts` and `run-code.test.ts`. LIMITATION: a tripwire, not a boundary. A shell that unsets the variable
  * (`env -u ETHOS_AGENT_SHELL`) bypasses it, and a remote backend is not given it; the sandbox is the
  * real boundary. `ethos initiatives` has the same gap (not changed here).
