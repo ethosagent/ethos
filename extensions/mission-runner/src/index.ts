@@ -66,6 +66,7 @@ export {
   unpauseClass,
 } from './act/circuit-breaker';
 export {
+  checkDemoNavigation,
   DEMO_TOOLSET,
   type DemoEvidenceInput,
   type DemoEvidencePort,
