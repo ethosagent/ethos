@@ -1,7 +1,9 @@
-// Security review L5: a `pr_merge` undo whose revert POST times out may still have created the revert
-// PR, so a retry must find and reuse it instead of opening a second. Enforcer: `createPrMergeUndoPort`
-// (merge.ts): it looks for an open revert PR of the merged PR before it POSTs and after a POST that
-// got no answer.
+// Security review L5 + review 2 M1: a `pr_merge` undo whose revert POST times out may still have
+// created the revert PR, so the undo looks for it once, and ONLY accepts a PR that is provably its own:
+// head in the same repo, opened by the token's own login (GET /user), on the merged PR's base, created
+// at or after the undo started. A fork PR, another author's PR, an older PR or another base is never
+// reused, and an open PR is never reused BEFORE the POST. Enforcer: `createPrMergeUndoPort` /
+// `openRevertOf` (merge.ts).
 import { describe, expect, it } from 'vitest';
 import { createPrMergeUndoPort } from '../merge';
 import { fakeGithub, json } from './fixtures';
@@ -9,68 +11,122 @@ import { fakeGithub, json } from './fixtures';
 const HEAD = 'a'.repeat(40);
 const RECIPE = { op: 'revert_pr', repo: 'acme/app', number: 7, headSha: HEAD, base: 'main' };
 const tokens = { tokenFor: async () => 'tok' };
+const HOUR = 3_600_000;
 
-/** GitHub as far as the undo sees it: PR 7 is merged; `revertPullRequest` creates a revert PR. */
-function world(opts: { timeouts: number }) {
-  const reverts: Array<{ html_url: string; title: string; head: { ref: string } }> = [];
-  let timeoutsLeft = opts.timeouts;
+interface Candidate {
+  html_url: string;
+  title: string;
+  created_at: string;
+  head: { ref: string; repo: { full_name: string } | null };
+  base: { ref: string };
+  user: { login: string };
+}
+
+const revertPr = (n: number, over: Partial<Candidate> = {}): Candidate => ({
+  html_url: `https://github.com/acme/app/pull/${n}`,
+  title: 'Revert "Add retries"',
+  created_at: new Date().toISOString(),
+  head: { ref: 'revert-7-feat/x', repo: { full_name: 'acme/app' } },
+  base: { ref: 'main' },
+  user: { login: 'ethos-bot' },
+  ...over,
+});
+
+/** GitHub as far as the undo sees it: PR 7 is merged; `revertPullRequest` creates our revert PR. */
+function world(opts: { timeouts?: number; open?: Candidate[]; login?: number } = {}) {
+  const open: Candidate[] = [...(opts.open ?? [])];
+  let timeoutsLeft = opts.timeouts ?? 0;
   const gh = fakeGithub((c) => {
     const path = new URL(c.url).pathname + new URL(c.url).search;
+    if (c.method === 'GET' && path === '/user') {
+      return opts.login === 403 ? json(403, {}) : json(200, { login: 'ethos-bot' });
+    }
     if (c.method === 'GET' && path === '/repos/acme/app/pulls/7') {
       return json(200, {
         node_id: 'PR_node7',
         merged: true,
         title: 'Add retries',
         head: { sha: HEAD, ref: 'feat/x' },
+        base: { ref: 'main' },
       });
     }
-    if (c.method === 'GET' && path.startsWith('/repos/acme/app/pulls?')) {
-      return json(200, reverts);
-    }
+    if (c.method === 'GET' && path.startsWith('/repos/acme/app/pulls?')) return json(200, open);
     if (c.method === 'POST' && path === '/graphql') {
-      const n = reverts.length + 1;
-      reverts.push({
-        html_url: `https://github.com/acme/app/pull/${100 + n}`,
-        title: 'Revert "Add retries"',
-        head: { ref: 'revert-7-feat/x' },
-      });
+      const made = revertPr(200 + open.length);
+      open.push(made);
       if (timeoutsLeft > 0) {
         timeoutsLeft--;
         throw new Error('socket timeout'); // created on GitHub, but no answer reached us
       }
       return json(200, {
-        data: { revertPullRequest: { revertPullRequest: { url: reverts[n - 1]?.html_url } } },
+        data: { revertPullRequest: { revertPullRequest: { url: made.html_url } } },
       });
     }
     return json(404, {});
   });
-  return { gh, reverts };
+  return { gh, open };
 }
 
-describe('pr_merge undo retry', () => {
-  it('a timed-out revert POST then a retry leaves exactly one revert PR', async () => {
+const posts = (w: ReturnType<typeof world>) => w.gh.calls.filter((c) => c.method === 'POST');
+
+describe('pr_merge undo: the lost-answer probe reuses only our own revert PR', () => {
+  it('a timed-out POST: the PR it created is found and reported, exactly one exists', async () => {
     const w = world({ timeouts: 1 });
     const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
-    const first = await undo(RECIPE, { missionId: 'm1' });
-    const second = await undo(RECIPE, { missionId: 'm1' });
-    expect(w.reverts).toHaveLength(1);
-    // Whichever call noticed it, the PR that exists is the one reported.
-    const outcomes = [first, second];
-    expect(outcomes.some((o) => o.ok && JSON.stringify(o).includes('/pull/101'))).toBe(true);
-    expect(w.gh.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(await undo(RECIPE, { missionId: 'm1' })).toMatchObject({
+      ok: true,
+      result: { revertPr: 'https://github.com/acme/app/pull/200', reused: true },
+    });
+    expect(w.open).toHaveLength(1);
+    expect(posts(w)).toHaveLength(1);
   });
 
-  it('opens one revert PR when nothing timed out, and reuses it on a second undo', async () => {
-    const w = world({ timeouts: 0 });
+  it('opens one revert PR when nothing timed out and reports the answered url', async () => {
+    const w = world();
+    const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
+    expect(await undo(RECIPE, { missionId: 'm1' })).toEqual({
+      ok: true,
+      result: { revertPr: 'https://github.com/acme/app/pull/200' },
+    });
+    expect(w.gh.calls.some((c) => c.url.endsWith('/user'))).toBe(false);
+  });
+
+  it.each([
+    ['a fork PR', { head: { ref: 'revert-7-evil', repo: { full_name: 'mallory/app' } } }],
+    ['a PR whose fork was deleted', { head: { ref: 'revert-7-evil', repo: null } }],
+    ['another author', { user: { login: 'mallory' } }],
+    ['an earlier PR', { created_at: new Date(Date.now() - HOUR).toISOString() }],
+    ['another base', { base: { ref: 'release' } }],
+  ] as const)('%s is NOT reused after a lost answer', async (_n, over) => {
+    // The impostor is open (and listed FIRST) before the undo; the lost POST then creates our own PR.
+    // The probe must report ours (201), never the impostor's (99).
+    const w = world({ timeouts: 1, open: [revertPr(99, over as Partial<Candidate>)] });
     const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
     expect(await undo(RECIPE, { missionId: 'm1' })).toMatchObject({
       ok: true,
-      result: { revertPr: 'https://github.com/acme/app/pull/101' },
+      result: { revertPr: 'https://github.com/acme/app/pull/201', reused: true },
     });
+    expect(posts(w)).toHaveLength(1);
+  });
+
+  it('an open impostor named revert-7-* is never reused before the POST either', async () => {
+    const w = world({
+      open: [revertPr(99, { head: { ref: 'revert-7-x', repo: { full_name: 'mallory/app' } } })],
+    });
+    const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
     expect(await undo(RECIPE, { missionId: 'm1' })).toMatchObject({
       ok: true,
-      result: { revertPr: 'https://github.com/acme/app/pull/101' },
+      result: { revertPr: 'https://github.com/acme/app/pull/201' },
     });
-    expect(w.reverts).toHaveLength(1);
+    expect(posts(w)).toHaveLength(1);
+  });
+
+  it('cannot read the token login (GET /user refused): no reuse, fails closed as unreachable', async () => {
+    const w = world({ timeouts: 1, login: 403 });
+    const undo = createPrMergeUndoPort({ tokens, net: w.gh.net });
+    expect(await undo(RECIPE, { missionId: 'm1' })).toEqual({
+      ok: false,
+      error: 'github_unreachable',
+    });
   });
 });

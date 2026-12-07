@@ -535,27 +535,45 @@ function prRecipeOf(recipe: unknown): { repo: string; number: number; headSha: s
 const REVERT_MUTATION =
   'mutation($id: ID!) { revertPullRequest(input: { pullRequestId: $id }) { revertPullRequest { url } } }';
 
+/** GitHub stamps `created_at` to the second and its clock is not ours: how far before the undo start a PR may be. */
+const CLOCK_SKEW_MS = 5_000;
+
 /**
- * The url of an OPEN pull request that reverts PR `number` (`revert-<number>-...` head branch, or the
- * title GitHub gives a revert), or `null` (also when GitHub cannot be read or the first 100 open PRs
- * hold none). Used before the revert POST and after one that got no answer, so a retry reuses the
- * revert PR a timed-out POST created instead of opening a second.
+ * The url of an OPEN pull request that is PROVABLY the revert PR a POST of ours created and lost the
+ * answer to (review 2 M1), or `null` (also when GitHub cannot be read or the first 100 open PRs hold
+ * none). A candidate looks like a revert of PR `number` (`revert-<number>-...` head branch, or the
+ * title GitHub gives a revert) AND its head repo is `repo` (not a fork), its author is the token's own
+ * login (`GET /user`), its base is `base` (the merged PR's) and it was created at or after
+ * `startedAtMs`. A token that cannot read `/user` (an installation token) reuses nothing. Used ONLY
+ * after a POST that got no answer, never before one: an open PR somebody else made is not ours.
  */
-async function openRevertOf(
+async function lostRevertOf(
   net: PrNetSeams | undefined,
   token: string,
-  repo: string,
-  number: number,
-  title: string | null,
+  o: { repo: string; number: number; title: string | null; base: string; startedAtMs: number },
 ): Promise<string | null> {
-  const res = await github(net, token, 'GET', `/repos/${repo}/pulls?state=open&per_page=100`);
+  const me = await github(net, token, 'GET', '/user');
+  const login = me !== null && me.status === 200 ? str(me.json, 'login') : null;
+  if (login === null) return null;
+  const res = await github(net, token, 'GET', `/repos/${o.repo}/pulls?state=open&per_page=100`);
   if (res === null || res.status !== 200 || !Array.isArray(res.json)) return null;
   for (const p of res.json) {
-    const ref = str(asRecord(p).head, 'ref') ?? '';
-    const t = str(p, 'title');
+    const head = asRecord(asRecord(p).head);
+    const ref = str(head, 'ref') ?? '';
     const url = str(p, 'html_url');
-    if (url === null) continue;
-    if (ref.startsWith(`revert-${number}-`) || (title !== null && t === `Revert "${title}"`)) {
+    const created = Date.parse(str(p, 'created_at') ?? '');
+    const named =
+      ref.startsWith(`revert-${o.number}-`) ||
+      (o.title !== null && str(p, 'title') === `Revert "${o.title}"`);
+    if (
+      url !== null &&
+      named &&
+      str(head.repo, 'full_name')?.toLowerCase() === o.repo.toLowerCase() &&
+      str(asRecord(p).user, 'login')?.toLowerCase() === login.toLowerCase() &&
+      str(asRecord(p).base, 'ref') === o.base &&
+      Number.isFinite(created) &&
+      created >= o.startedAtMs - CLOCK_SKEW_MS
+    ) {
       return url;
     }
   }
@@ -566,11 +584,14 @@ async function openRevertOf(
  * The `undoPorts.pr_merge` runner: opens a revert pull request for the merged PR (GraphQL
  * `revertPullRequest`, see the limitation in the file header). It runs only for a PR that GitHub
  * reports merged at the recorded head; anything else answers `attempted: false` (nothing changed,
- * the merge stays `done`). An open revert PR of that PR is reused, never duplicated: it is looked
- * for before the POST and again when the POST got no answer (`openRevertOf`; pinned by
- * pr-merge-undo-retry.test.ts). Limitation: only the first 100 open PRs are searched, and the match
- * is GitHub's revert branch name (`revert-<n>-...`) or title. Pinned by
- * mission-merge-deploy-ports.test.ts "pr_merge undo".
+ * the merge stays `done`). The revert PR url GitHub answers is the one the ledger records (the undo
+ * row's `result.revertPr`); a POST that got no answer reuses a PR only when `lostRevertOf` proves it
+ * is ours (same repo head, the token's own login, the merged PR's base, created since the undo
+ * started), never one found before the POST (pr-merge-undo-retry.test.ts: fork, other author, earlier
+ * PR, other base, impostor). Limitation: only the first 100 open PRs are searched; a token that
+ * cannot read `GET /user` reuses nothing (the undo answers `github_unreachable`, and `undo_failed`
+ * is final, so the owner checks GitHub by hand); the ledger runs one undo per action, so a lost
+ * answer is never retried by the port. Pinned by mission-merge-deploy-ports.test.ts "pr_merge undo".
  */
 export function createPrMergeUndoPort(deps: {
   tokens: GitHubTokenPort;
@@ -590,16 +611,22 @@ export function createPrMergeUndoPort(deps: {
       if (asRecord(pr.json).merged !== true || str(asRecord(pr.json).head, 'sha') !== r.headSha) {
         return { ok: false, error: 'not_merged_at_recorded_head', attempted: false };
       }
-      const title = str(pr.json, 'title');
-      const existing = await openRevertOf(deps.net, token, r.repo, r.number, title);
-      if (existing !== null) return { ok: true, result: { revertPr: existing, reused: true } };
+      const base = str(asRecord(pr.json).base, 'ref');
+      if (base === null) return { ok: false, error: 'github_unreachable', attempted: false };
+      const startedAtMs = Date.now();
       const res = await github(deps.net, token, 'POST', '/graphql', {
         query: REVERT_MUTATION,
         variables: { id: nodeId },
       });
       if (res === null) {
-        // No answer: the PR may exist. Say so if it does; either way a retry looks again first.
-        const made = await openRevertOf(deps.net, token, r.repo, r.number, title);
+        // No answer: the PR may exist. Report it only if it is provably ours (`lostRevertOf`).
+        const made = await lostRevertOf(deps.net, token, {
+          repo: r.repo,
+          number: r.number,
+          title: str(pr.json, 'title'),
+          base,
+          startedAtMs,
+        });
         return made !== null
           ? { ok: true, result: { revertPr: made, reused: true } }
           : { ok: false, error: 'github_unreachable' };
