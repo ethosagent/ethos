@@ -293,7 +293,7 @@ export async function readMissionsSettingsSha256(
 
 export type SaveMissionsSettingsResult =
   | { ok: true; settings: NonNullable<Constitution['missions']>; sha256: string }
-  | { ok: false; error: string; conflict?: true };
+  | { ok: false; error: string; conflict?: true; busy?: true };
 
 /**
  * The only writer of the constitution `missions` block (Settings → Missions, `ethos missions

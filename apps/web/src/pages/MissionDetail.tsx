@@ -261,24 +261,18 @@ export function MissionDetail() {
               {i.bodyMd ? <span className="mission-muted">{i.bodyMd}</span> : null}
               {i.state === 'proposed' ? (
                 <span className="mission-idea-actions">
-                  <button
-                    type="button"
-                    data-mission-verb="idea"
-                    data-idea-decision="adopt"
-                    disabled={decide.isPending}
-                    onClick={() => decide.mutate({ id, itemId: i.id, decision: 'adopt' })}
-                  >
-                    Adopt
-                  </button>
-                  <button
-                    type="button"
-                    data-mission-verb="idea"
-                    data-idea-decision="reject"
-                    disabled={decide.isPending}
-                    onClick={() => decide.mutate({ id, itemId: i.id, decision: 'reject' })}
-                  >
-                    Reject
-                  </button>
+                  {(['adopt', 'reject'] as const).map((decision) => (
+                    <button
+                      key={decision}
+                      type="button"
+                      data-mission-verb="idea"
+                      data-idea-decision={decision}
+                      disabled={decide.isPending}
+                      onClick={() => decide.mutate({ id, itemId: i.id, decision })}
+                    >
+                      {decision === 'adopt' ? 'Adopt' : 'Reject'}
+                    </button>
+                  ))}
                 </span>
               ) : null}
             </div>

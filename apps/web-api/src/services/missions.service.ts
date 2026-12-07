@@ -121,6 +121,7 @@ function refusal(code: string, message: string, extra?: Record<string, unknown>)
     case 'widening_needs_confirmation':
     case 'reassign_pending':
     case 'illegal_transition':
+    case 'max_concurrent_reached':
     case 'missions_disabled':
     case 'missions_disposed':
       throw new ORPCError('CONFLICT', {
@@ -427,6 +428,7 @@ export class MissionsService {
       expectedSha256 === undefined ? {} : { expectedSha256 },
     );
     if (!saved.ok) {
+      if (saved.busy === true) throw busy();
       if (saved.conflict === true) {
         throw new ORPCError('CONFLICT', {
           status: 409,

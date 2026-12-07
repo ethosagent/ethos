@@ -54,4 +54,36 @@ describe('writeConstitutionBlockLocked', () => {
     expect((await writing).ok).toBe(true);
     expect(await storage.exists(path)).toBe(true);
   });
+
+  it('a held lock past the wait is a typed busy result, writes nothing, and leaves the holder', async () => {
+    const storage = new FsStorage();
+    const release = await acquireSentinelLock({
+      lockPath: constitutionLockPath(path),
+      timeoutMs: 0,
+      retryMs: 10,
+      unreadableStaleMs: 60_000,
+      refusal: () => 'held',
+    });
+    const res = await writeConstitutionBlockLocked(
+      storage,
+      path,
+      'missions',
+      { enabled: true },
+      undefined,
+      60,
+    );
+    expect(res).toMatchObject({ ok: false, busy: true });
+    expect(res.ok === false && res.error).toContain('Another Ethos process is saving');
+    expect(await storage.exists(path)).toBe(false);
+    expect(await storage.exists(constitutionLockPath(path))).toBe(true);
+    release();
+    // The in-process queue was released: the next save goes through.
+    expect(
+      (await writeConstitutionBlockLocked(storage, path, 'missions', { enabled: true })).ok,
+    ).toBe(true);
+  });
+
+  it('the lock path is the constitution path plus .lock', () => {
+    expect(constitutionLockPath('/x/constitution.yaml')).toBe('/x/constitution.yaml.lock');
+  });
 });

@@ -601,7 +601,7 @@ describe('ethos missions idea', () => {
     ]);
   });
 
-  it('adopt is refused from an agent shell and reject is allowed', async () => {
+  it('idea adopt and reject from an agent shell are both refused', async () => {
     await seed();
     const { go, decided } = withRows({});
     const err = await errorOf(
@@ -610,7 +610,14 @@ describe('ethos missions idea', () => {
     expect(err.code).toBe('FORBIDDEN');
     expect(err.cause).toContain('owner_terminal_required');
     expect(decided).toEqual([]);
-    await go(['idea', 'habit-coach', 'i1', 'reject'], { ETHOS_AGENT_SHELL: '1' });
+    const rejected = await errorOf(
+      go(['idea', 'habit-coach', 'i1', 'reject'], { ETHOS_AGENT_SHELL: '1' }),
+    );
+    expect(rejected.code).toBe('FORBIDDEN');
+    expect(rejected.cause).toContain('owner_terminal_required');
+    expect(rejected.cause).toContain('rejecting an idea');
+    expect(decided).toEqual([]);
+    await go(['idea', 'habit-coach', 'i1', 'reject']);
     expect(decided).toHaveLength(1);
   });
 

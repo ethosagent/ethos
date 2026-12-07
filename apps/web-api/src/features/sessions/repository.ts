@@ -243,18 +243,7 @@ export class SessionsRepository {
   }
 
   async search(query: string, limit = 20): Promise<SearchResult[]> {
-    const hits = await this.store.search(query, { limit });
-    // Mission report turns are not conversations (isMissionSessionKey,
-    // packages/core/src/chat-audience.ts); a hit whose row is gone is dropped
-    // too (fail closed). No caller today; kept filtered so a future one cannot leak.
-    const keep = new Map<string, boolean>();
-    await Promise.all(
-      [...new Set(hits.map((h) => h.sessionId))].map(async (id) => {
-        const s = await this.store.getSession(id).catch(() => null);
-        keep.set(id, s !== null && !isMissionSessionKey(s.key));
-      }),
-    );
-    return hits.filter((h) => keep.get(h.sessionId) === true);
+    return this.store.search(query, { limit });
   }
 
   /**

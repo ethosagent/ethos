@@ -20,7 +20,8 @@ const RELOAD_REASONS: readonly string[] = [
 /**
  * True only when the page the owner is looking at is older than what is saved: the server's
  * `data.reason` is a charter, settings or constitution conflict. Any other 409
- * (`missions_disabled`, `illegal_transition`, `max_concurrent_reached`) is not "reload".
+ * (`missions_disabled`, `illegal_transition`, `max_concurrent_reached`, all 409 with `data.reason` from
+ * `refusal()`; `missions-rpc.test.ts` "max_concurrent_reached is 409") is not "reload".
  * Pinned by `__tests__/conflict.test.ts`.
  */
 export function isConflictError(err: unknown): boolean {

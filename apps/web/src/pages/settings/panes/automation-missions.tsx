@@ -16,9 +16,8 @@ import { missionsKeys } from '../../../features/missions/api/keys';
 import { useMissionsSettingsSave } from '../../../features/missions/api/mutations';
 import { useMissionsSettings } from '../../../features/missions/api/queries';
 import {
-  errorReason,
   isConflictError,
-  MISSIONS_OFF_TEXT,
+  missionErrorText,
   SETTINGS_RELOAD_TEXT,
 } from '../../../features/missions/conflict';
 import { SectionHeading } from '../components/section-heading';
@@ -96,8 +95,7 @@ export function MissionsSection() {
           else {
             notification?.error({
               message: 'Save failed',
-              description:
-                errorReason(err) === 'missions_disabled' ? MISSIONS_OFF_TEXT : err.message,
+              description: missionErrorText(err, SETTINGS_RELOAD_TEXT),
             });
           }
         },

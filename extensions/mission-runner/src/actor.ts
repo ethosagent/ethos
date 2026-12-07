@@ -20,10 +20,12 @@ export interface CharterActor {
  * and no input schema has an `actor` key (`packages/web-contracts/src/schema/missions.ts`, strict),
  * pinned by `missions-rpc.test.ts` "an actor in the body is refused".
  * An agent-started CLI is kept from minting `cli` for owner-only writes by `agentShellGuard`
- * (`apps/ethos/src/commands/missions.ts`: activate, resume, a widening `settings` change), which
- * reads `ETHOS_AGENT_SHELL=1` that `extensions/tools-terminal/src/index.ts` sets on every command it
- * runs; pinned by `missions-cli.test.ts` "from an agent shell" and `tools-terminal.test.ts`
- * "agent-shell marker". LIMITATION: a tripwire, not a boundary. A shell that unsets the variable
+ * (`apps/ethos/src/commands/missions.ts`: activate, resume, a widening `settings` change, and idea
+ * adopt and reject), which reads `ETHOS_AGENT_SHELL=1` that `extensions/tools-terminal/src/index.ts`,
+ * `extensions/tools-process/src/spawn.ts` and `extensions/tools-code/src/index.ts` set on every
+ * command they run; pinned by `missions-cli.test.ts` "from an agent shell" and "idea adopt and
+ * reject from an agent shell are both refused", `tools-terminal.test.ts` "agent-shell marker",
+ * `spawn.test.ts` and `run-code.test.ts`. LIMITATION: a tripwire, not a boundary. A shell that unsets the variable
  * (`env -u ETHOS_AGENT_SHELL`) bypasses it, and a remote backend is not given it; the sandbox is the
  * real boundary. `ethos initiatives` has the same gap (not changed here).
  * Limitation: no chat-channel surface mints `owner:<platform>:<id>` yet; when one does, it must check

@@ -41,8 +41,8 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // `missions.write.lock`. A write is made as actor `cli`, set HERE and nowhere else on this surface:
 // there is no flag or argument that names an actor. A held lock is `DB_BUSY` (retryable).
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
-// Agent shell guard: `activate`, `resume`, `idea ... adopt` (it widens what the mission plans) and a
-// `settings` change that widens refuse with
+// Agent shell guard: `activate`, `resume`, `idea ... adopt` and `idea ... reject` (both decisions are
+// the owner's) and a `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
 // (`agentShellGuard`; `missions-cli.test.ts` "agent shell"), or when `ETHOS_TOOL_PROCESS=1` is.
 // `tools-terminal` sets both on every command it runs (`extensions/tools-terminal/src/index.ts`,
@@ -52,7 +52,7 @@ import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiri
 // LIMITATION: a tripwire, not a boundary. A shell that runs `env -u ETHOS_AGENT_SHELL ethos missions
 // activate ...` bypasses it, and so does a process the sandbox does not start through
 // `tools-terminal`; the sandbox is the real boundary. `ethos initiatives` has the same gap.
-// `pause`, `stop`, `idea ... reject` and a narrowing `settings` change stay allowed from an agent shell.
+// `pause`, `stop` and a narrowing `settings` change stay allowed from an agent shell.
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
@@ -183,6 +183,15 @@ function newestReportWithBody(
     }
   }
   return best;
+}
+
+/** The Personality / Allowed / Decides lines `show` prints and `activate` without `--sha` repeats. */
+function levelModeLines(m: Pick<Mission, 'personalityId' | 'level' | 'mode'>): string[] {
+  return [
+    `Personality: ${m.personalityId}`,
+    `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
+    `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
+  ];
 }
 
 function optionOf(rest: readonly string[], flag: string, what = 'a value'): string | undefined {
@@ -383,9 +392,7 @@ export async function runMissionsCommand(
               `Latest report (${latest.kind}, ${latest.sentAt ?? latest.createdAt}):`,
               latest.bodyMd,
             ]),
-        `Personality: ${m.personalityId}`,
-        `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
-        `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
+        ...levelModeLines(m),
       ];
       if (m.state === 'paused') lines.push(`Paused: ${m.pausedReason ?? m.pausedReasonCode ?? ''}`);
       if (m.stopReason) lines.push(`Stopped: ${m.stopReason}`);
@@ -425,16 +432,16 @@ export async function runMissionsCommand(
         // Starting means starting the charter the owner read: print it, then ask for its sha back.
         const file = await readMissionCharterFile(deps.storage, deps.dataDir, m.id);
         const grants = Object.entries(file?.charter?.grant ?? {})
-          .filter(([, v]) => v !== undefined && v !== null && JSON.stringify(v) !== '[]')
-          .filter(([, v]) => JSON.stringify(v) !== '{}')
+          .filter(([, v]) => {
+            const json = JSON.stringify(v);
+            return v !== undefined && v !== null && json !== '[]' && json !== '{}';
+          })
           .map(([k]) => k);
         throw new EthosError({
           code: 'INVALID_INPUT',
           cause: [
             `activate needs --sha: starting "${m.title}" means starting the charter you read.`,
-            `Personality: ${m.personalityId}`,
-            `Allowed: ${LEVEL_LABELS[m.level].label}. ${LEVEL_LABELS[m.level].means}`,
-            `Decides: ${MODE_LABELS[m.mode].label}. ${MODE_LABELS[m.mode].means}`,
+            ...levelModeLines(m),
             `Access it is given: ${grants.length ? grants.join(', ') : 'none'}`,
             `Sha: ${m.charterSha256}`,
           ].join('\n'),
@@ -519,8 +526,9 @@ export async function runMissionsCommand(
       if (decision !== 'adopt' && decision !== 'reject') {
         throw invalid(`idea decision is adopt or reject, not "${decision ?? ''}"`);
       }
-      // Adopting widens what the mission plans; rejecting only narrows it.
-      if (decision === 'adopt') agentShellGuard(deps, 'adopting an idea');
+      // Both decisions are the owner's: an agent that could reject could also bury the ideas it dislikes.
+      // Pinned by `missions-cli.test.ts` "idea adopt and reject from an agent shell".
+      agentShellGuard(deps, `${decision === 'adopt' ? 'adopting' : 'rejecting'} an idea`);
       const reason = reasonOf(rest);
       const { view } = await deps.missions.open();
       if (view.getMission(missionId) === null) throw notFound(missionId);
@@ -560,6 +568,7 @@ export async function runMissionsCommand(
       const saved = await saveMissionsSettings(deps.storage, deps.dataDir, next, {
         expectedSha256: sha,
       });
+      if (saved.ok === false && saved.busy === true) throw busy();
       if (!saved.ok) {
         throw invalid(
           saved.conflict === true

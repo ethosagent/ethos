@@ -141,3 +141,12 @@ describe('report cursor', () => {
     expect(unseenReports(rows, '2026-12-07T10:00:00.000Z', NOW)).toEqual([]);
   });
 });
+
+describe('Chat mounts the rows per personality', () => {
+  it('renders MissionReportRows with key={personalityId} so the seen cursor re-reads on a switch', () => {
+    const chat = readFileSync(join(HERE, '..', '..', '..', 'pages', 'Chat.tsx'), 'utf8');
+    expect(chat).toContain(
+      '<MissionReportRows key={personalityId} personalityId={personalityId} />',
+    );
+  });
+});

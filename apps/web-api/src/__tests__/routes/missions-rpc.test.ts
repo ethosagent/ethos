@@ -24,7 +24,7 @@ import {
   type MissionsRuntime,
   saveMissionsSettings,
 } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createWebApi, WebTokenRepository } from '../../index';
 import { SCOPE_MAP } from '../../middleware/dual-auth';
@@ -33,6 +33,12 @@ import {
   makeStubMemoryBundle,
   makeStubPersonalityRegistry,
 } from '../test-helpers';
+
+// Pass-through spy: lets one test make the settings writer answer a held constitution lock.
+vi.mock('@ethosagent/wiring', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ethosagent/wiring')>();
+  return { ...actual, saveMissionsSettings: vi.fn(actual.saveMissionsSettings) };
+});
 
 // plan missions Task 1.9: `missions.*` is cookie-only (not a SCOPE_MAP namespace), every write
 // passes CSRF, the actor is the server's `web:admin` and never the body's, and each refusal has
@@ -378,6 +384,31 @@ describe('missions RPC', () => {
       expect((await call('missions/pause', { id: 'ghost' }, as())).status).toBe(404);
     });
 
+    it('max_concurrent_reached is 409 CONFLICT with data.reason, not a 422', async () => {
+      await seedMission();
+      const standalone = createStandaloneMissions({
+        storage: new FsStorage(),
+        dataDir,
+        personalities: personalities(),
+      });
+      await boot({
+        missions: {
+          ...standalone.missions,
+          transition: async () => {
+            throw new Error(
+              'max_concurrent_reached: 1 missions are already active (missions.maxConcurrent)',
+            );
+          },
+        },
+      });
+      const res = await call('missions/resume', { id: 'm1' }, as());
+      expect(res.status).toBe(409);
+      const err = await errorOf(res);
+      expect(err.code).toBe('CONFLICT');
+      expect(err.data?.reason).toBe('max_concurrent_reached');
+      await standalone.dispose();
+    });
+
     it('a busy write lock is a retryable 503', async () => {
       await seedMission();
       const standalone = createStandaloneMissions({
@@ -629,6 +660,18 @@ describe('missions RPC', () => {
       const text = await new FsStorage().read(join(dataDir, 'constitution.yaml'));
       expect(text).toContain('# operator ceiling');
       expect(text).toContain('maxUsdPerSession: 5   # keep this comment');
+    });
+
+    it('settingsSave while another process holds constitution.yaml.lock is a retryable 503 DB_BUSY', async () => {
+      await boot();
+      vi.mocked(saveMissionsSettings).mockResolvedValueOnce({
+        ok: false,
+        busy: true,
+        error: 'Another Ethos process is saving constitution.yaml (pid 1).',
+      });
+      const res = await call('missions/settingsSave', { settings: SETTINGS_BLOCK }, as());
+      expect(res.status).toBe(503);
+      expect((await errorOf(res)).code).toBe('DB_BUSY');
     });
 
     it('settings returns the sha; a stale enabled:true save after a CLI disable is 409 and writes nothing', async () => {

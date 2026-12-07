@@ -186,7 +186,7 @@ export function constitutionBlockSha256(block: unknown): string {
 
 export type WriteConstitutionBlockResult =
   | { ok: true; text: string }
-  | { ok: false; error: string; conflict?: true };
+  | { ok: false; error: string; conflict?: true; busy?: true };
 
 /** In-process tail per constitution path: the one queue every block writer in this process joins. */
 const constitutionTails = new Map<string, Promise<void>>();

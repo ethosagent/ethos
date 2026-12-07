@@ -404,6 +404,13 @@ export class InitiativesService {
       // missions save landing together cannot drop this block (or the reverse).
       const next = await writeConstitutionBlockLocked(storage, path, 'initiatives', valid.block);
       if (!next.ok) {
+        if (next.busy === true) {
+          throw new EthosError({
+            code: 'DB_BUSY',
+            cause: 'another Ethos process is saving constitution.yaml',
+            action: 'Wait a few seconds and save again.',
+          });
+        }
         if (next.conflict === true) {
           throw new ORPCError('CONFLICT', {
             status: 409,

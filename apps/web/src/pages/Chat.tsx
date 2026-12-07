@@ -1206,7 +1206,8 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
             }
           : {})}
       />
-      <MissionReportRows personalityId={personalityId} />
+      {/* key: MissionReportRows reads its seen cursor once per mount, so a personality switch must remount it. */}
+      <MissionReportRows key={personalityId} personalityId={personalityId} />
       <StatusLine
         phase={state.phase}
         label={state.currentOp}
