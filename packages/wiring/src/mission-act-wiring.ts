@@ -4,16 +4,21 @@ import {
   GIT_MERGE_META,
   GIT_PUSH_META,
   type MissionPosturePorts,
-  PR_MERGE_META,
   STATIC_TOOL_META,
   UnresolvedSessionError,
 } from '@ethosagent/mission-runner';
-import { type GitExec, PR_OPEN_META } from '@ethosagent/tools-missions';
+import {
+  type GitExec,
+  PR_MERGE_META,
+  PR_OPEN_META,
+  type PrMergeDeps,
+} from '@ethosagent/tools-missions';
 import type {
   BacklogItem,
   ExecChunk,
   ExecutionPosture,
   Goal,
+  MissionAction,
   MissionToolMetaTable,
   PersonalityConfig,
 } from '@ethosagent/types';
@@ -40,6 +45,28 @@ export const MISSION_TOOL_META: MissionToolMetaTable = {
   mission_define: { effect: 'refuse', code: 'chat_only' },
   mission_report: { effect: 'refuse', code: 'chat_only' },
 };
+
+/**
+ * `PrMergeDeps.ownPr` over the ledger: true only when this mission has a `done` `pr_open` row for
+ * the same repo whose recorded result carries that PR number (the row `pr_open` settles with
+ * `{ number, url, repo }`). Anything unreadable is false, so a foreign PR is never merged.
+ * Pinned by mission-act-wiring.test.ts "ownPrOf".
+ */
+export const ownPrOf =
+  (listActions: (missionId: string) => MissionAction[]): PrMergeDeps['ownPr'] =>
+  ({ missionId, repo, number }) =>
+    listActions(missionId).some((a) => {
+      if (a.actionClass !== 'pr_open' || a.state !== 'done' || a.target !== `github:${repo}`) {
+        return false;
+      }
+      try {
+        return (
+          (JSON.parse(a.resultJson ?? 'null') as { number?: unknown } | null)?.number === number
+        );
+      } catch {
+        return false;
+      }
+    });
 
 /** True for a goal whose `origin` is a mission's (`mission:<id>`). */
 export const isMissionOrigin = (origin: string | undefined): boolean =>

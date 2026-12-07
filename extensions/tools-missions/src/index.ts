@@ -28,10 +28,12 @@ export {
   type PrMergeDeps,
   type PrMergeRecipe,
 } from './merge';
+export type { CiState } from './merge-ci';
 export {
   createPrOpenTool,
   createPrOpenUndoPort,
   type GitHubTokenPort,
+  PR_MERGE_META,
   PR_OPEN_META,
   type PrDeps,
   type PrLedgerPort,

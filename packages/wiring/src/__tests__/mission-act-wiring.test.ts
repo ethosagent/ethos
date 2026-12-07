@@ -18,6 +18,7 @@ import {
   MISSION_TOOL_META,
   type MissionBoxes,
   missionTagOf,
+  ownPrOf,
 } from '../mission-act-wiring';
 
 describe('missionTagOf / goalOfSessionKey', () => {
@@ -38,6 +39,29 @@ describe('MISSION_TOOL_META', () => {
     expect(MISSION_TOOL_META.mission_status).toEqual({ effect: 'none' });
     expect(MISSION_TOOL_META.mission_define).toMatchObject({ effect: 'refuse' });
     expect(MISSION_TOOL_META.mission_report).toMatchObject({ effect: 'refuse' });
+  });
+});
+
+describe('ownPrOf', () => {
+  const row = (over: Record<string, unknown>) =>
+    ({
+      actionClass: 'pr_open',
+      state: 'done',
+      target: 'github:acme/app',
+      resultJson: JSON.stringify({ number: 7, url: 'u', repo: 'acme/app' }),
+      ...over,
+    }) as never;
+  const own = (rows: unknown[]) =>
+    ownPrOf(() => rows as never[])({ missionId: 'm1', repo: 'acme/app', number: 7 });
+
+  it('is true only for a done pr_open of this repo with that number', async () => {
+    expect(await own([row({})])).toBe(true);
+    expect(await own([])).toBe(false);
+    expect(await own([row({ state: 'failed' })])).toBe(false);
+    expect(await own([row({ actionClass: 'git_push' })])).toBe(false);
+    expect(await own([row({ target: 'github:acme/other' })])).toBe(false);
+    expect(await own([row({ resultJson: JSON.stringify({ number: 8 }) })])).toBe(false);
+    expect(await own([row({ resultJson: 'not json' }), row({ resultJson: null })])).toBe(false);
   });
 });
 

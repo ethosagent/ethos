@@ -101,6 +101,17 @@ export const PR_OPEN_META: MissionToolEffect = {
   },
 };
 
+/** The grant-gate declaration of `pr_merge` (level 2): class `pr_merge`, target `github:<org>/<repo>`. */
+export const PR_MERGE_META: MissionToolEffect = {
+  effect: 'class',
+  classOf(args) {
+    const repo = parseRepo(args.repo);
+    return repo === null
+      ? { refuse: 'repo_unreadable' }
+      : { class: 'pr_merge', target: `github:${repo}` };
+  },
+};
+
 /** The one GitHub request path (`safeFetch`, allow list `api.github.com`); `pr_merge` (merge.ts) reuses it. */
 export async function github(
   net: PrNetSeams | undefined,

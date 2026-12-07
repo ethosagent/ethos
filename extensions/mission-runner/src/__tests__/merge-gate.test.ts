@@ -7,15 +7,27 @@ import type {
   MissionCharter,
   MissionGrant,
   MissionLevel,
+  MissionToolEffect,
 } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { createMissionGrantGate } from '../act/grant-gate';
-import { GIT_MERGE_META, PR_MERGE_META, STATIC_TOOL_META } from '../act/tool-meta';
+import { GIT_MERGE_META, STATIC_TOOL_META } from '../act/tool-meta';
 import { charterDoc } from './fixtures';
 
 const REMOTE = '/srv/repos/auth-flow.git';
 const GRANT: MissionGrant = { git: { remote: REMOTE }, github: { org: 'acme', repos: ['app'] } };
-const META = { ...STATIC_TOOL_META, git_merge: GIT_MERGE_META, pr_merge: PR_MERGE_META };
+// mission-runner may not import tools-missions, so `pr_merge`'s declaration is a stand-in with the
+// same output; the real `PR_MERGE_META` is pinned by tools-missions pr-merge.test.ts.
+const PR_MERGE_STAND_IN: MissionToolEffect = {
+  effect: 'class',
+  classOf: (args) => {
+    const repo = String(args.repo);
+    return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && !repo.split('/').includes('..')
+      ? { class: 'pr_merge', target: `github:${repo}` }
+      : { refuse: 'repo_unreadable' };
+  },
+};
+const META = { ...STATIC_TOOL_META, git_merge: GIT_MERGE_META, pr_merge: PR_MERGE_STAND_IN };
 
 function gateOf(level: MissionLevel, mode: 'standard' | 'yolo') {
   const appended: Array<{ kind: string; payload: unknown }> = [];

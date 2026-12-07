@@ -46,9 +46,9 @@ import { MISSION_TOOL_META } from '../mission-act-wiring';
  */
 const NOT_COMPOSED: Record<string, string> = {
   git_merge:
-    'Task 3.1 (level 2): classified so the gate refuses it as above_level, not composed until MAX_AVAILABLE_LEVEL rises and the verified-goal port is bound',
+    'classified (class git_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
   pr_merge:
-    'Task 3.1 (level 2): classified so the gate refuses it as above_level, not composed until MAX_AVAILABLE_LEVEL rises, the verified-goal port is bound and GitHub credentials exist (plan H1)',
+    'classified (class pr_merge, level 2); not composed until the level, verification and CI ports are bound (plan H1)',
 };
 
 const PROFILES: WiringProfile[] = ['cli', 'tui', 'web', 'acp', 'mcp'];

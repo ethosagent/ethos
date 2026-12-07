@@ -7,6 +7,7 @@ import type {
 } from '@ethosagent/types';
 import { type GitExec, isPlainBranchName, type MissionCallRef } from './git';
 import { normalizeGitRemotePath } from './git-remote';
+import { type CiState, ciGreen } from './merge-ci';
 import {
   type GitHubTokenPort,
   github,
@@ -28,13 +29,26 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   mission-runner `merge-gate.test.ts`). Each tool re-checks `deps.levelOf` first, so a call that
  *   skipped the gate still records and runs nothing (`pr-merge.test.ts` and `git-merge.test.ts`,
  *   "is refused at level 1").
- * - "Only a verified goal, and for `pr_merge` only green CI": the goal's `verificationLevel` must be
+ * - "Only a verified goal, verified AT the commit that merges": the goal's `verificationLevel` must be
  *   exactly `verified` (`deps.verificationOf`; `not_verified` otherwise, also when the call has no
- *   goal), and the PR head's combined status and check runs must all pass with at least one signal
- *   (`ci_not_green`). Both are answered BEFORE `ledger.run`, so a refusal records nothing. Pinned by
- *   "refuses a goal whose verification is ..." and "refuses when CI is ...".
+ *   goal) and the port's `sha` must equal the commit being merged (`pr_merge`: the PR head; `git_merge`:
+ *   the branch head), else `verified_sha_mismatch`; a missing sha is refused too (`gateRefusal`,
+ *   `shaRefusal`). Pinned by "refuses a goal whose verification is ...", "verified sha" in
+ *   pr-merge-gates.test.ts and "git_merge refuses a branch whose head was never verified".
+ * - "Only green CI for that commit": `pr_merge` needs the PR head's combined status, latest check
+ *   runs and check suites all completed and passing with at least one `success`, and the PR's
+ *   `mergeable_state` `clean` (`ciGreen` in merge-ci.ts; `ci_not_green`, `not_mergeable`).
+ *   `git_merge` needs `deps.ciOf` to answer `green` for the branch head; with no port it refuses
+ *   `ci_not_green`. All of it is answered BEFORE `ledger.run`, so a refusal records nothing. Pinned
+ *   by "refuses when CI is ...", pr-merge-gates.test.ts "pr_merge CI signal" and "git_merge refuses
+ *   without green CI for that sha".
+ * - "`pr_merge` lands only the mission's own PR": `deps.ownPr` must confirm a done `pr_open` of this
+ *   mission for the same repo and number (`not_mission_pr`). Pinned by "refuses a PR the mission did
+ *   not open".
  * - "The merge is pinned to what was checked": `pr_merge` sends the checked head sha, so GitHub
- *   refuses (409) if the branch moved after the CI check. Pinned by "pinned to the head sha".
+ *   refuses (409) if the branch moved after the CI check, and the effect re-reads the PR just before
+ *   the PUT and refuses `base_changed` if the base ref or sha moved. Pinned by "pinned to the head
+ *   sha" and "refuses base_changed".
  * - "Recorded before it happens, settled after, with an undo recipe": `ledger.run` records the
  *   intent row (class `pr_merge` / `git_merge`, reversible, recipe), runs the effect, then settles.
  *   Pinned by "intent first" in both files. A recipe holds ids and shas, never a token.
@@ -51,6 +65,9 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   (`createGitMergeUndoPort`).
  * Limitation: `git_merge` moves the ref with `update-ref`, which does not run the bare repo's
  *   post-receive hook, so the CI script does not run for a merge made this way.
+ * Limitation: `git_merge` has no CI result to read yet. The `ciOf` port has no production binding,
+ *   so the git path refuses `ci_not_green` until the post-receive hook writes a per-sha result that
+ *   `ciOf` reads.
  * Limitation: `pr_merge` needs a GitHub credential; production binds none (plan H1), so it answers
  *   `no_github_credential`. Neither tool is registered for a mission goal yet: the verified-goal and
  *   level ports have no production binding and `MAX_AVAILABLE_LEVEL` is 1 (charter.ts).
@@ -102,25 +119,38 @@ interface MergeGateDeps {
   resolveMission(ctx: ToolContext): MissionCallRef | null | Promise<MissionCallRef | null>;
   /** The mission's current level. */
   levelOf(missionId: string): number | Promise<number>;
-  /** The goal's plan 03 verification level, or `null` when it has none or is unknown. */
-  verificationOf(mission: { missionId: string; goalId: string }): Promise<VerificationLevel | null>;
+  /**
+   * The goal's plan 03 verification level and the commit it was verified at, or `null` when it has
+   * none or is unknown. A result with no `sha` is refused by the tools (`verified_sha_mismatch`).
+   */
+  verificationOf(mission: {
+    missionId: string;
+    goalId: string;
+  }): Promise<{ level: VerificationLevel; sha?: string } | null>;
 }
 export interface PrMergeDeps extends MergeGateDeps {
   tokens: GitHubTokenPort;
+  /** True when this mission opened `repo#number` itself (a `done` `pr_open` row); wiring binds it to the ledger. */
+  ownPr(pr: { missionId: string; repo: string; number: number }): boolean | Promise<boolean>;
   net?: PrNetSeams;
 }
 export interface GitMergeDeps extends MergeGateDeps {
   exec: GitExec;
+  /** CI for one commit of the granted bare repo. Absent (no production binding yet): `git_merge` refuses `ci_not_green`. */
+  ciOf?: ((commit: { remote: string; sha: string }) => Promise<CiState>) | undefined;
 }
 
 const refusal = (error: string): ToolResult => ({ ok: false, code: 'not_available', error });
 
-/** The refusal for a mission session that may not merge, or `null` when level and verification allow it. */
+/**
+ * The refusal for a mission session that may not merge, or `{ verifiedSha }` (possibly undefined)
+ * when level and verification allow it; the caller then checks the sha against its commit.
+ */
 async function gateRefusal(
   deps: MergeGateDeps,
   mission: MissionCallRef,
   tool: string,
-): Promise<ToolResult | null> {
+): Promise<ToolResult | { verifiedSha: string | undefined }> {
   let level: number;
   try {
     level = await deps.levelOf(mission.missionId);
@@ -128,7 +158,7 @@ async function gateRefusal(
     return refusal('above_level: the mission level is unknown');
   }
   if (level < MIN_LEVEL) return refusal(`above_level: ${tool} needs mission level ${MIN_LEVEL}`);
-  let verified: VerificationLevel | null = null;
+  let verified: Awaited<ReturnType<MergeGateDeps['verificationOf']>> = null;
   if (mission.goalId !== undefined) {
     try {
       verified = await deps.verificationOf({
@@ -139,38 +169,16 @@ async function gateRefusal(
       verified = null;
     }
   }
-  return verified === 'verified'
-    ? null
+  return verified?.level === 'verified'
+    ? { verifiedSha: verified.sha }
     : refusal('not_verified: the goal is not verified by the sandboxed verifier');
 }
 
-/** True when the commit's status and check runs all pass and there is at least one signal. */
-async function ciGreen(
-  net: PrNetSeams | undefined,
-  token: string,
-  repo: string,
-  sha: string,
-): Promise<boolean> {
-  const status = await github(net, token, 'GET', `/repos/${repo}/commits/${sha}/status`);
-  const checks = await github(net, token, 'GET', `/repos/${repo}/commits/${sha}/check-runs`);
-  if (status === null || checks === null || status.status !== 200 || checks.status !== 200) {
-    return false;
-  }
-  const statusTotal = asRecord(status.json).total_count;
-  const checkTotal = asRecord(checks.json).total_count;
-  if (typeof statusTotal !== 'number' || typeof checkTotal !== 'number') return false;
-  if (statusTotal + checkTotal === 0) return false;
-  if (statusTotal > 0 && asRecord(status.json).state !== 'success') return false;
-  const runs = asRecord(checks.json).check_runs;
-  if (!Array.isArray(runs) || runs.length < checkTotal) return false;
-  return runs.every((r) => {
-    const run = asRecord(r);
-    return (
-      run.status === 'completed' &&
-      ['success', 'neutral', 'skipped'].includes(String(run.conclusion))
-    );
-  });
-}
+/** `null` when the goal was verified at exactly `commit`; a missing sha is a mismatch. */
+const shaRefusal = (verifiedSha: string | undefined, commit: string): ToolResult | null =>
+  verifiedSha === commit
+    ? null
+    : refusal('verified_sha_mismatch: the goal was not verified at the commit being merged');
 
 type PrMergeArgs = { repo?: unknown; number?: unknown };
 
@@ -198,13 +206,17 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
       if (number === null) return inputInvalid('number must be a positive integer', 'number');
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refusal('not a mission session');
-      const refused = await gateRefusal(deps, mission, 'pr_merge');
-      if (refused !== null) return refused;
+      const gated = await gateRefusal(deps, mission, 'pr_merge');
+      if ('ok' in gated) return gated;
+      if (!(await deps.ownPr({ missionId: mission.missionId, repo, number }))) {
+        return refusal('not_mission_pr: this mission did not open that pull request');
+      }
       const token = await tokenOrNull(deps.tokens, mission.missionId, repo);
       if (token === null) return refusal('no_github_credential');
 
       let headSha = '';
       let base = '';
+      let baseSha = '';
       try {
         const pr = await github(deps.net, token, 'GET', `/repos/${repo}/pulls/${number}`);
         if (pr === null || pr.status !== 200) {
@@ -215,15 +227,21 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
         if (rec.draft === true) return refusal('pr_draft');
         headSha = str(rec.head, 'sha') ?? '';
         base = str(rec.base, 'ref') ?? '';
-        if (!SHA.test(headSha) || !isPlainBranchName(base)) {
+        baseSha = str(rec.base, 'sha') ?? '';
+        if (!SHA.test(headSha) || !SHA.test(baseSha) || !isPlainBranchName(base)) {
           return { ok: false, code: 'execution_failed', error: 'pr_unreadable' };
+        }
+        const unverified = shaRefusal(gated.verifiedSha, headSha);
+        if (unverified !== null) return unverified;
+        if (rec.mergeable_state !== 'clean') {
+          return refusal(`not_mergeable: mergeable_state is ${String(rec.mergeable_state)}`);
         }
         if (!(await ciGreen(deps.net, token, repo, headSha))) return refusal('ci_not_green');
       } catch {
         return { ok: false, code: 'execution_failed', error: 'github_unreachable' };
       }
 
-      let outcome: { sha: string } | { status: number | null } | null = null;
+      let outcome: { sha: string } | { status: number | null } | { refused: string } | null = null;
       try {
         const out = await deps.ledger.run(
           {
@@ -240,6 +258,15 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
           async () => {
             let res: Awaited<ReturnType<typeof github>> = null;
             try {
+              // The base is re-read just before the PUT: a base that moved since the CI check
+              // means the checks ran against a different merge result.
+              const again = await github(deps.net, token, 'GET', `/repos/${repo}/pulls/${number}`);
+              if (again?.status !== 200) throw new Error('pr_unreadable');
+              const nowBase = asRecord(asRecord(again.json).base);
+              if (nowBase.ref !== base || nowBase.sha !== baseSha) {
+                outcome = { refused: 'base_changed' };
+                return { state: 'failed', result: { code: 'base_changed' } };
+              }
               res = await github(deps.net, token, 'PUT', `/repos/${repo}/pulls/${number}/merge`, {
                 sha: headSha,
                 merge_method: 'merge',
@@ -263,9 +290,16 @@ export function createPrMergeTool(deps: PrMergeDeps): Tool<PrMergeArgs> {
         // A fixed text: the thrown message (a ledger refusal, a store error) is not for the model.
         return { ok: false, code: 'execution_failed', error: 'pr_merge_not_recorded' };
       }
-      const done = outcome as { sha: string } | { status: number | null } | null;
+      const done = outcome as
+        | { sha: string }
+        | { status: number | null }
+        | { refused: string }
+        | null;
       if (done !== null && 'sha' in done)
         return { ok: true, value: `merged PR #${number} on ${repo}` };
+      if (done !== null && 'refused' in done) {
+        return { ok: false, code: 'not_available', error: done.refused };
+      }
       const status = done?.status ?? null;
       return {
         ok: false,
@@ -283,7 +317,7 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
     name: 'git_merge',
     description:
       "Fast-forward the default branch of the mission's granted local bare repository to a branch already pushed " +
-      'there. Needs mission level 2 and a goal verified by the sandboxed verifier. Only that remote is allowed; ' +
+      'there. Needs mission level 2, a goal verified by the sandboxed verifier at that commit, and green CI for it. Only that remote is allowed; ' +
       'a merge that is not a fast-forward is refused. The merge is recorded and can be undone (the branch moves back).',
     toolset: 'missions',
     maxResultChars: 2_000,
@@ -307,8 +341,8 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
       const branch = args.branch;
       const mission = await deps.resolveMission(ctx);
       if (mission === null) return refusal('not a mission session');
-      const refused = await gateRefusal(deps, mission, 'git_merge');
-      if (refused !== null) return refused;
+      const gated = await gateRefusal(deps, mission, 'git_merge');
+      if ('ok' in gated) return gated;
 
       const where = { cwd: remote, missionId: mission.missionId, where: 'remote' } as const;
       const git = (...a: string[]) => deps.exec(['--git-dir', remote, ...a], where);
@@ -327,6 +361,15 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
       const to = await sha(branch);
       if (to === null)
         return inputInvalid('branch_missing: no such branch on the remote', 'branch');
+      const unverified = shaRefusal(gated.verifiedSha, to);
+      if (unverified !== null) return unverified;
+      let ci: CiState = 'none';
+      try {
+        ci = (await deps.ciOf?.({ remote, sha: to })) ?? 'none';
+      } catch {
+        ci = 'none';
+      }
+      if (ci !== 'green') return refusal(`ci_not_green: CI is ${ci} for ${to}`);
       const from = await sha(target);
       if (from === null) {
         return { ok: false, code: 'execution_failed', error: 'default_branch_unreadable' };

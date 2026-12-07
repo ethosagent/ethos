@@ -311,6 +311,36 @@ describe('mission Act path, end to end', () => {
     ]);
   });
 
+  it('(c3) ledger.undo on a git_merge row reaches the git_merge undo port and moves main back', async () => {
+    const r = rig();
+    await adoptedGoal(r);
+    const from = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'push', '-q', bare, `${from}:refs/heads/main`);
+    git(repo, 'checkout', '-q', 'feat/x');
+    writeFileSync(join(repo, 'b.txt'), 'b');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'feat');
+    const to = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'push', '-q', bare, `${to}:refs/heads/main`);
+    const out = await r.rt.act.ledger.run(
+      {
+        missionId: 'm1',
+        actor: 'mission:m1',
+        toolName: 'git_merge',
+        class: 'git_merge',
+        target: `git:${bare}`,
+        reversible: true,
+        undoRecipe: { remote: bare, branch: 'main', from, to },
+        idempotencyKey: 'm1:-:git_merge:c3',
+      },
+      async () => ({ result: { remote: bare, from, to } }),
+    );
+    expect(out.status).toBe('ran');
+    const undone = await r.rt.undoAction(out.action.id, 'cli');
+    expect(undone).toMatchObject({ ok: true });
+    expect(git(bare, '--git-dir', bare, 'rev-parse', 'refs/heads/main')).toBe(from);
+  });
+
   it('(c2) git_push to a remote that is not the granted one is refused by the gate', async () => {
     const r = rig();
     const goal = await adoptedGoal(r);

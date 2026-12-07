@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import type { Tool, VerificationLevel } from '@ethosagent/types';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GitExec } from '../git';
-import { createGitMergeTool, createGitMergeUndoPort } from '../merge';
+import { createGitMergeTool, createGitMergeUndoPort, type GitMergeDeps } from '../merge';
 import { ctx } from './fixtures';
 import { fakeMergeLedger } from './merge-fixtures';
 
@@ -69,14 +69,25 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function setup(level = 2, verification: VerificationLevel | null = 'verified') {
+/** The verified sha defaults to the pushed branch's head and CI to green; `over` changes either. */
+function setup(
+  level = 2,
+  verification: VerificationLevel | null = 'verified',
+  over: Partial<GitMergeDeps> = {},
+  verifiedSha: string | null = feat,
+) {
   const l = fakeMergeLedger();
   const tool = createGitMergeTool({
     ledger: l.ledger,
     exec: realExec,
     resolveMission: () => ({ missionId: 'm1', goalId: 'g1' }),
     levelOf: async () => level,
-    verificationOf: async () => verification,
+    verificationOf: async () =>
+      verification === null
+        ? null
+        : { level: verification, ...(verifiedSha !== null ? { sha: verifiedSha } : {}) },
+    ciOf: async () => 'green',
+    ...over,
   }) as Tool;
   return { tool, ...l };
 }
@@ -106,14 +117,44 @@ describe('git_merge', () => {
       if (args.includes('update-ref') && s.stateNow() !== 'intent') throw new Error('no intent');
       return realExec(args, o);
     };
-    const t = createGitMergeTool({
-      ledger: s.ledger,
-      exec,
-      resolveMission: () => ({ missionId: 'm1', goalId: 'g1' }),
-      levelOf: async () => 2,
-      verificationOf: async () => 'verified',
-    }) as Tool;
+    const t = setup(2, 'verified', { ledger: s.ledger, exec }).tool;
     expect(await go(t, { remote: bare, branch: 'feat/login' })).toMatchObject({ ok: true });
+  });
+
+  it('git_merge refuses a branch whose head was never verified', async () => {
+    for (const sha of [null, base]) {
+      const s = setup(2, 'verified', {}, sha);
+      const r = await go(s.tool, { remote: bare, branch: 'feat/login' });
+      expect(r).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('verified_sha_mismatch'),
+      });
+      expect(await head('main')).toBe(base);
+      expect(s.rows.size).toBe(0);
+    }
+  });
+
+  it('git_merge refuses without green CI for that sha', async () => {
+    const asked: unknown[] = [];
+    for (const ci of ['red', 'pending', 'none'] as const) {
+      const s = setup(2, 'verified', {
+        ciOf: async (q) => {
+          asked.push(q);
+          return ci;
+        },
+      });
+      const r = await go(s.tool, { remote: bare, branch: 'feat/login' });
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('ci_not_green') });
+      expect(s.rows.size).toBe(0);
+    }
+    expect(asked[0]).toEqual({ remote: bare, sha: feat });
+    // No `ciOf` bound (production today): refused too.
+    const unbound = setup(2, 'verified', { ciOf: undefined });
+    expect(await go(unbound.tool, { remote: bare, branch: 'feat/login' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('ci_not_green'),
+    });
+    expect(await head('main')).toBe(base);
   });
 
   it('refuses a non-fast-forward merge: nothing recorded, main unchanged', async () => {

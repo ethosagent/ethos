@@ -21,6 +21,7 @@ import {
   type UndoPorts,
 } from '@ethosagent/mission-runner';
 import {
+  createGitMergeUndoPort,
   createGitPushUndoPort,
   createPrOpenUndoPort,
   type GitExec,
@@ -124,7 +125,12 @@ export function buildActParts(d: ActPartsDeps): ActParts {
   });
   const undoPorts: UndoPorts = {
     pr_open: createPrOpenUndoPort({ tokens: d.tokens }),
-    ...(d.gitExec ? { git_push: createGitPushUndoPort(d.gitExec) } : {}),
+    ...(d.gitExec
+      ? {
+          git_push: createGitPushUndoPort(d.gitExec),
+          git_merge: createGitMergeUndoPort(d.gitExec),
+        }
+      : {}),
   };
   // One budget over the SAME raw handle the audit writes through: the charter's spend grant and the
   // constitution's `missions.maxUsdPerDay` (absent: `no_global_ceiling`, fail closed) are its caps.
