@@ -75,6 +75,17 @@ export {
   type PostureResult,
 } from './act/guard';
 export {
+  type BoundMissionFetch,
+  bindMissionFetch,
+  localExemption,
+  MISSION_FETCH_MAX_HOPS,
+  MISSION_FETCH_TOOL,
+  type MissionFetchDeps,
+  type MissionFetchOptions,
+  type MissionNetworkGrant,
+  missionFetch,
+} from './act/network';
+export {
   assertMissionPosture,
   type CodingAgentRegistry,
   type CodingAgentResolution,

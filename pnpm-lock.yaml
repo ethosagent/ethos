@@ -2017,6 +2017,9 @@ importers:
       '@ethosagent/safety-injection':
         specifier: workspace:*
         version: link:../../packages/safety/injection
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
       '@ethosagent/safety-redact':
         specifier: workspace:*
         version: link:../../packages/safety/redact

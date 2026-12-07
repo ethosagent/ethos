@@ -40,6 +40,7 @@ import type {
   MissionLedgerStore,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { createMissionNetwork, type MissionNetwork } from './compose-missions-network';
 import type { MissionAsk } from './danger-predicate';
 import {
   createMissionSessionResolver,
@@ -240,6 +241,8 @@ export interface MissionActRuntime {
   ledger: Pick<MissionActionLedger, 'run'>;
   /** The Act-side `onGoalEnded` for `GoalRunnerConfig`; ignores goals that are not a mission's. */
   onGoalEnded: ReturnType<typeof createOnGoalEnded>;
+  /** `missionFetch` per mission (`createMissionNetwork`): the watcher `fetchFn` and the `http` check fetch. */
+  network: MissionNetwork;
 }
 
 export interface ActRuntimeDeps {
@@ -365,5 +368,11 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       if (!isMissionOrigin(goal.origin)) return;
       return d.built().act.onGoalEnded(goal, status, level);
     },
+    network: createMissionNetwork({
+      built: () => {
+        const b = d.built();
+        return { view: b.view, audit: b.audit, guard: b.act.guard };
+      },
+    }),
   };
 }

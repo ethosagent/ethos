@@ -7,14 +7,15 @@ const AUDIT_FIELD_MAX = 200;
 const clip = (s: string): string => clipText(s, AUDIT_FIELD_MAX);
 
 /**
- * The one `tool_blocked` audit row both mission gates write (`grant-gate.ts`, `acp-gate.ts`).
+ * The one `tool_blocked` audit row the mission gates write (`grant-gate.ts`, `acp-gate.ts`, and
+ * `missionFetch` in `network.ts` with `gate: 'network'`).
  * Returns false when the append threw, so a gate can say the record is missing; either way the call
  * stays refused, a lost row never turns into an allow.
  */
 export function appendToolBlocked(
   audit: Pick<MissionAudit, 'append'>,
   missionId: string,
-  gate: 'grant' | 'acp',
+  gate: 'grant' | 'acp' | 'network',
   tool: string,
   code: string,
   extra: { class?: string; target?: string } = {},

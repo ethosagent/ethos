@@ -436,7 +436,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const res = await runHttpCheck(
       c,
       {
-        fetch: deps.fetch,
+        fetch: deps.fetchFor?.(ctx.goal) ?? deps.fetch,
         resolveSecret: async (name) => {
           const r = await resolveSecret(`\${secrets:${name}}`, secretValues);
           if ('error' in r) {

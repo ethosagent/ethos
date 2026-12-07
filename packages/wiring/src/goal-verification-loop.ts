@@ -138,6 +138,8 @@ export async function composeLoopGoalVerification(
     secrets: i.secrets,
     logger: wiringCtx.log,
     runner: i.runner,
+    // A mission goal's `http` checks go through its mission's `missionFetch` (plan D22).
+    fetchFor: (goal) => deps.infra.missionAct.httpFetchFor(goal),
     defaultPersonalityId: i.activePerson.id,
   });
   return {

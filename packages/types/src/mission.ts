@@ -69,6 +69,7 @@ export type MissionEventKind =
   | 'attempt'
   | 'tool_call'
   | 'tool_blocked'
+  | 'network_exempt'
   | 'action'
   | 'evidence'
   | 'wakeup'

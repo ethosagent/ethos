@@ -166,6 +166,11 @@ export interface GoalVerifierDeps {
   panel: JudgePanel | null;
   secrets: SecretsResolver;
   fetch: typeof safeFetch;
+  /**
+   * The fetch of ONE goal's `http` checks, in place of `fetch`; `null` means `fetch`. Wiring returns
+   * the mission's `missionFetch` for a mission goal (`runHttp` in check-run.ts reads it per check).
+   */
+  fetchFor?: (goal: Goal) => typeof safeFetch | null;
   /** Lock-on-approval and auto-lock live in the review service; the verifier only forwards. */
   review: { autoLock(goalId: string): Promise<boolean> };
   /** `goals.verifier.autoApprove`, read by `evaluateApproval` for `needsApproval`. */

@@ -30,7 +30,8 @@ export const IRREVERSIBLE_CLASSES = [
 ] as const;
 
 const LOCAL_HOST_PORT = /^(localhost|127\.0\.0\.1):([1-9]\d{0,4})$/;
-const localHostPort = (s: string): boolean => {
+/** A `grant.network.allow` entry: `localhost:<port>` or `127.0.0.1:<port>`, port 1..65535, no leading zero. */
+export const localHostPort = (s: string): boolean => {
   const m = LOCAL_HOST_PORT.exec(s);
   return m !== null && Number(m[2]) <= 65535;
 };

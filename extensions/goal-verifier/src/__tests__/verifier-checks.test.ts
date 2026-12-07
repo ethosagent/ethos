@@ -51,6 +51,31 @@ describe('createGoalVerifier', () => {
         expect(sandbox.plans).toHaveLength(0);
       });
 
+      it('fetchFor replaces fetch for the goal it answers; null falls back to fetch', async () => {
+        const answer = (body: string) =>
+          vi.fn(async () => ({
+            ok: true as const,
+            response: new Response(body, { status: 200 }),
+            hop: 0,
+            url: 'https://example.com/health',
+          }));
+        const plain = answer('status: ok');
+        const perGoal = answer('status: ok');
+        let use = true;
+        const fetchFor = vi.fn(() =>
+          use ? (perGoal as unknown as GoalVerifierDeps['fetch']) : null,
+        );
+        build({ fetch: plain as unknown as GoalVerifierDeps['fetch'], fetchFor });
+        const goal = await baselined(spec([HTTP]));
+        expect((await verifyOnce(goal)).decision).toBe('converged');
+        expect(fetchFor).toHaveBeenCalledWith(expect.objectContaining({ id: goal.id }));
+        expect(perGoal).toHaveBeenCalledTimes(1);
+        expect(plain).not.toHaveBeenCalled();
+        use = false;
+        await verifyOnce(goal);
+        expect(plain).toHaveBeenCalledTimes(1);
+      });
+
       it('a redirected secret-carrying request is a FAIL, not unverifiable', async () => {
         secrets.set('KEY', 'k-12345678');
         const withSecret: ExecutableCheck = {

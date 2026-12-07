@@ -1,9 +1,11 @@
 import type { AcpMissionDeps } from '@ethosagent/execution-coding-agents';
 import type { GoalRunnerConfig, OnGoalEnded } from '@ethosagent/goal-runner';
 import type { CodingAgentRegistry } from '@ethosagent/mission-runner';
+import type { safeFetch } from '@ethosagent/safety-network';
 import type { GitExec } from '@ethosagent/tools-missions';
-import type { AgentEvent, GoalOrigin, HookRegistry } from '@ethosagent/types';
+import type { AgentEvent, Goal, GoalOrigin, HookRegistry } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
+import { refuseMissionFetch } from './compose-missions-network';
 import type { SandboxRuntime } from './compose-sandbox';
 import { type AcpAttemptJobs, runAcpMissionAttempt } from './mission-acp-attempt';
 import {
@@ -42,6 +44,12 @@ export interface MissionActBinding {
   /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
   readonly boxes: MissionBoxes;
   readonly gitExec: GitExec;
+  /**
+   * `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its mission's
+   * `missionFetch`; `null` for every other goal. Before `bind` a mission goal's fetch refuses
+   * everything (`mission_act_unbound`). Pinned by `mission-network-wiring.test.ts`.
+   */
+  httpFetchFor(goal: Pick<Goal, 'id' | 'origin'>): typeof safeFetch | null;
   bind(act: MissionActRuntime, jobs: AcpAttemptJobs | undefined): void;
 }
 
@@ -149,6 +157,15 @@ export function createMissionActBinding(deps: {
         isMissionOrigin(args[2].origin) ? attempt(native, args) : native(...args),
     boxes,
     gitExec: createSandboxGitExec(boxes),
+    httpFetchFor: (goal) => {
+      if (!isMissionOrigin(goal.origin)) return null;
+      // Resolved per request, so a goal locked before `bind` is served by the runtime once it exists.
+      return (url, opts) =>
+        (
+          act?.network.httpFetchFor(goal) ??
+          refuseMissionFetch('mission_act_unbound: the mission runtime is not up yet')
+        )(url, opts);
+    },
     bind: (runtime, backgroundJobs) => {
       act = runtime;
       jobs = backgroundJobs;

@@ -137,6 +137,8 @@ export interface GoalVerificationInput {
   /** Test seams. */
   sandbox?: CheckSandbox;
   fetch?: typeof safeFetch;
+  /** `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its `missionFetch`. */
+  fetchFor?: (goal: Goal) => typeof safeFetch | null;
   evidenceLockWaitMs?: number;
 }
 
@@ -500,6 +502,7 @@ export async function createGoalVerification(
     panel,
     secrets: i.secrets,
     fetch: i.fetch ?? safeFetch,
+    ...(i.fetchFor ? { fetchFor: i.fetchFor } : {}),
     review: { autoLock: (goalId) => review.autoLock(goalId) },
     autoApprove: settings.autoApprove,
     workspaceFor: i.workdirFor,

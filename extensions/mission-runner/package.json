@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@ethosagent/safety-injection": "workspace:*",
+    "@ethosagent/safety-network": "workspace:*",
     "@ethosagent/safety-redact": "workspace:*",
     "@ethosagent/types": "workspace:*",
     "yaml": "^2.7.1",
