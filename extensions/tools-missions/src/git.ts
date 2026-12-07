@@ -78,20 +78,25 @@ export interface GitPushDeps {
 const PROTECTED = new Set(['main', 'master', 'HEAD']);
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+/** True when `name` is a plain branch name (no leading dash, no `..`, no odd characters) safe as an argv word. */
+export function isPlainBranchName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name.length <= 200 &&
+    /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) &&
+    !name.includes('..') &&
+    !name.includes('//') &&
+    !name.includes('/.') &&
+    !name.endsWith('/') &&
+    !name.endsWith('.') &&
+    !name.endsWith('.lock')
+  );
+}
+
 /** `invalid_branch` reason, or `null` when `name` is a plain branch name safe as an argv word. */
 function branchProblem(name: unknown): string | null {
-  if (typeof name !== 'string' || name.length === 0 || name.length > 200) return 'invalid_branch';
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) ||
-    name.includes('..') ||
-    name.includes('//') ||
-    name.includes('/.') ||
-    name.endsWith('/') ||
-    name.endsWith('.') ||
-    name.endsWith('.lock')
-  ) {
-    return 'invalid_branch';
-  }
+  if (!isPlainBranchName(name)) return 'invalid_branch';
   return PROTECTED.has(name) ? 'protected_branch' : null;
 }
 

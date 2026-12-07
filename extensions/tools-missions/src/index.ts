@@ -1,4 +1,9 @@
 export {
+  createMissionDefineTool,
+  type MissionCharterPort,
+  type MissionDefineDeps,
+} from './define';
+export {
   createGitPushTool,
   createGitPushUndoPort,
   type GitExec,
@@ -10,3 +15,23 @@ export {
   type GitUndoResult,
   type MissionCallRef,
 } from './git';
+export {
+  createPrOpenTool,
+  createPrOpenUndoPort,
+  type GitHubTokenPort,
+  PR_OPEN_META,
+  type PrDeps,
+  type PrLedgerPort,
+  type PrNetSeams,
+  type PrOpenRecipe,
+  type PrOpenRecordInput,
+  type PrUndoDeps,
+  type PrUndoResult,
+} from './pr';
+export {
+  createMissionReportTool,
+  createMissionStatusTool,
+  type MissionReportPort,
+  type MissionStatusPort,
+} from './status';
+export { refuseIfTainted } from './taint';

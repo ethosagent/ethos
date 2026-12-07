@@ -2840,6 +2840,12 @@ importers:
 
   extensions/tools-missions:
     dependencies:
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
