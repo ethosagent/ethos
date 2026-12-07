@@ -17,7 +17,7 @@ That is also the risk. An agent that acts without you watching can spend money, 
 
 ### What a mission is
 
-A mission is one charter file, `~/.ethos/missions/<id>/charter.yaml`. It names the personality, the outcome, the level, the mode, the versions to ship (each with a "done when" check), a `grant` and a stop date. Only an owner can save, widen or activate it. A charter that is invalid, expired or above the constitution's ceilings does not run: `MissionActGuard.check` ([guard.ts](../../../../extensions/mission-runner/src/act/guard.ts)) re-reads it before every tool call, and turning `missions.enabled` off in the constitution stops the mission at the next tick ([G-MSN-ACTIVE](../../security/security-boundary.md#g-msn-active)).
+A mission is one charter file, `~/.ethos/missions/<id>/charter.yaml`. It names the personality, the outcome, the level, the mode, the versions to ship (each with a "done when" check), a `grant` and a stop date. Only an owner can save, widen or activate it. A charter that is invalid, expired or above the constitution's ceilings does not run: `MissionActGuard.check` ([guard.ts](../../../../extensions/mission-runner/src/act/guard.ts)) re-reads it before every tool call, and turning `missions.enabled` off in the constitution stops the mission at the next tick ([G-MSN-ACTIVE](../../security/security-boundary/mission-guarantees.md#g-msn-active)).
 
 ### Levels
 
@@ -31,43 +31,43 @@ The level says what kind of effect a mission may have. A level is a ceiling, and
 | L3 | Deploy. | No |
 | L4 | Create repos and services, spend money, take irreversible actions. | No |
 
-Only L0 and L1 are available. `MAX_AVAILABLE_LEVEL` is 1 in [charter.ts](../../../../extensions/mission-runner/src/charter.ts), and a charter above it is refused at save, at load and on every call ([G-MSN-LEVEL](../../security/security-boundary.md#g-msn-level)). The L2 to L4 tools exist but are unreachable until a release raises that number.
+Only L0 and L1 are available. `MAX_AVAILABLE_LEVEL` is 1 in [charter.ts](../../../../extensions/mission-runner/src/charter.ts), and a charter above it is refused at save, at load and on every call ([G-MSN-LEVEL](../../security/security-boundary/mission-guarantees.md#g-msn-level)). The L2 to L4 tools exist but are unreachable until a release raises that number.
 
 ### Standard and YOLO
 
 A mission runs in one of two modes. In **standard** mode, a call that falls inside a named part of the grant (for example a pull request on a repo the grant lists) is allowed and logged. Anything else that needs a person becomes a question to you, and the work it blocks waits while the mission carries on with other items. In **YOLO** mode the mission decides for itself instead of asking: an in-grant call is allowed, an out-of-grant call is refused, and either way the mission writes a `decision` row with the actor `mission:auto` before it acts. YOLO never waits on you.
 
-YOLO is not a bigger grant. It removes the question, not the limit. The grant, the level, the hardline (the terminal commands that are always refused) and your deny rules apply in both modes ([G-MSN-HARDLINE](../../security/security-boundary.md#g-msn-hardline)).
+YOLO is not a bigger grant. It removes the question, not the limit. The grant, the level, the hardline (the terminal commands that are always refused) and your deny rules apply in both modes ([G-MSN-HARDLINE](../../security/security-boundary/mission-guarantees.md#g-msn-hardline)).
 
-`missions.allowYolo` in the constitution is the switch. YOLO is active only when the mission's mode is `yolo` and `allowYolo` is true, and the flag is read again on every call and at every level (`yoloActive` in [yolo-active.ts](../../../../extensions/mission-runner/src/yolo-active.ts)). With the flag off, a YOLO charter is refused at save (`yolo_not_allowed`) and a running YOLO mission pauses. The tests run both settings at each of L0 to L4 ([G-MSN-YOLO](../../security/security-boundary.md#g-msn-yolo)).
+`missions.allowYolo` in the constitution is the switch. YOLO is active only when the mission's mode is `yolo` and `allowYolo` is true, and the flag is read again on every call and at every level (`yoloActive` in [yolo-active.ts](../../../../extensions/mission-runner/src/yolo-active.ts)). With the flag off, a YOLO charter is refused at save (`yolo_not_allowed`) and a running YOLO mission pauses. The tests run both settings at each of L0 to L4 ([G-MSN-YOLO](../../security/security-boundary/mission-guarantees.md#g-msn-yolo)).
 
 ### The safety envelope
 
 Five parts keep a mission inside its limits.
 
-**The grant gate.** Every tool call a mission makes is classified (read, write in the box, pull request, push, spend, and so on) and checked against the charter's grant at the mission's level. A tool with no classification is refused. The refusal is written to the timeline before the call is skipped ([G-MSN-GRANT](../../security/security-boundary.md#g-msn-grant)). A mission also never reads your private memory or session history, and an irreversible class (payment, outbound message, domain purchase) needs L4 and an explicit capped entry ([G-MSN-IRREV](../../security/security-boundary.md#g-msn-irrev)). A coding agent working for a mission passes the same gate ([G-MSN-ACP](../../security/security-boundary.md#g-msn-acp)).
+**The grant gate.** Every tool call a mission makes is classified (read, write in the box, pull request, push, spend, and so on) and checked against the charter's grant at the mission's level. A tool with no classification is refused. The refusal is written to the timeline before the call is skipped ([G-MSN-GRANT](../../security/security-boundary/mission-guarantees.md#g-msn-grant)). A mission also never reads your private memory or session history, and an irreversible class (payment, outbound message, domain purchase) needs L4 and an explicit capped entry ([G-MSN-IRREV](../../security/security-boundary/mission-guarantees.md#g-msn-irrev)). A coding agent working for a mission passes the same gate ([G-MSN-ACP](../../security/security-boundary/mission-guarantees.md#g-msn-acp)).
 
-**The ledger and undo.** Before an external effect runs, the mission records an `intent` row, and settles it afterwards. A row left in doubt is reconciled by probing the target. A reversible action carries its undo recipe, and `ethos missions undo <action-id>` reverses it. Undo is for an owner only ([G-MSN-LEDGER](../../security/security-boundary.md#g-msn-ledger)).
+**The ledger and undo.** Before an external effect runs, the mission records an `intent` row, and settles it afterwards. A row left in doubt is reconciled by probing the target. A reversible action carries its undo recipe, and `ethos missions undo <action-id>` reverses it. Undo is for an owner only ([G-MSN-LEDGER](../../security/security-boundary/mission-guarantees.md#g-msn-ledger)).
 
-**Budget caps and the market.** A mission reserves money before it spends it. Reservations plus committed spend never pass the mission's day, total or one-off cap, nor the global `missions.maxUsdPerDay`, even with two processes ([G-MSN-BUDGET](../../security/security-boundary.md#g-msn-budget)). If the constitution sets no global ceiling, nothing above $0 is allowed. The market gives each mission a share of that ceiling, and a share can only lower a mission's cap, never raise it. A woken turn whose provider reports no usage is charged the amount reserved for it, and a `usage_unreported` note says so.
+**Budget caps and the market.** A mission reserves money before it spends it. Reservations plus committed spend never pass the mission's day, total or one-off cap, nor the global `missions.maxUsdPerDay`, even with two processes ([G-MSN-BUDGET](../../security/security-boundary/mission-guarantees.md#g-msn-budget)). If the constitution sets no global ceiling, nothing above $0 is allowed. The market gives each mission a share of that ceiling, and a share can only lower a mission's cap, never raise it. A woken turn whose provider reports no usage is charged the amount reserved for it, and a `usage_unreported` note says so.
 
-**The box.** At L1 and above a mission acts only when its file and shell tools run inside a sandbox box, not on your host ([G-MSN-POSTURE](../../security/security-boundary.md#g-msn-posture)). A tripped circuit breaker pauses one action class until you resume it ([G-MSN-BREAKER](../../security/security-boundary.md#g-msn-breaker)).
+**The box.** At L1 and above a mission acts only when its file and shell tools run inside a sandbox box, not on your host ([G-MSN-POSTURE](../../security/security-boundary/mission-guarantees.md#g-msn-posture)). A tripped circuit breaker pauses one action class until you resume it ([G-MSN-BREAKER](../../security/security-boundary/mission-guarantees.md#g-msn-breaker)).
 
-**Owner surfaces.** Who may change what a mission can do depends on where they are. Only owner actors widen a charter, raise a level, activate, leave an owner pause, decide a question or undo ([G-MSN-OWNER](../../security/security-boundary.md#g-msn-owner)).
+**Owner surfaces.** Who may change what a mission can do depends on where they are. Only owner actors widen a charter, raise a level, activate, leave an owner pause, decide a question or undo ([G-MSN-OWNER](../../security/security-boundary/mission-guarantees.md#g-msn-owner)).
 
 | Surface | What it may do |
 |---|---|
 | Web, owner session | Everything, including save, activate, stop, widen and settings. |
 | Web or phone, API key | Read, answer, pause, resume and undo, nine methods in all. Resume and undo carry the key's id in the audit row. Save, activate, stop and widen are refused. |
 | CLI (`ethos missions`) | Everything an owner may do. It refuses resume and undo from an agent's shell as a tripwire, not a boundary. |
-| Chat card | Decide or pause, only when the tapper is the platform's configured owner ([G-MSN-TAP](../../security/security-boundary.md#g-msn-tap)). |
-| MCP and ACP clients | Read, pause and skip a question. Choosing an option, resume, undo and widen are refused `owner_surface_required` ([G-MSN-SURFACE](../../security/security-boundary.md#g-msn-surface)). |
+| Chat card | Decide or pause, only when the tapper is the platform's configured owner ([G-MSN-TAP](../../security/security-boundary/mission-guarantees.md#g-msn-tap)). |
+| MCP and ACP clients | Read, pause and skip a question. Choosing an option, resume, undo and widen are refused `owner_surface_required` ([G-MSN-SURFACE](../../security/security-boundary/mission-guarantees.md#g-msn-surface)). |
 
-An owner approval allows one retried call with the same tool and arguments, within 24 hours, and the argument text you read has bidi and zero-width characters escaped so it shows what runs ([G-MSN-APPROVE](../../security/security-boundary.md#g-msn-approve)).
+An owner approval allows one retried call with the same tool and arguments, within 24 hours, and the argument text you read has bidi and zero-width characters escaped so it shows what runs ([G-MSN-APPROVE](../../security/security-boundary/mission-guarantees.md#g-msn-approve)).
 
 ### Events from outside
 
-A mission can be woken by an event, such as a CI failure reported by a webhook. A mission webhook needs an HMAC secret, is capped at 1 MiB, and only queues a wake-up; it never starts a turn ([G-MSN-HOOK](../../security/security-boundary.md#g-msn-hook)). A wake is deduped on its event, bounded to 20 pending events and two concurrent turns, and runs through the grant gate like any other turn ([G-MSN-WAKE](../../security/security-boundary.md#g-msn-wake)).
+A mission can be woken by an event, such as a CI failure reported by a webhook. A mission webhook needs an HMAC secret, is capped at 1 MiB, and only queues a wake-up; it never starts a turn ([G-MSN-HOOK](../../security/security-boundary/mission-guarantees.md#g-msn-hook)). A wake is deduped on its event, bounded to 20 pending events and two concurrent turns, and runs through the grant gate like any other turn ([G-MSN-WAKE](../../security/security-boundary/mission-guarantees.md#g-msn-wake)).
 
 ## Trade-offs
 
@@ -78,7 +78,7 @@ A mission can be woken by an event, such as a CI failure reported by a webhook. 
 
 ## See also
 
-- [Guarantee register: the mission rows](../../security/security-boundary.md#g-msn-grant)
+- [Guarantee register: the mission rows](../../security/security-boundary/mission-guarantees.md#g-msn-grant)
 - [Gaps, disclosed: mission limitations](../../security/security-boundary/beyond-the-register.md#gaps)
 - [Why is personality the unit?](what-is-a-personality.md)
 - [What are initiatives?](initiatives.md)

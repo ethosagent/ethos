@@ -562,7 +562,10 @@ const sidebars: SidebarsConfig = {
           collapsed: true,
           items: [
             splitDoc('security/overview', 'Security overview', ['/trade-offs']),
-            splitDoc('security/security-boundary', 'Security boundary', ['/beyond-the-register']),
+            splitDoc('security/security-boundary', 'Security boundary', [
+              '/beyond-the-register',
+              '/mission-guarantees',
+            ]),
             splitDoc('security/white-paper', 'Security white paper', [
               '/request-protection',
               '/defenses-and-responsibilities',

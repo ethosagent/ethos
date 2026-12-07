@@ -674,13 +674,7 @@ export class SQLiteMissionStore implements MissionStore {
   }
 
   hasEvent(missionId: string, kind: MissionEventKind, refId: string): boolean {
-    return (
-      this.db
-        .prepare(
-          'SELECT 1 FROM mission_events WHERE mission_id = ? AND kind = ? AND ref_id = ? LIMIT 1',
-        )
-        .get(missionId, kind, refId) !== undefined
-    );
+    return this.findEventByRef(missionId, kind, refId) !== null;
   }
 
   lineage(eventId: string): MissionEvent[] {

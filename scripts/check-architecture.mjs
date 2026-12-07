@@ -47,6 +47,12 @@ const CHECKS = ['tiers', 'register', 'register-claims', 'exceptions', 'stale-pat
 /** The register is the published projection of the guarantee table (plan §4.2). */
 const REGISTER_DOC = 'docs/content/security/security-boundary.md';
 
+/** The mission rows live on a subpage (the register page is at the docs size limit); rows follow REGISTER_DOC's in this order. */
+const REGISTER_DOCS = [
+  REGISTER_DOC,
+  'docs/content/security/security-boundary/mission-guarantees.md',
+];
+
 /** Citation form used by the register: a GitHub blob permalink with a line anchor. */
 const CITATION_RE = /https:\/\/github\.com\/ethosagent\/ethos\/blob\/main\/([^)#\s]+)#L(\d+)/g;
 
@@ -272,19 +278,24 @@ function readCitations(root) {
     );
     return [];
   }
-  const lines = readFileSync(docPath, 'utf-8').split('\n');
   const out = [];
-  let row = '(preamble)';
-  lines.forEach((line, i) => {
-    const heading = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
-    if (heading) row = heading[1];
-    CITATION_RE.lastIndex = 0;
-    let m = CITATION_RE.exec(line);
-    while (m !== null) {
-      out.push({ row, docLine: i + 1, path: m[1], line: Number(m[2]) });
-      m = CITATION_RE.exec(line);
-    }
-  });
+  for (const doc of REGISTER_DOCS) {
+    const file = join(root, doc);
+    if (!existsSync(file)) continue;
+    let row = '(preamble)';
+    readFileSync(file, 'utf-8')
+      .split('\n')
+      .forEach((line, i) => {
+        const heading = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
+        if (heading) row = heading[1];
+        CITATION_RE.lastIndex = 0;
+        let m = CITATION_RE.exec(line);
+        while (m !== null) {
+          out.push({ row, doc, docLine: i + 1, path: m[1], line: Number(m[2]) });
+          m = CITATION_RE.exec(line);
+        }
+      });
+  }
   return out;
 }
 
@@ -324,7 +335,7 @@ function checkRegister(ctx) {
     if (!existsSync(target) || !statSync(target).isFile()) {
       fail(
         'register',
-        `${REGISTER_DOC}:${c.docLine}`,
+        `${c.doc}:${c.docLine}`,
         `row ${c.row} cites ${c.path}#L${c.line}, but that file does not exist`,
         `the published claim in ${c.row} no longer has an enforcement point. Re-point the citation, or ` +
           'withdraw the guarantee through §VI with a release note naming what stopped being true (§4.6).',
@@ -335,7 +346,7 @@ function checkRegister(ctx) {
     if (c.line > lines.length) {
       fail(
         'register',
-        `${REGISTER_DOC}:${c.docLine}`,
+        `${c.doc}:${c.docLine}`,
         `row ${c.row} cites ${c.path}#L${c.line}, but that file has ${lines.length} lines`,
         `open ${c.path}, find the enforcement point ${c.row} describes, and re-point the citation at it.`,
       );
@@ -345,7 +356,7 @@ function checkRegister(ctx) {
     if (cited.trim() === '') {
       fail(
         'register',
-        `${REGISTER_DOC}:${c.docLine}`,
+        `${c.doc}:${c.docLine}`,
         `row ${c.row} cites ${c.path}#L${c.line}, which is a blank line`,
         `the code moved under the claim. Re-point ${c.row} at the line that now holds the control — this is ` +
           'the exact failure mode G11 survived for a release.',
@@ -358,7 +369,7 @@ function checkRegister(ctx) {
     if (expected === undefined) {
       fail(
         'register',
-        `${REGISTER_DOC}:${c.docLine}`,
+        `${c.doc}:${c.docLine}`,
         `row ${c.row} cites ${c.path}#L${c.line} with no anchor in register_anchors`,
         'add `{ path, line, contains }` under this row in .architecture-state.yaml, naming the symbol or ' +
           'literal the citation is asserting. A line number alone only catches a DELETED enforcement point; ' +
@@ -380,7 +391,7 @@ function checkRegister(ctx) {
     if (!cited.includes(expected)) {
       fail(
         'register',
-        `${REGISTER_DOC}:${c.docLine}`,
+        `${c.doc}:${c.docLine}`,
         `row ${c.row} cites ${c.path}#L${c.line} for ${JSON.stringify(expected)}, but that line reads ` +
           `${JSON.stringify(cited.trim().slice(0, 80))}`,
         `the code moved under the claim: the line still exists but it is no longer the enforcement point ${c.row} ` +
@@ -552,9 +563,13 @@ function registerRowIds(root) {
   const docPath = join(root, REGISTER_DOC);
   if (!existsSync(docPath)) return null;
   const ids = [];
-  for (const line of readFileSync(docPath, 'utf-8').split('\n')) {
-    const m = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
-    if (m) ids.push(m[1]);
+  for (const doc of REGISTER_DOCS) {
+    const file = join(root, doc);
+    if (!existsSync(file)) continue;
+    for (const line of readFileSync(file, 'utf-8').split('\n')) {
+      const m = line.match(/^###\s+(G-[A-Z]+(?:-[A-Z]+)*)\b/);
+      if (m) ids.push(m[1]);
+    }
   }
   return ids;
 }
@@ -660,7 +675,7 @@ function checkRegisterClaims(ctx) {
   const files = new Set(REGISTER_CLAIM_DOCS);
   for (const rel of trackedFiles(root) ?? []) {
     if (!rel.endsWith('.md')) continue;
-    if (rel === REGISTER_DOC) continue;
+    if (REGISTER_DOCS.includes(rel)) continue;
     if (rel.startsWith('plan/')) continue; // plan/ records history, stale counts included
     files.add(rel);
   }
