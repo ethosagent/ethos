@@ -95,7 +95,7 @@ describe('2. a reopen reads only the current park (askKey carries the park count
     const r = await w.questions.decide({
       questionId: w.questions.open('m1')[0]?.id ?? '',
       option: 1,
-      actor: 'telegram:123',
+      actor: 'reviewer',
     });
     expect(r).toEqual({ ok: false, code: 'owner_required' });
     expect(w.milestones.reopen(w.h.mission(), id)).toBe(false);

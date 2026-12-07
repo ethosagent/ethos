@@ -69,6 +69,7 @@ export interface MissionMilestonesDeps {
   store: Pick<
     MissionStoreNoUpdate,
     | 'listVersions'
+    | 'listEvents'
     | 'listMilestones'
     | 'insertMilestone'
     | 'setMilestoneState'
