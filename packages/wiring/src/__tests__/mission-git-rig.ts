@@ -33,6 +33,8 @@ export interface GitRig {
   /** The box's `/workspace/repo`. */
   boxRepo: string;
   stateDir: string;
+  /** The verify root (`<root>/cache/mission-verify`): outside `stateDir`. */
+  verifyRoot: string;
   host: HostGit;
   /** Every in-box exec, with `/workspace/repo` already mapped to `boxRepo`. */
   boxCalls: BoxCall[];
@@ -55,6 +57,8 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
   const bare = join(root, 'granted.git');
   const boxRepo = join(root, 'box-repo');
   const stateDir = join(root, 'state');
+  // Outside the state dir, like the production cache root (H1); never the real ~/Library/Caches.
+  const verifyRoot = join(root, 'cache', 'mission-verify');
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(join(root, 'home'), { recursive: true });
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
@@ -76,6 +80,7 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
     home: join(root, 'home'),
     remoteOf: async () => ('remote' in opts ? opts.remote : bare),
     stagingDirOf,
+    verifyRoot,
   });
   const boxCalls: BoxCall[] = [];
   const map = (s: string) => s.replaceAll(MISSION_REPO_DIR, boxRepo);
@@ -108,6 +113,7 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
     bare,
     boxRepo,
     stateDir,
+    verifyRoot,
     host,
     boxCalls,
     boxes: { managerFor: async () => manager as never },

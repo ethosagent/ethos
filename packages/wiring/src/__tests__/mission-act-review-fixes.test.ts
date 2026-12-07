@@ -169,14 +169,18 @@ describe('the gate keeps a bounded session-key cache', () => {
 });
 
 describe('a native mission goal runs in a seeded /workspace/repo, or not at all', () => {
-  /** A box whose `git init` answers `initCode`, `git config` (the identity) 0; the `test -d` probe answers 1. */
+  /** A box whose `git init` answers `initCode`, `git config` (the identity) and the initial `git commit` 0; the `test -d` probe answers 1. */
   function box(initCode: number) {
     const cmds: Array<{ key: string; cmd: string }> = [];
     const manager = {
       capabilities: { stdin: true },
       exec: async (key: string, cmd: string) => {
         cmds.push({ key, cmd });
-        const code = cmd.includes("'git' 'init'") ? initCode : cmd.includes("'config'") ? 0 : 1;
+        const code = cmd.includes("'git' 'init'")
+          ? initCode
+          : cmd.includes("'config'") || cmd.includes("'commit'")
+            ? 0
+            : 1;
         return {
           chunks: (async function* () {
             yield { stream: 'exit', code };
@@ -217,6 +221,7 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
     expect(b.cmds.length).toBeGreaterThanOrEqual(2);
     expect(new Set(b.cmds.map((c) => c.key))).toEqual(new Set([`goal:${goal.id}`]));
     expect(b.cmds[1]?.cmd).toContain("'git' 'init' '-q' '-b' 'main' '/workspace/repo'");
+    expect(b.cmds.some((c) => c.cmd.includes("'commit' '-q' '--allow-empty'"))).toBe(true);
   });
 
   it('a seed failure is mission_seed_failed: the turn never runs (fail closed)', async () => {

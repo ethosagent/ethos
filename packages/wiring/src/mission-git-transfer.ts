@@ -153,7 +153,19 @@ export async function seedGoalWorkspace(
   if (mainSha === '') {
     const init = await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
     if (init.code !== 0) return failed('init_failed');
-    return (await setIdentity()) ? { ok: true } : failed('identity_failed');
+    if (!(await setIdentity())) return failed('identity_failed');
+    // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit (H2).
+    const born = await box([
+      'git',
+      '-C',
+      MISSION_REPO_DIR,
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      `mission ${missionId}: start`,
+    ]);
+    return born.code === 0 ? { ok: true } : failed('initial_commit_failed');
   }
   if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
   const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);

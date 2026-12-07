@@ -24,7 +24,11 @@ import {
   type HostGit,
   type HostSpawn,
 } from './mission-host-git';
-import { createMaterializer, type MaterializeResult } from './mission-verify-workspace';
+import {
+  createMaterializer,
+  type MaterializeResult,
+  verifyRootOf,
+} from './mission-verify-workspace';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 
@@ -106,8 +110,10 @@ export function createMissionActBinding(deps: {
    * Host-side git for the mission repo (`createHostGitExec`): `stateDir` is where each mission's
    * staging repo lives (`<stateDir>/missions/<id>/push-staging.git`). Absent, or with no `git` on the
    * fixed PATH, every `where: 'remote'` git call answers `host_git_unavailable` (fail closed).
+   * `verifyRoot` (a test seam) overrides where verify checkouts go; the default is `verifyRootOf(stateDir)`,
+   * a directory in the OS cache dir that is outside every state dir (H1, G-MSN-VERIFY).
    */
-  hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn };
+  hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn; verifyRoot?: string };
 }): MissionActBinding {
   let act: MissionActRuntime | undefined;
   // Fail closed until `bind` says otherwise: nothing is contained by default.
@@ -144,6 +150,7 @@ export function createMissionActBinding(deps: {
   const stateDir = deps.hostGit?.stateDir;
   const stagingDirOf = (missionId: string): string =>
     join(stateDir ?? '', 'missions', missionId, 'push-staging.git');
+  const verifyRoot = deps.hostGit?.verifyRoot ?? verifyRootOf(stateDir ?? '');
   const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
     act === undefined ? undefined : act.gitRemoteOf(missionId);
   const gitBin =
@@ -162,6 +169,7 @@ export function createMissionActBinding(deps: {
           home: join(stateDir, 'mission-git-home'),
           remoteOf: gitRemoteOf,
           stagingDirOf,
+          verifyRoot,
         });
   const gitExec = createMissionGitExec({ host, boxes });
   const bundleOf: GitBundleOf =
@@ -169,12 +177,22 @@ export function createMissionActBinding(deps: {
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
       : createBundleTransfer({ host, boxes, stagingDirOf });
 
-  const materializer = createMaterializer({ host, boxes, stagingDirOf, bundleOf });
+  const materializer = createMaterializer({ host, boxes, stagingDirOf, verifyRoot, bundleOf });
   const materialize = async (goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null> => {
     const mission = act?.missionOfGoalKey(`goal:${goal.id}`) ?? null;
-    return mission === null
-      ? null
-      : materializer({ missionId: mission.missionId, goalId: mission.goalId });
+    if (mission === null) return null;
+    // H2: `autoLock` and `captureBaseline` materialize BEFORE the first attempt seeds the box, so seed
+    // here first (idempotent, a no-op for a mission with no box) or a fresh box has no repo/HEAD yet.
+    // Only a native goal works in the box repo (`attempt` seeds the same ones); an ACP goal is never seeded here.
+    const runner = await act?.runnerFor(goal.id);
+    if (runner?.kind === 'native') {
+      const seeded = await seedGoalWorkspace(
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
+      );
+      if (!seeded.ok) return { ok: false, code: 'seed_failed' };
+    }
+    return materializer({ missionId: mission.missionId, goalId: mission.goalId });
   };
 
   async function* attempt(

@@ -30,6 +30,8 @@ const silent = { debug() {}, info() {}, warn() {}, error() {} } as unknown as Lo
 export interface ActRig {
   home: string;
   dataDir: string;
+  /** Where verify checkouts live: outside `dataDir` (H1), under the rig's tmp home. */
+  verifyRoot: string;
   rt: MissionsRuntime;
   hooks: DefaultHookRegistry;
   tools: Map<string, Tool>;
@@ -84,7 +86,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
     sandbox: opts.sandbox ?? { managerFor: () => null as never },
     hooks,
     resolveGapMs: 1,
-    hostGit: { stateDir: dataDir },
+    hostGit: { stateDir: dataDir, verifyRoot: join(home, 'cache', 'mission-verify') },
   });
   binding.setCodingAgents(['claude']);
   const posture =
@@ -137,6 +139,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
   return {
     home,
     dataDir,
+    verifyRoot: join(home, 'cache', 'mission-verify'),
     rt,
     hooks,
     tools,

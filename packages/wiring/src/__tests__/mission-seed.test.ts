@@ -27,7 +27,11 @@ describe('seedGoalWorkspace', () => {
     expect(await seed(rig)).toEqual({ ok: true });
     expect(existsSync(join(rig.boxRepo, '.git'))).toBe(true);
     expect(git(rig.boxRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
-    expect(git(rig.boxRepo, 'rev-list', '--all', '--count')).toBe('0');
+    // H2: HEAD is born (an empty initial commit), so a goal can lock, baseline and be materialized.
+    expect(git(rig.boxRepo, 'rev-list', '--all', '--count')).toBe('1');
+    expect(git(rig.boxRepo, 'log', '-1', '--format=%s')).toBe('mission m1: start');
+    expect(git(rig.boxRepo, 'status', '--porcelain')).toBe('');
+    expect(git(rig.boxRepo, 'rev-parse', '--verify', 'HEAD^{commit}')).toMatch(/^[0-9a-f]{40}$/);
   });
 
   it('clones the remote main from a host bundle, with no origin left behind', async () => {

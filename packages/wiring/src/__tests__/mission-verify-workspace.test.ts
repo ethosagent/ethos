@@ -15,11 +15,12 @@ const make = (over: { bundleOf?: ReturnType<typeof createBundleTransfer> } = {})
     host: rig.host,
     boxes: rig.boxes,
     stagingDirOf: rig.stagingDirOf,
+    verifyRoot: rig.verifyRoot,
     bundleOf:
       over.bundleOf ??
       createBundleTransfer({ host: rig.host, boxes: rig.boxes, stagingDirOf: rig.stagingDirOf }),
   });
-const dir = () => verifyDirOf(rig.stagingDirOf, 'm1', 'g1');
+const dir = () => verifyDirOf(rig.verifyRoot, 'm1', 'g1');
 
 beforeEach(() => {
   rig = gitRig();
@@ -36,7 +37,7 @@ describe('materializeGoalCommit', () => {
   it('checks out the committed HEAD under the goal verify dir and answers that sha', async () => {
     const r = await make()({ missionId: 'm1', goalId: 'g1' });
     expect(r).toEqual({ ok: true, sha, dir: dir() });
-    expect(dir()).toBe(join(rig.stateDir, 'missions', 'm1', 'verify', 'g1'));
+    expect(dir()).toBe(join(rig.verifyRoot, 'm1', 'g1'));
     expect(git(dir(), 'rev-parse', 'HEAD')).toBe(sha);
     expect(readFileSync(join(dir(), 'a.txt'), 'utf8')).toBe('a');
     // A second run recreates the dir from scratch (a stray file from the first is gone).
@@ -86,6 +87,7 @@ describe('materializeGoalCommit', () => {
       },
       boxes: rig.noBox,
       stagingDirOf: rig.stagingDirOf,
+      verifyRoot: rig.verifyRoot,
       bundleOf: async () => ({ ok: false, code: 'x' }),
     });
     expect(await m({ missionId: 'm1', goalId: 'g1' })).toEqual({ ok: false, code: 'no_box' });

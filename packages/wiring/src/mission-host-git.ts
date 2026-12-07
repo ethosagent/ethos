@@ -20,7 +20,7 @@ import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mis
  * - "Only the allow-listed subcommands run, on the granted remote or the staging repo": `allowed`,
  *   `remoteAllowed`, `stagingAllowed`; "refuses everything else without spawning". No `config`,
  *   `gc`, `hook`, `-c core.*`, `notes add`; the only `-c` is `transfer.fsckObjects=true` on a fetch.
- * - "The verify checkout is exactly three commands": under `<mission>/verify/<goal>` (G-MSN-VERIFY),
+ * - "The verify checkout is exactly three commands": under `<verifyRoot>/<mission>/<goal>` (G-MSN-VERIFY),
  *   `--git-dir <dir>/.git` with `init`, `fetch <staging> refs/incoming/<branch>` or
  *   `--work-tree <dir> checkout -q -f --detach <sha>` (`verifyAllowed`); no `-c`, no other source.
  * - "`where: 'remote'` never reaches the box": `createMissionGitExec`, "sends where:remote to the host".
@@ -53,6 +53,8 @@ export interface HostGitDeps {
   remoteOf(missionId: string): Promise<string | undefined>;
   /** The mission's staging repo path. */
   stagingDirOf(missionId: string): string;
+  /** Where verify checkouts live (`verifyRootOf`): outside every state dir, so the check sandbox may bind them. */
+  verifyRoot: string;
   timeoutMs?: number;
 }
 
@@ -169,17 +171,18 @@ function stagingAllowed(a: readonly string[], missionDir: string, remote: string
 const GOAL_DIR = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
- * The three commands that materialize one goal's verified commit under `<missionDir>/verify/<goal>`
+ * The three commands that materialize one goal's verified commit under `<verifyRoot>/<mission>/<goal>`
  * (`materializeGoalCommit`): init, a fetch of one staging ref, a detached forced checkout of a sha.
- * `gitDir` must be exactly `<missionDir>/verify/<goal>/.git`; the work tree is that goal dir.
+ * `gitDir` must be exactly `<verifyRoot>/<mission>/<goal>/.git`; the work tree is that goal dir.
  */
 function verifyAllowed(
   gitDir: string,
   a: readonly string[],
-  missionDir: string,
+  verifyRoot: string,
+  missionId: string,
   staging: string,
 ): boolean {
-  const prefix = `${missionDir}/verify/`;
+  const prefix = `${verifyRoot}/${missionId}/`;
   if (!gitDir.startsWith(prefix) || !gitDir.endsWith('/.git')) return false;
   const goal = gitDir.slice(prefix.length, -'/.git'.length);
   if (!GOAL_DIR.test(goal) || goal === '..' || goal === '.') return false;
@@ -230,8 +233,8 @@ export function createHostGitExec(d: HostGitDeps): HostGit {
     if (gitDir === staging) {
       return stagingAllowed(rest, missionDir, remote) ? run(argv, gitDir) : refuse('argv_refused');
     }
-    if (gitDir.startsWith(`${missionDir}/verify/`)) {
-      return verifyAllowed(gitDir, rest, missionDir, staging)
+    if (gitDir.startsWith(`${d.verifyRoot}/`)) {
+      return verifyAllowed(gitDir, rest, d.verifyRoot, missionId, staging)
         ? run(argv, gitDir)
         : refuse('argv_refused');
     }

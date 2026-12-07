@@ -161,13 +161,15 @@ async function world(
     posture?: ExecutionPosture;
     ci?: 'green' | 'red' | null;
     onRun?: (box: string) => void;
+    /** A granted remote with no `main` (default: it has one). */
+    emptyRemote?: boolean;
   } = {},
 ) {
-  const g = gitRig({ bareMain: true });
+  const g = gitRig({ bareMain: o.emptyRemote !== true });
   cleanups.push(() => g.dispose());
-  const mainSha = git(g.bare, 'rev-parse', 'refs/heads/main');
-  // The goal's box repo: a clone of the granted remote's main, as `seedGoalWorkspace` leaves it.
-  git(g.root, 'clone', '-q', g.bare, g.boxRepo);
+  const mainSha = o.emptyRemote === true ? '' : git(g.bare, 'rev-parse', 'refs/heads/main');
+  // The box starts UNSEEDED (H2): nothing is cloned here. `lockAndBaseline` runs first, as the
+  // runner does, and the binding's `materialize` must seed `/workspace/repo` before it reads it.
   if (o.ci !== null)
     installHook(g.bare, 'post-receive', CI_HOOK.replace('$CI_NOTE', o.ci ?? 'green'));
 
@@ -293,7 +295,7 @@ async function world(
   };
   const push = () => call('git_push', a, { remote: g.bare, branch: 'feat/x' });
   const merge = () => call('git_merge', b, { remote: g.bare, branch: 'feat/x' });
-  const verifyDir = join(r.dataDir, 'missions', 'm1', 'verify', a.id);
+  const verifyDir = join(r.verifyRoot, 'm1', a.id);
   return {
     g,
     r,
@@ -312,6 +314,23 @@ async function world(
 }
 
 describe('a mission goal is verified on the commit it stamps, and that commit merges (G-MSN-VERIFY)', () => {
+  it('starts from an unseeded box: autoLock seeds it, the checkout is outside the state dir', async () => {
+    const w = await world();
+    expect(existsSync(join(w.g.boxRepo, '.git'))).toBe(false);
+    await w.lockAndBaseline();
+    expect(git(w.g.boxRepo, 'rev-parse', 'HEAD')).toBe(w.mainSha);
+    expect(relative(w.r.dataDir, w.verifyDir).startsWith('..')).toBe(true);
+  });
+
+  it('an empty remote: the seeded box has a born HEAD (autoLock passes); the empty tree is the baseline limit', async () => {
+    const w = await world({ emptyRemote: true });
+    // LIMITATION: `captureBaseline` (extensions/goal-verifier/src/baseline.ts) refuses an empty tree,
+    // and an empty remote seeds only an empty commit. The goal fails closed AT the baseline, not at
+    // materialize (the old unborn HEAD gave `mission_workspace_box_state`).
+    await expect(w.lockAndBaseline()).rejects.toThrow('workspace is empty');
+    expect(git(w.g.boxRepo, 'log', '-1', '--format=%s')).toBe('mission m1: start');
+  });
+
   it('verifies at the committed sha on a host checkout, then a sibling goal merges it', async () => {
     const w = await world();
     await w.lockAndBaseline();

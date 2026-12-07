@@ -135,7 +135,7 @@ function rig(opts: { inBox?: boolean } = {}): Rig {
     sandbox: { managerFor: () => fakeBox as never },
     hooks,
     resolveGapMs: 1,
-    hostGit: { stateDir: dataDir },
+    hostGit: { stateDir: dataDir, verifyRoot: join(dirname(dataDir), 'cache', 'mission-verify') },
   });
   // What `registerAcpJobRunners` returns for the mission deps in `buildAgentLoop`.
   binding.setCodingAgents(['claude']);
