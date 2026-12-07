@@ -205,8 +205,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 318, contains: "export function createMissionGrantGate" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 129, contains: "export const STATIC_TOOL_META" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "'private_read'" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 156, contains: "export const STATIC_TOOL_META" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 185, contains: "'private_read'" }
 
   G-MSN-SESSION:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 30, contains: "export class UnresolvedSessionError" }
