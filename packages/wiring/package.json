@@ -73,6 +73,7 @@
     "@ethosagent/execution-daytona": "workspace:*",
     "@ethosagent/execution-docker": "workspace:*",
     "@ethosagent/execution-e2b": "workspace:*",
+    "@ethosagent/execution-docker-box": "workspace:*",
     "@ethosagent/execution-fly-machines": "workspace:*",
     "@ethosagent/execution-modal": "workspace:*",
     "@ethosagent/execution-pi": "workspace:*",

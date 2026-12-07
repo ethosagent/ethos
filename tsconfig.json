@@ -144,6 +144,7 @@
       "@ethosagent/execution-vercel": ["./extensions/execution-vercel/src"],
       "@ethosagent/execution-agentcore": ["./extensions/execution-agentcore/src"],
       "@ethosagent/execution-fly-machines": ["./extensions/execution-fly-machines/src"],
+      "@ethosagent/execution-docker-box": ["./extensions/execution-docker-box/src"],
       "@ethosagent/execution-sandbox": ["./extensions/execution-sandbox/src"],
       "@ethosagent/execution-sandbox/testing": ["./extensions/execution-sandbox/src/testing"],
       "@ethosagent/execution-sandbox/scan": ["./extensions/execution-sandbox/src/__tests__/scan"],

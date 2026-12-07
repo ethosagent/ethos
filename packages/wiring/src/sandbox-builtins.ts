@@ -22,6 +22,10 @@ import {
   createAgentCoreSandboxProvider,
 } from '@ethosagent/execution-agentcore';
 import { createDaytonaSandboxProvider, DAYTONA_LIVE_VERIFIED } from '@ethosagent/execution-daytona';
+import {
+  createDockerBoxSandboxProvider,
+  DOCKER_BOX_LIVE_VERIFIED,
+} from '@ethosagent/execution-docker-box';
 import { createE2BSandboxProvider, E2B_LIVE_VERIFIED } from '@ethosagent/execution-e2b';
 import {
   FLY_MACHINES_LIVE_VERIFIED,
@@ -50,6 +54,7 @@ export const BUILTIN_SANDBOX_PROVIDERS: Readonly<Record<string, BuiltinSandboxPr
   daytona: { factory: createDaytonaSandboxProvider, liveVerified: DAYTONA_LIVE_VERIFIED },
   vercel: { factory: createVercelSandboxProvider, liveVerified: VERCEL_LIVE_VERIFIED },
   agentcore: { factory: createAgentCoreSandboxProvider, liveVerified: AGENTCORE_LIVE_VERIFIED },
+  docker: { factory: createDockerBoxSandboxProvider, liveVerified: DOCKER_BOX_LIVE_VERIFIED },
   [FLY_MACHINES_MANIFEST.name]: {
     factory: flyMachinesProviderFactory({ fetch: (u, i) => fetch(u, i) }),
     offered: FLY_MACHINES_MANIFEST.offeredInSettings,

@@ -1,6 +1,6 @@
 ---
 title: Choose a sandbox provider
-description: Pick and configure the e2b, modal, daytona, vercel, agentcore or fly-machines sandbox provider, see what each refuses on egress, and run its live check.
+description: Pick and configure the e2b, modal, daytona, vercel, agentcore, fly-machines or docker sandbox provider, see what each refuses on egress, and run its live check.
 kind: how-to
 audience: user
 slug: sandbox-providers
@@ -35,6 +35,7 @@ No adapter is live-verified, so account access decides. Read the egress column f
 | `vercel` | domain allowlist and subnet deny | filesystem snapshot | $0, `unknown` |
 | `agentcore` | on or off, and only on a `SANDBOX` interpreter | none, or a mounted file system | $0, `unknown` |
 | `fly-machines` | none | suspend | $0, `unknown` |
+| `docker` | on or off | stop (files kept, processes lost) | free, runs on your machine |
 
 A `$0, unknown` row means the rate was not read on a vendor page. The cost cap `execution.sandbox.maxCostUsd` then never trips for that provider, and the adapter reports it once per process (`packages/pricing/src/compute.ts`, pinned by `packages/pricing/src/__tests__/compute.test.ts`).
 
@@ -127,6 +128,15 @@ The Sandboxes page shows the same notes in the provider cell: "egress: not enfor
 - Egress is not filtered (see step 3). GPU is not supported: Fly rejects it.
 - Files are emulated over exec, and output arrives whole.
 - Unverified: exec timeout behaviour, dotted metadata keys, lease-nonce rules, and whether a resume kept the boot id.
+
+## Docker {#docker}
+
+- Runs boxes on your own Docker daemon (Docker Desktop). No credential and no keys: set `execution.sandbox.provider: docker`, and `execution.sandbox.template` to an image (default `node:24-bookworm`).
+- Each box is a container labelled `ethos.sandbox=managed`, with all capabilities dropped, `no-new-privileges`, memory, cpu and pids limits, no host mounts and no docker socket. Only labelled containers are ever touched.
+- Egress is on or off for the life of the box. A block-all plan means no network, so a git seed over the network fails; an allowlist is refused (`unsupported`), not widened.
+- Hibernate is `docker stop`; a restore is `docker start`. Files stay, processes do not.
+- A host path cannot be seeded: there is no host mount.
+- Not live-verified. See `extensions/execution-docker-box/README.md`; the daemon test is `provider.docker.test.ts`, which skips when Docker is stopped.
 
 ## Run the live check {#live}
 
