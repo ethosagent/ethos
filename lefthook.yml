@@ -35,7 +35,7 @@ pre-commit:
 pre-push:
   commands:
     typecheck-fast:
-      run: pnpm typecheck
+      run: NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=8192" pnpm typecheck
     # The whole-repository archcheck run (exit 1 new violation, 2 manifest broken, 4 run
     # `pnpm exec archcheck baseline --prune`), then the rule that .archcheck/baseline.json only
     # shrinks unless a commit carries `Architecture-Approved-By:`.
