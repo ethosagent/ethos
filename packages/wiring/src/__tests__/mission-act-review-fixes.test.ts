@@ -169,14 +169,14 @@ describe('the gate keeps a bounded session-key cache', () => {
 });
 
 describe('a native mission goal runs in a seeded /workspace/repo, or not at all', () => {
-  /** A box whose `git init` answers `initCode`; every other command (the `test -d` probe) answers 1. */
+  /** A box whose `git init` answers `initCode`, `git config` (the identity) 0; the `test -d` probe answers 1. */
   function box(initCode: number) {
     const cmds: Array<{ key: string; cmd: string }> = [];
     const manager = {
       capabilities: { stdin: true },
       exec: async (key: string, cmd: string) => {
         cmds.push({ key, cmd });
-        const code = cmd.includes("'git' 'init'") ? initCode : 1;
+        const code = cmd.includes("'git' 'init'") ? initCode : cmd.includes("'config'") ? 0 : 1;
         return {
           chunks: (async function* () {
             yield { stream: 'exit', code };

@@ -42,6 +42,39 @@ describe('seedGoalWorkspace', () => {
     expect(JSON.stringify(rig.boxCalls)).not.toContain(rig.bare);
   });
 
+  it.each([
+    ['an init', {}],
+    ['a clone', { bareMain: true }],
+  ])(
+    'sets a repo-local mission identity so `git commit` works in the box (%s)',
+    async (_n, opts) => {
+      rig = gitRig(opts);
+      expect(await seed(rig)).toEqual({ ok: true });
+      expect(git(rig.boxRepo, 'config', '--local', 'user.name')).toBe('Ethos mission m1');
+      expect(git(rig.boxRepo, 'config', '--local', 'user.email')).toBe('mission-m1@ethos.invalid');
+      writeFileSync(join(rig.boxRepo, 'work.txt'), 'x');
+      git(rig.boxRepo, 'add', 'work.txt');
+      expect(() => git(rig.boxRepo, 'commit', '-q', '-m', 'work')).not.toThrow();
+    },
+  );
+
+  it('passes the mission id as an argv element, never through the shell', async () => {
+    rig = gitRig();
+    const hostile = "m1';touch pwned;'";
+    const out = await seedGoalWorkspace(
+      {
+        host: rig.host,
+        boxes: rig.boxes,
+        remoteOf: async () => undefined,
+        stagingDirOf: rig.stagingDirOf,
+      },
+      { missionId: hostile, workspaceKey: 'goal:g1' },
+    );
+    expect(out).toEqual({ ok: true });
+    expect(git(rig.boxRepo, 'config', '--local', 'user.name')).toBe(`Ethos mission ${hostile}`);
+    expect(existsSync(join(rig.boxRepo, 'pwned'))).toBe(false);
+  });
+
   it('is idempotent: an existing /workspace/repo/.git is left alone', async () => {
     rig = gitRig({ bareMain: true });
     await seed(rig);

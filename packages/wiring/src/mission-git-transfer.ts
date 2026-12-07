@@ -122,6 +122,15 @@ export async function seedGoalWorkspace(
       timeoutMs: BOX_TIMEOUT_MS,
       ...(stdin !== undefined ? { stdin } : {}),
     });
+  // A fresh repo has no identity, so `git commit` in the box would fail. Repo-local, as argv (the
+  // id never reaches a shell: `inBox` quotes each element). Pinned by mission-seed.test.ts.
+  const setIdentity = async (): Promise<boolean> => {
+    const cfg = (k: string, v: string) => box(['git', '-C', MISSION_REPO_DIR, 'config', k, v]);
+    const name = await cfg('user.name', `Ethos mission ${missionId}`);
+    const mail =
+      name.code === 0 ? await cfg('user.email', `mission-${missionId}@ethos.invalid`) : name;
+    return mail.code === 0;
+  };
   const present = await box(['test', '-d', `${MISSION_REPO_DIR}/.git`]);
   if (present.code === 0) return { ok: true };
 
@@ -140,7 +149,8 @@ export async function seedGoalWorkspace(
   }
   if (mainSha === '') {
     const init = await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
-    return init.code === 0 ? { ok: true } : failed('init_failed');
+    if (init.code !== 0) return failed('init_failed');
+    return (await setIdentity()) ? { ok: true } : failed('identity_failed');
   }
   if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
   const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);
@@ -163,7 +173,8 @@ export async function seedGoalWorkspace(
       stdin: bytes.toString('base64'),
       timeoutMs: BOX_TIMEOUT_MS,
     });
-    return cloned.code === 0 ? { ok: true } : failed('clone_failed');
+    if (cloned.code !== 0) return failed('clone_failed');
+    return (await setIdentity()) ? { ok: true } : failed('identity_failed');
   } catch {
     return failed('bundle_failed');
   } finally {
