@@ -59,6 +59,7 @@ const JSON_EXEMPT: Record<string, string> = {
   _shared: 'constants shared by serve, gateway and boot, no CLI output',
   'cron-turn': 'internal cron turn runner, no CLI output',
   'cache-attribution': 'internal library, no CLI output',
+  'doctor-chain': DOCTOR_SPLIT,
   'doctor-decisions': DOCTOR_SPLIT,
   'doctor-reports': DOCTOR_SPLIT,
   'doctor-sandbox': DOCTOR_SPLIT,
