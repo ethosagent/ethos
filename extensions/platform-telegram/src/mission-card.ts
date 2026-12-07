@@ -5,35 +5,30 @@
 // `callback_data` limit is dropped and the card names the CLI instead, never a truncated id that
 // could point at another row (pinned by ./__tests__/mission-card.test.ts). The host's mission
 // wiring (Task 2.6a, apps/ethos/src/lib/mission-wiring.ts `createMissionTapHandler`) owns the owner
-// check; nothing here enforces who may tap. This adapter does not yet send a card or forward a tap
-// to it (Task 2.6b), so questions reach Telegram as text.
+// check; nothing here enforces who may tap. `TelegramAdapter.sendMissionCard` posts the card
+// (`sendMissionCardMessage`, below) and `TelegramAdapter.onMissionAction` receives the tap (routed
+// by `msn:` prefix before the clarify fallback, pinned by ./__tests__/mission-adapter.test.ts).
+// The card goes out as plain text (no parse mode), so nothing a model wrote can become markup.
 //
 // The model and the codec are one definition in `@ethosagent/types` (mission-card.ts).
 
 import {
   CALLBACK_DATA_MAX_BYTES,
+  type DeliveryResult,
   MAX_OPTIONS,
   MISSION_ACTION_PREFIX,
   type MissionCard,
   type MissionCardAction,
   parseMissionAction,
 } from '@ethosagent/types';
+import { telegramFailure } from './delivery-errors';
 import type { InlineButton } from './index';
+import type { TapEvent } from './tap-dispatch';
 
 export { MAX_OPTIONS, MISSION_ACTION_PREFIX, type MissionCardAction, parseMissionAction };
 
 /** An owner tap on a mission card button, surfaced to the host's mission wiring. */
-export interface MissionActionEvent {
-  action: MissionCardAction;
-  /** The tapping Telegram user. The wiring compares it to `channel_filter.telegram.ownerUserId`. */
-  userId: string | undefined;
-  chatId: string;
-  messageId: string;
-  /** Dismiss the spinner with an optional toast. If the handler does not call it, the adapter does. */
-  answer: (text?: string) => Promise<void>;
-  /** A follow-up message in the same chat. Resolves true when it was sent. */
-  reply: (text: string) => Promise<boolean>;
-}
+export type MissionActionEvent = TapEvent<{ action: MissionCardAction }>;
 
 /** The shared card model. */
 export type MissionCardView = MissionCard;
@@ -68,4 +63,41 @@ export function missionCardMessage(card: MissionCardView): MissionCardMessage {
   const rest = fits.filter((b) => !answers.includes(b));
   if (rest.length > 0) rows.push(rest.map(btn));
   return { text: text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX)}…` : text, rows };
+}
+
+/**
+ * Post a mission card as one message with its inline keyboard, in the topic the notice belongs to.
+ * A failed post is `{ ok: false }` (the delivery ledger redelivers it, extensions/gateway/src/
+ * delivery-ledger-sweep.ts); `fallback.text` is the ledger's text and is not sent here.
+ */
+export async function sendMissionCardMessage(
+  api: {
+    sendMessage(
+      chatId: number,
+      text: string,
+      other?: Record<string, unknown>,
+    ): Promise<{ message_id: number }>;
+  },
+  chatId: string,
+  card: MissionCardView,
+  fallback: { text: string; threadId?: string },
+): Promise<DeliveryResult> {
+  const { text, rows } = missionCardMessage(card);
+  try {
+    const sent = await api.sendMessage(Number(chatId), text, {
+      ...(rows.length > 0
+        ? {
+            reply_markup: {
+              inline_keyboard: rows.map((r) =>
+                r.map((b) => ({ text: b.label, callback_data: b.data })),
+              ),
+            },
+          }
+        : {}),
+      ...(fallback.threadId ? { message_thread_id: Number(fallback.threadId) } : {}),
+    });
+    return { ok: true, messageId: String(sent.message_id) };
+  } catch (err) {
+    return telegramFailure(err);
+  }
 }

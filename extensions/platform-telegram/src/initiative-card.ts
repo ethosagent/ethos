@@ -12,22 +12,14 @@ import {
   initiativeActionId,
 } from '@ethosagent/types';
 import type { InlineButton } from './index';
+import type { TapEvent } from './tap-dispatch';
 
 /** An owner tap on a digest or brief button, surfaced to the host's initiative wiring. */
-export interface InitiativeActionEvent {
+export type InitiativeActionEvent = TapEvent<{
   verb: InitiativeActionVerb;
   /** A ledger id (`EXP-0001` or an initiative id), parsed by `parseInitiativeAction`. */
   target: string;
-  /** The tapping Telegram user. The wiring compares it to `channel_filter.telegram.ownerUserId`; the adapter enforces nothing. */
-  userId: string | undefined;
-  chatId: string;
-  messageId: string;
-  /** Dismiss the spinner with an optional toast. If the handler does not call it, the adapter does. */
-  answer: (text?: string) => Promise<void>;
-  /** A follow-up message in the same chat (the brief as Markdown, the chat hand-off). */
-  /** Resolves true when the message was sent, false when Telegram refused it (e.g. over 4096 chars). */
-  reply: (text: string) => Promise<boolean>;
-}
+}>;
 
 export interface InitiativeCard {
   text: string;

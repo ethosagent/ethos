@@ -25,7 +25,6 @@ import type {
   Storage,
   VoiceOutboundAdapter,
 } from '@ethosagent/types';
-import { INITIATIVE_ACTION_PREFIX, parseInitiativeAction } from '@ethosagent/types';
 import { CardEnvelopeSchema } from '@ethosagent/web-contracts';
 import type { Bot, InputFile } from 'grammy';
 import { formatApprovalCardText } from './blocks/approval';
@@ -48,6 +47,11 @@ import {
 } from './delivery-errors';
 import { chunkHash, markdownToTelegramHtml } from './format';
 import { digestPieces, type InitiativeActionEvent } from './initiative-card';
+import {
+  type MissionActionEvent,
+  type MissionCardView,
+  sendMissionCardMessage,
+} from './mission-card';
 import type {
   OutboxCardBody,
   OutboxCardInput,
@@ -64,6 +68,7 @@ import {
 import { grammy } from './sdk';
 import { CardActionStore } from './store/card-actions';
 import { ThreadStateStore } from './store/thread-state';
+import { routeCardTap } from './tap-dispatch';
 
 // ---------------------------------------------------------------------------
 // Clarify interactive shapes — used by the Telegram clarify surface to post
@@ -609,6 +614,8 @@ export class TelegramAdapter
   private outboxDecisionHandler?: (event: OutboxDecisionEvent) => void | Promise<void>;
   /** Initiative digest / brief button handler, wired by the app's initiative wiring. */
   private initiativeActionHandler?: (event: InitiativeActionEvent) => void | Promise<void>;
+  /** Mission card (`msn:`) button handler, wired by the app's mission wiring. */
+  private missionActionHandler?: (event: MissionActionEvent) => void | Promise<void>;
   /** Chunk-id ledger so editMessage can re-flow multi-chunk responses. */
   private readonly chunkMap = new Map<string, string[]>();
   private readonly chunkMapMaxEntries = 1024;
@@ -1299,45 +1306,11 @@ export class TelegramAdapter
         return;
       }
 
-      // Initiative digest / brief buttons. Parsing is the adapter's whole job: the owner check
-      // and the decision live in the app's initiative wiring (`parseInitiativeAction`).
-      if (data.startsWith(`${INITIATIVE_ACTION_PREFIX}:`)) {
-        const parsed = parseInitiativeAction(data);
-        const handler = this.initiativeActionHandler;
-        if (!parsed || !handler) {
-          void event.answer(parsed ? 'No initiative handler registered.' : 'Unrecognised button.');
-          return;
-        }
-        let answered = false;
-        const actionEvent: InitiativeActionEvent = {
-          verb: parsed.verb,
-          target: parsed.target,
-          userId: event.userId,
-          chatId: event.chatId,
-          messageId: event.messageId,
-          answer: async (text) => {
-            answered = true;
-            await event.answer(text);
-          },
-          reply: async (text) => {
-            try {
-              await this.bot.api.sendMessage(Number(event.chatId), text);
-              return true;
-            } catch {
-              return false;
-            }
-          },
-        };
-        void (async () => {
-          try {
-            await handler(actionEvent);
-          } catch {
-            // A failing handler must not leave the spinner turning.
-          }
-          if (!answered) await event.answer();
-        })();
-        return;
-      }
+      // Initiative (`init:`) and mission (`msn:`) card buttons, routed here and never to the
+      // clarify fallback below (tap-dispatch.ts `routeCardTap`). Parsing is the adapter's whole
+      // job: the owner check and the decision are the host's wiring.
+      const handlers = { init: this.initiativeActionHandler, msn: this.missionActionHandler };
+      if (routeCardTap(data, event, handlers, this.bot.api)) return;
 
       // Everything else → clarify surface.
       if (this.callbackQueryHandler) {
@@ -2245,6 +2218,20 @@ export class TelegramAdapter
   /** Register the initiative digest / brief button handler (`init:<verb>:<target>` taps). */
   onInitiativeAction(handler: (event: InitiativeActionEvent) => void | Promise<void>): void {
     this.initiativeActionHandler = handler;
+  }
+
+  /** Register the mission card button handler (`msn:<verb>:<target>` taps). */
+  onMissionAction(handler: (event: MissionActionEvent) => void | Promise<void>): void {
+    this.missionActionHandler = handler;
+  }
+
+  /** A mission question or FYI as an inline-keyboard card (`Gateway.notifyTracked`). */
+  sendMissionCard(
+    chatId: string,
+    card: MissionCardView,
+    fallback: { text: string; threadId?: string },
+  ): Promise<DeliveryResult> {
+    return sendMissionCardMessage(this.bot.api, chatId, card, fallback);
   }
 
   /** Register the outbox-card button-click handler. The outbox wiring plugs in
