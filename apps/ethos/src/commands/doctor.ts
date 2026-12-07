@@ -17,7 +17,6 @@
 // Raw `node:fs` `existsSync` for the inbound-spool.db path (a raw path handed to
 // SQLite — the store carve-out documented in doctor-storage.ts).
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   configParseNotices,
@@ -423,7 +422,7 @@ interface GatewayHealthResult {
 
 /** Mirrors the web-api `/healthz` heartbeat semantics (30s staleness). */
 async function checkGatewayHealth(storage: Storage): Promise<GatewayHealthResult> {
-  const healthPath = join(homedir(), '.ethos', 'gateway-health.json');
+  const healthPath = join(ethosDir(), 'gateway-health.json');
   try {
     const raw = await storage.read(healthPath);
     if (!raw) return { status: 'down', adapters: [], lastHeartbeatAgeSec: null };
@@ -616,7 +615,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
     const storage = getStorage();
     const config = await readRawConfig(storage);
     const cfgPath = join(ethosDir(), 'config.yaml');
-    const userPersonalitiesDir = join(homedir(), '.ethos', 'personalities');
+    const userPersonalitiesDir = join(ethosDir(), 'personalities');
     const personalitiesLoadable = await storage.exists(userPersonalitiesDir);
 
     const sdks: Array<{
@@ -862,7 +861,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
   // -------------------------------------------------------------------------
 
   console.log(`${c.bold}Personality data${c.reset}`);
-  const userPersonalitiesDir = join(homedir(), '.ethos', 'personalities');
+  const userPersonalitiesDir = join(ethosDir(), 'personalities');
   if (await storage.exists(userPersonalitiesDir)) {
     console.log(
       `  ${c.green}✓${c.reset}  Custom personalities dir: ${c.dim}${userPersonalitiesDir}${c.reset}`,

@@ -1094,6 +1094,9 @@ importers:
 
   extensions/agent-mesh:
     dependencies:
+      '@ethosagent/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@ethosagent/storage-fs':
         specifier: workspace:*
         version: link:../../packages/storage-fs

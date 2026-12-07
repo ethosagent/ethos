@@ -1,6 +1,6 @@
 import { mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ethosDir } from '@ethosagent/config';
 import type { Storage } from '@ethosagent/types';
 
 /**
@@ -77,7 +77,7 @@ const LOCK_TTL_MS = 5_000;
 const LOCK_RETRY_MS = 10;
 
 export function meshesDir(): string {
-  return join(homedir(), '.ethos', 'meshes');
+  return join(ethosDir(), 'meshes');
 }
 
 export function meshRegistryPath(meshName: string): string {
