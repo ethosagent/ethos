@@ -40,7 +40,7 @@ export interface QuestionPartsDeps {
   sendCard: () => SendQuestionCard | undefined;
 }
 
-const FENCED = new Set(['slack', 'telegram', 'discord']);
+const FENCED = new Set(['slack', 'telegram', 'discord', 'whatsapp', 'email']);
 
 /**
  * Text a model or the charter wrote (a command, a title, an option label) must not become markup
@@ -48,8 +48,11 @@ const FENCED = new Set(['slack', 'telegram', 'discord']);
  * code block, with `&`, `<` and `>` escaped for Slack (the approach of
  * `extensions/platform-slack/src/blocks/mission.ts`, `escapeMrkdwn`) and a fence inside it
  * defused. Telegram's own send escapes HTML and keeps code spans out of the markdown pass
- * (`extensions/platform-telegram/src/format.ts`, `markdownToTelegramHtml`). Pinned by
- * `compose-missions-questions.test.ts`, "markup in the text is neutralised".
+ * (`extensions/platform-telegram/src/format.ts`, `markdownToTelegramHtml`). Discord, WhatsApp
+ * (monospace, no `*bold*` or `_italic_` inside it) and email (`toNativeMarkdown` renders a fence as
+ * a `<pre>` with its body HTML-escaped, extensions/platform-email/src/format.ts) get the same fence.
+ * Pinned by `compose-missions-questions.test.ts`, "markup in the text is neutralised", and
+ * `__tests__/mission-card-platforms.test.ts`, "the text fallback is escaped per platform".
  */
 function fenced(platform: string | undefined, text: string): string {
   if (platform === undefined || !FENCED.has(platform)) return text;

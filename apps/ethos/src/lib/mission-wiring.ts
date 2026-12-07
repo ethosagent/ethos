@@ -25,10 +25,11 @@ import { missionsForTaps } from './mission-tick';
 //    CLI also call), pause is `MissionsRuntime.transition`, undo is `MissionsRuntime.undoAction`,
 //    all as the actor `owner:<platform>:<userId>`.
 //
-// Limitation, stated plainly: the Slack and Telegram adapters do not yet expose `onMissionAction`
-// or `sendMissionCard` (their files are over the size gate's baseline and cannot grow), so
-// `wireMissionAdapters` registers on none of them and a question reaches those chats as text that
-// names `ethos missions answer` and the web page (`questionText`). The tap handler and the card sender below are what those hooks will call.
+// Slack, Telegram and Discord expose `onMissionAction` and `sendMissionCard` (Task 2.6b), so
+// `wireMissionAdapters` registers on them and a question reaches those chats as a button card.
+// WhatsApp and email have no button surface: `Gateway` sends them `questionText`, which names
+// `ethos missions answer` and the web page. Pinned by mission-wiring-platforms.test.ts (every
+// adapter's tap goes through this one handler) and the adapters' own mission tests.
 
 /** What an adapter hands over, normalised: `say` is the short answer only the tapper sees. */
 export interface MissionTap {
