@@ -31,6 +31,15 @@ export {
   resamplePcm,
 } from './livekit/transport';
 export {
+  createSpokenMissionAnswers,
+  type SpokenAnswerResult,
+  type SpokenMissionAnswersDeps,
+  type SpokenMissionPort,
+  type SpokenMissionQuestion,
+  type SpokenOwnerActor,
+  type SpokenReadResult,
+} from './mission-yes-no';
+export {
   createFramePacer,
   type FramePacer,
   type FramePacerOptions,

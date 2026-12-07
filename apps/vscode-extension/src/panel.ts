@@ -13,7 +13,7 @@ function ethosDir(): string {
   return join(homedir(), '.ethos');
 }
 
-async function readEthosConfig(): Promise<{ model: string; personality: string } | null> {
+export async function readEthosConfig(): Promise<{ model: string; personality: string } | null> {
   try {
     const src = await readFile(join(ethosDir(), 'config.yaml'), 'utf-8');
     const kv: Record<string, string> = {};
@@ -34,7 +34,7 @@ async function readEthosConfig(): Promise<{ model: string; personality: string }
 // Resolve the ethos CLI path: user setting → PATH fallback
 // ---------------------------------------------------------------------------
 
-function resolveCliPath(): string {
+export function resolveCliPath(): string {
   const cfg = vscode.workspace.getConfiguration('ethos');
   return (cfg.get<string>('cliPath') ?? 'ethos').trim() || 'ethos';
 }

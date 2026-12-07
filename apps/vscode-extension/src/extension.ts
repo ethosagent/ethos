@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { registerMissionCommands } from './mission-commands';
 import { EthosViewProvider } from './panel';
 
 let provider: EthosViewProvider | undefined;
@@ -18,6 +19,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     { dispose: () => provider?.dispose() },
   );
+  registerMissionCommands(context);
 }
 
 export function deactivate(): void {
