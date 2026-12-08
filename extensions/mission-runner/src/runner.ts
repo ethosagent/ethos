@@ -456,6 +456,21 @@ export class MissionRunner {
     }
   }
 
+  /** Reports a step's error and keeps its message in `facts` for `tick_failed`. */
+  #fail(missionId: string, err: unknown, facts: BlockedFacts): void {
+    this.#report(missionId, err);
+    facts.failed = failedMessage(err);
+  }
+
+  /** `#blocked.observe`, with a throw reported rather than propagated. */
+  #observe(mission: Mission, charter: MissionCharter, facts: BlockedFacts): void {
+    try {
+      this.#blocked.observe(mission, charter, facts);
+    } catch (err) {
+      this.#report(mission.id, err);
+    }
+  }
+
   async #tickMission(
     mission: Mission,
     enabled: boolean,
@@ -519,8 +534,7 @@ export class MissionRunner {
           // A locked version with no plan items gets its plan before the bridge adopts anything.
           await this.#deps.planner?.ensure(current);
         } catch (err) {
-          this.#report(mission.id, err);
-          facts.failed = failedMessage(err);
+          this.#fail(mission.id, err, facts);
         }
         // `act.run` takes no signal: check before calling it, and again before the writes after it. A
         // Think turn may have run with the lock given back: an owner pause or stop in that time ends it.
@@ -539,27 +553,19 @@ export class MissionRunner {
           const achieve = await this.#deps.versions?.achieveIfDone?.(current);
           if (achieve !== undefined) facts.achieve = achieve;
         } catch (err) {
-          this.#report(mission.id, err);
-          facts.failed = failedMessage(err);
+          this.#fail(mission.id, err, facts);
         }
         // A landing or an achieve can end after the lock was lost or the owner moved the mission.
         if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
         outcome = 'acted';
-        try {
-          this.#blocked.observe(current, checked.charter, facts);
-        } catch (err) {
-          this.#report(mission.id, err);
-        }
+        this.#observe(current, checked.charter, facts);
       } catch (err) {
         // The mission stays active: the next tick retries, and the bridge's claims are idempotent.
-        this.#report(mission.id, err);
         outcome = 'error';
         // `act.run` itself threw: no observe ran, so a repeated failure is shown here (`tick_failed`).
-        try {
-          this.#blocked.observe(current, checked.charter, { failed: failedMessage(err) });
-        } catch (observeErr) {
-          this.#report(mission.id, observeErr);
-        }
+        const failedFacts: BlockedFacts = {};
+        this.#fail(mission.id, err, failedFacts);
+        this.#observe(current, checked.charter, failedFacts);
       }
     }
     // Not `#gone`: `#blocked.observe` may have paused the mission itself, and that pause is reported.
