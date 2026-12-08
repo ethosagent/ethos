@@ -1,4 +1,4 @@
-import { type GitExec, isPlainBranchName } from './git';
+import { type GitExec, isPlainBranchName, PROTECTED, ref, SHA, ZERO_SHA } from './git';
 import { normalizeGitRemotePath } from './git-remote';
 import { asRecord } from './shared';
 
@@ -20,11 +20,6 @@ import { asRecord } from './shared';
  *   with `update-ref <ref> <to> <from>` (a compare-and-swap: a branch that moved since `check` fails).
  * The recipe `check` returns is the redo row's own undo recipe, in the shape the class's undo port reads.
  */
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const ZERO_SHA = '0'.repeat(40);
-const PROTECTED = new Set(['main', 'master', 'HEAD']);
-const ref = (branch: string): string => `refs/heads/${branch}`;
 
 export type GitRedoCheck = { ok: true; recipe: unknown } | { ok: false; code: string };
 export type GitRedoApply = { ok: true; result?: unknown } | { ok: false; error: string };

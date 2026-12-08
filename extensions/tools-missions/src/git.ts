@@ -123,10 +123,12 @@ export interface GitPushDeps extends Partial<VerificationOfPort> {
   stagingDirOf?: (missionId: string) => string;
 }
 
-const PROTECTED = new Set(['main', 'master', 'HEAD']);
+export const PROTECTED = new Set(['main', 'master', 'HEAD']);
 /** `inBox`'s exit for a box that could not be reached (mission-docker-host.ts: SandboxHolderError and kin). */
 const BOX_UNAVAILABLE_EXIT = 126;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+export const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** "No such ref" for `update-ref`'s old value: the all-zero sha. */
+export const ZERO_SHA = '0'.repeat(40);
 
 /** True when `name` is a plain branch name (no leading dash, no `..`, no odd characters) safe as an argv word. */
 export function isPlainBranchName(name: unknown): name is string {
@@ -150,7 +152,7 @@ function branchProblem(name: unknown): string | null {
   return PROTECTED.has(name) ? 'protected_branch' : null;
 }
 
-const ref = (branch: string): string => `refs/heads/${branch}`;
+export const ref = (branch: string): string => `refs/heads/${branch}`;
 
 export function createGitPushTool(
   deps: GitPushDeps,
