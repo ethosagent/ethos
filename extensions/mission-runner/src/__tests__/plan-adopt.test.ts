@@ -49,6 +49,15 @@ describe('the tick runs the planner between advance and the bridge', () => {
   });
 });
 
+describe('the grant check reads the title as well as the body (review 3, L7)', () => {
+  it('YOLO rejects an item whose title names an out-of-grant remote and whose body is harmless', async () => {
+    const w = await seeded('yolo', [{ id: 'Push to git:/srv/other.git', body: 'Do the work' }]);
+    const ran = await w.h.bridge.run(w.h.mission(), w.c);
+    expect(ran.adopted).toEqual([]);
+    expect(w.h.store.listBacklog('m1')[0]?.state).toBe('rejected');
+  });
+});
+
 describe('plan item adoption', () => {
   it('YOLO adopts an in-grant, in-budget plan item as mission:auto and starts its goal', async () => {
     const w = await seeded('yolo', [{ id: 'p1', body: 'Build the sign-up form' }]);

@@ -44,11 +44,20 @@ async function ask<T>(
         id,
         status: 'fail',
         code: 'environment_probe_failed',
-        message: err instanceof Error ? err.message : String(err),
+        // One line, at most 200 characters: a probe's error can be a stack or a command's whole output.
+        message: oneLine(err instanceof Error ? err.message : String(err)),
         fix: 'check the environment, then re-run',
       },
     };
   }
+}
+
+const MAX_PROBE_ERROR_CHARS = 200;
+
+/** Newlines and runs of blanks collapsed to one space, cut at `MAX_PROBE_ERROR_CHARS` with an ellipsis. */
+export function oneLine(text: string): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > MAX_PROBE_ERROR_CHARS ? `${one.slice(0, MAX_PROBE_ERROR_CHARS)}…` : one;
 }
 
 /** The settings-backed checks: verifier, check image, workloads. Level 1 and up only. */
@@ -196,7 +205,7 @@ async function charterChecks(
         status: 'warn',
         code: 'network_blocked',
         message: `the ${charter.personality} personality's network policy blocks ${list}, which the grant needs`,
-        fix: `set safety.network.allow_private_urls: true in the ${charter.personality} personality config.yaml, and list ${list} under safety.network.allow if that list is set`,
+        fix: `set safety.network.allow_private_urls: true in the ${charter.personality} personality config.yaml (it applies to every turn of that personality, not only this mission), and list ${list} under safety.network.allow if that list is set`,
       });
     }
   }

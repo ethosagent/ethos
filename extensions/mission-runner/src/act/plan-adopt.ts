@@ -85,7 +85,8 @@ async function verdictOf(
   charter: MissionCharter,
   item: BacklogItem,
 ): Promise<AdoptVerdict> {
-  const grant = inGrant(mission, charter, item.bodyMd);
+  // The title is model text too and reaches the coding goal: the grant is read over both.
+  const grant = inGrant(mission, charter, `${item.title}\n${item.bodyMd}`);
   if (!grant.ok) return grant;
   const budget = await fitsBudget(mission, deps.estimateUsd(item), {
     store: deps.store,

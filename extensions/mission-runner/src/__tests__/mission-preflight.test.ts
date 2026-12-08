@@ -306,6 +306,21 @@ describe('N3: a probe that throws is a failed check, not a crash', () => {
     expect(status(r, 'local_deploy')).toBe('pass');
   });
 
+  it('a probe error text is clipped to 200 characters on one line (review 3, L6)', async () => {
+    const r = await run(
+      acceptanceYaml(),
+      fakeProbes({
+        codingAgentInstalled: async () => {
+          throw new Error(`first line\n${'x'.repeat(500)}\nsecond line`);
+        },
+      }),
+    );
+    const message = r.checks.find((c) => c.id === 'coding_agent')?.message ?? '';
+    expect(message).not.toContain('\n');
+    expect(message.length).toBeLessThanOrEqual(201);
+    expect(message.startsWith('first line xxx')).toBe(true);
+  });
+
   it('any other throwing probe is environment_probe_failed (docker, judge and port too)', async () => {
     const boom = async (): Promise<never> => {
       throw new Error('down');

@@ -6,7 +6,7 @@ import {
   DEFAULT_CODING_AGENT,
 } from './act/posture';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
-import { type MissionSetupSettings, setupChecks } from './preflight-setup';
+import { type MissionSetupSettings, oneLine, setupChecks } from './preflight-setup';
 import { parseMissionOwnerChannel } from './tell/reporter';
 
 /**
@@ -120,7 +120,8 @@ async function probe<T>(
         id,
         status: 'fail',
         code: unwired ? 'environment_probe_unwired' : 'environment_probe_failed',
-        message,
+        // One line of at most 200 characters (`oneLine`): a probe's error can be a stack or a command's output.
+        message: oneLine(message),
         fix: unwired
           ? 'this check is wired with the setup surface'
           : 'check the environment, then re-run',

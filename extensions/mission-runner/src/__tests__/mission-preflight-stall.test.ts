@@ -185,7 +185,8 @@ describe('preflight: the setup that would stall a mission', () => {
     expect(check(r, 'network')).toMatchObject({
       status: 'warn',
       code: 'network_blocked',
-      fix: 'set safety.network.allow_private_urls: true in the engineer personality config.yaml, and list localhost:3000 under safety.network.allow if that list is set',
+      // `allow_private_urls` is personality-wide: the fix says so (review 3, L6).
+      fix: 'set safety.network.allow_private_urls: true in the engineer personality config.yaml (it applies to every turn of that personality, not only this mission), and list localhost:3000 under safety.network.allow if that list is set',
     });
   });
 
