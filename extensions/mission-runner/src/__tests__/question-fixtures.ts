@@ -14,6 +14,7 @@ import { MissionVersions, type MissionVersionsDeps } from '../act/versions';
 import { MissionRunner } from '../runner';
 import { type MissionDecisionDeps, MissionDecisionService } from '../tell/questions';
 import type { PremortemPort } from '../think/premortem';
+import { MissionPlanner, type VersionPlanPort } from '../think/version-plan';
 import { MissionAutoDecider } from '../yolo';
 import { type BridgeSetup, briefPort, goalPort, hostSetup } from './bridge-fixtures';
 import { OPEN_CONSTITUTION } from './fixtures';
@@ -65,6 +66,8 @@ export interface WorldOptions {
   allowYolo?: boolean;
   /** Replaces or adds `MissionVersions` deps; `premortem` defaults to a fake that maps every risk. */
   versionsDeps?: Partial<MissionVersionsDeps>;
+  /** The model behind the version planner the runner runs after `advance`; default no planner. */
+  planLlm?: VersionPlanPort;
   /** Who activated the draft mission (default `web:admin`). */
   activator?: MissionActor;
 }
@@ -141,6 +144,16 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     posture: async () => ({ ok: true }),
     act: h.bridge,
     versions,
+    ...(o.planLlm
+      ? {
+          planner: new MissionPlanner({
+            llm: o.planLlm,
+            store: h.view,
+            audit: h.audit,
+            atomic,
+          }),
+        }
+      : {}),
     onError: (_id, err) => {
       throw err;
     },

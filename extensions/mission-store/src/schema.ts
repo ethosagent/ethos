@@ -1,7 +1,7 @@
 // Mission ledger DDL (plan missions, "Data model"). Every table is STRICT;
 // ordered reads tie-break on rowid (never in SELECT *). Timestamps are ISO-8601 UTC strings.
 
-export const MISSION_STORE_SCHEMA_VERSION = 3;
+export const MISSION_STORE_SCHEMA_VERSION = 4;
 
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS missions (
@@ -64,7 +64,7 @@ export const SCHEMA = `
 
   CREATE TABLE IF NOT EXISTS backlog_items (
     id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, version_id TEXT, milestone_id TEXT,
-    source_kind TEXT NOT NULL CHECK (source_kind IN ('brief','discovery','premortem','event','owner')),
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('brief','discovery','premortem','event','owner','plan')),
     source_ref TEXT, title TEXT NOT NULL, body_md TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('code','other')),
     rank REAL NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('proposed','adopted','rejected','parked','in_goal','done','failed')),
@@ -157,6 +157,26 @@ export const REPORTS_V2_MIGRATION = `
     SELECT id, mission_id, kind, period_start, period_end, facts_json, facts_sha256,
     body_md, delivery_ref, state, 0, created_at, sent_at FROM reports_v1 ORDER BY rowid;
   DROP TABLE reports_v1;
+`;
+
+/**
+ * v4: `backlog_items.source_kind` gains `plan` (the version planner's items, `think/version-plan.ts`).
+ * SQLite cannot alter a CHECK, so the table is rebuilt in the migration's transaction, rows copied in
+ * rowid order (same pattern as `REPORTS_V2_MIGRATION`); no trigger or index names the table. Pinned
+ * by `__tests__/backlog-plan-migration.test.ts`. The slice is taken from `SCHEMA` so the two never drift.
+ */
+export const BACKLOG_V4_MIGRATION = `
+  ALTER TABLE backlog_items RENAME TO backlog_items_v3;
+  ${SCHEMA.slice(
+    SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS backlog_items ('),
+    SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS mission_actions ('),
+  ).replace('IF NOT EXISTS backlog_items', 'backlog_items')}
+  INSERT INTO backlog_items (id, mission_id, version_id, milestone_id, source_kind, source_ref, title,
+    body_md, kind, rank, state, decision_event_id, goal_id, created_at, updated_at)
+    SELECT id, mission_id, version_id, milestone_id, source_kind, source_ref, title,
+    body_md, kind, rank, state, decision_event_id, goal_id, created_at, updated_at
+    FROM backlog_items_v3 ORDER BY rowid;
+  DROP TABLE backlog_items_v3;
 `;
 
 const V3_TRIGGERS = [

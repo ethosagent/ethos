@@ -148,7 +148,7 @@ export async function fitsBudget(
  */
 export function scopeOpen(
   mission: Mission,
-  item: Pick<BacklogItem, 'sourceKind'>,
+  item: Pick<BacklogItem, 'sourceKind'> & { versionId?: string | null },
   versions: ReturnType<MissionStoreNoUpdate['listVersions']>,
   isBug: ((item: Pick<BacklogItem, 'sourceKind'>) => boolean) | undefined,
 ): AdoptVerdict {
@@ -159,6 +159,9 @@ export function scopeOpen(
     return { ok: true };
   }
   if (item.sourceKind === 'premortem' || isBug?.(item) === true) return { ok: true };
+  // An item written for the current version (the planner's, `think/version-plan.ts`) IS that
+  // version's scope, so the lock does not refuse it (`plan-adopt.test.ts`).
+  if (item.versionId === current.versionId) return { ok: true };
   return {
     ok: false,
     code: 'scope_locked',

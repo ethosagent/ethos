@@ -91,7 +91,8 @@ describe('actions v3 migration', () => {
         eventId: addEvent(store, 'e4'),
       }),
     ).toThrow(/already exists|UNIQUE/);
-    expect(version(store)).toBe(3);
+    // v3 ran, then v4 (backlog `plan` kind) on the way to the current version.
+    expect(version(store)).toBe(4);
     store.close();
   });
 
@@ -121,9 +122,9 @@ describe('actions v3 migration', () => {
     again.close();
   });
 
-  it('a fresh db is created at v3 with the same objects', () => {
+  it('a fresh db is created at the current version with the v3 objects', () => {
     const store = new SQLiteMissionStore(':memory:');
-    expect(version(store)).toBe(3);
+    expect(version(store)).toBe(4);
     expect(triggers(store, 'mission_actions')).toHaveLength(7);
     expect(triggers(store, 'mission_reservations')).toHaveLength(4);
     store.close();

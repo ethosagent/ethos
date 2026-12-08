@@ -63,6 +63,7 @@ import {
   WAKEUP_COLS,
 } from './rows';
 import {
+  BACKLOG_V4_MIGRATION,
   BASELINE_SCHEMA,
   BASELINE_TABLES,
   MISSION_STORE_SCHEMA_VERSION,
@@ -138,7 +139,11 @@ export class SQLiteMissionStore implements MissionStore {
       // A fresh db gets the v3 triggers with its tables; an existing one gets them only inside the v3
       // migration transaction (schema.ts, V3_OBJECTS), so a failed or rolled-back migration leaves it v2-clean.
       baseline: userVersion(this.db) === 0 ? BASELINE_SCHEMA : BASELINE_TABLES,
-      migrations: { 2: (db) => db.exec(REPORTS_V2_MIGRATION), 3: (db) => migrateActionsV3(db) },
+      migrations: {
+        2: (db) => db.exec(REPORTS_V2_MIGRATION),
+        3: (db) => migrateActionsV3(db),
+        4: (db) => db.exec(BACKLOG_V4_MIGRATION),
+      },
     });
   }
 

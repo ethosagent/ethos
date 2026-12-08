@@ -403,6 +403,23 @@ export class MissionStateMachine {
     return this.#decideBacklog(missionId, itemId, 'adopt', actor, reason);
   }
 
+  /**
+   * The mission refuses a `proposed` item itself (YOLO's answer to a plan item outside the grant or
+   * budget, `act/plan-adopt.ts`): the same transaction as `adoptByMission`, `reject` only, mission
+   * actors only (`actor_not_mission`), the reason in the `decision` event. Pinned by `plan-adopt.test.ts`.
+   */
+  rejectByMission(
+    missionId: string,
+    itemId: string,
+    actor: MissionActor,
+    reason: string,
+  ): BacklogItem {
+    if (actor !== 'mission:auto' && actor !== `mission:${missionId}`) {
+      throw new Error(`actor_not_mission: ${String(actor)} cannot reject for ${missionId}`);
+    }
+    return this.#decideBacklog(missionId, itemId, 'reject', actor, reason);
+  }
+
   #decideBacklog(
     missionId: string,
     itemId: string,

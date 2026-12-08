@@ -23,6 +23,7 @@ import {
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
+import { adoptPlanItems } from './plan-adopt';
 import {
   BUILTIN_CODING_AGENT,
   type CodingAgentRegistry,
@@ -167,7 +168,11 @@ export interface ActBridgeDeps {
   audit: Pick<MissionAudit, 'append'>;
   machine: Pick<
     MissionStateMachine,
-    'adoptByMission' | 'claimBacklogForGoal' | 'linkBacklogGoal' | 'releaseBacklogClaim'
+    | 'adoptByMission'
+    | 'rejectByMission'
+    | 'claimBacklogForGoal'
+    | 'linkBacklogGoal'
+    | 'releaseBacklogClaim'
   >;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
@@ -252,6 +257,8 @@ export class ActBridge {
     if (mission.level < 1 || mission.state !== 'active') return out;
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     await this.#adopt(mission, charter, yolo, out);
+    // The planner's items of the current version (`plan-adopt.ts`), before any goal starts.
+    out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
     await this.#startGoals(mission, charter, out);
     return out;
   }
@@ -436,6 +443,16 @@ export class ActBridge {
       .filter((i) => i.state === 'adopted' || (i.state === 'in_goal' && i.goalId === null))
       .sort((a, b) => a.rank - b.rank);
     for (const listed of todo) {
+      // One code goal in flight per mission: they share the one box and repo (`plan-adopt.test.ts`).
+      // The item's own stale claim does not count against it.
+      if (
+        listed.kind === 'code' &&
+        store
+          .listBacklog(mission.id)
+          .some((i) => i.kind === 'code' && i.state === 'in_goal' && i.id !== listed.id)
+      ) {
+        continue;
+      }
       const item = machine.claimBacklogForGoal(mission.id, listed.id, { reclaimBefore });
       if (item === null) continue;
       const fyi = (code: string, detail: string) =>

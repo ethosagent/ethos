@@ -19,6 +19,7 @@ import type { MissionAudit } from './tell/audit';
 import type { MissionReportCharter, MissionReporter, ReportJob, ReportLock } from './tell/reporter';
 import { briefIntake, type MissionBriefPort } from './think/brief-intake';
 import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
+import type { MissionPlanner } from './think/version-plan';
 
 type RunnerStore = Pick<
   MissionStoreNoUpdate,
@@ -91,6 +92,12 @@ export interface MissionRunnerDeps {
    * version moves. Pinned by `mission-yolo-never-waits.test.ts`.
    */
   versions?: Pick<MissionVersions, 'advance' | 'markStarted'>;
+  /**
+   * The version planner (`MissionPlanner`), run after `advance` and before the bridge: a locked or
+   * in-progress current version with no plan item gets its items (`think/version-plan.ts`). Absent: no
+   * plan is written, so only owner and brief items run. Pinned by `plan-adopt.test.ts`.
+   */
+  planner?: Pick<MissionPlanner, 'ensure'>;
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -448,6 +455,8 @@ export class MissionRunner {
         // The next version is decided before the bridge runs (a failure here never skips the bridge).
         try {
           await this.#deps.versions?.advance(current, checked.charter);
+          // A locked version with no plan items gets its plan before the bridge adopts anything.
+          await this.#deps.planner?.ensure(current);
         } catch (err) {
           this.#report(mission.id, err);
         }

@@ -17,7 +17,7 @@ export type MissionVersionState =
   | 'achieved'
   | 'parked';
 export type MilestoneState = 'pending' | 'running' | 'validating' | 'passed' | 'failed' | 'parked';
-export type BacklogSourceKind = 'brief' | 'discovery' | 'premortem' | 'event' | 'owner';
+export type BacklogSourceKind = 'brief' | 'discovery' | 'premortem' | 'event' | 'owner' | 'plan';
 export type BacklogKind = 'code' | 'other';
 export type BacklogState =
   | 'proposed'

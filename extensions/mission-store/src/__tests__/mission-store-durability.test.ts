@@ -17,16 +17,16 @@ describe('SQLiteMissionStore: durability posture', () => {
     store.close();
   });
 
-  it('stamps user_version 3 and reopening the same file is harmless', () => {
+  it('stamps user_version 4 and reopening the same file is harmless', () => {
     const path = tmpDb();
     const first = new SQLiteMissionStore(path);
     first.insertMission(newMission());
     const version = (db: ReturnType<typeof rawDb>) =>
       (db.pragma('user_version') as Array<{ user_version: number }>)[0]?.user_version;
-    expect(version(rawDb(first))).toBe(3);
+    expect(version(rawDb(first))).toBe(4);
     first.close();
     const second = new SQLiteMissionStore(path);
-    expect(version(rawDb(second))).toBe(3);
+    expect(version(rawDb(second))).toBe(4);
     expect(second.getMission('m1')?.id).toBe('m1');
     second.close();
   });

@@ -125,7 +125,7 @@ export const MissionIdeaSchema = z.object({
   bodyMd: z.string(),
   kind: z.enum(['code', 'other']),
   state: z.enum(['proposed', 'adopted', 'rejected', 'parked', 'in_goal', 'done', 'failed']),
-  sourceKind: z.enum(['brief', 'discovery', 'premortem', 'event', 'owner']),
+  sourceKind: z.enum(['brief', 'discovery', 'premortem', 'event', 'owner', 'plan']),
   rank: z.number(),
   versionId: z.string().nullable(),
 });

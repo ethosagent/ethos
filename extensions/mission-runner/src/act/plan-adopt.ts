@@ -1,0 +1,97 @@
+import type {
+  BacklogItem,
+  Mission,
+  MissionActor,
+  MissionBudgetCaps,
+  MissionCharter,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
+import type { MissionStateMachine } from '../state-machine';
+import type { MissionAudit } from '../tell/audit';
+import { type AdoptVerdict, fitsBudget, inGrant, scopeOpen } from './adopt-conditions';
+import { clipText } from './text-limits';
+
+export interface PlanAdoptDeps {
+  store: Pick<
+    MissionStoreNoUpdate,
+    'listBacklog' | 'listVersions' | 'spentToday' | 'listReservations'
+  >;
+  audit: Pick<MissionAudit, 'append'>;
+  machine: Pick<MissionStateMachine, 'adoptByMission' | 'rejectByMission'>;
+  caps: (missionId: string) => Promise<MissionBudgetCaps>;
+  estimateUsd: (item: BacklogItem) => number;
+  now?: () => number;
+}
+
+const DETAIL_MAX = 300;
+
+/**
+ * Adopts the version planner's `proposed` items of the CURRENT version (plan D4, `adopt-conditions.ts`):
+ * in grant (`inGrant`, over the item body), fits the budget (`fitsBudget`) and the scope check, which
+ * exempts an item written for the current version (`scopeOpen`). All hold: `adoptByMission` as
+ * `mission:auto` under YOLO and `mission:<id>` otherwise (the machine writes the `decision` event).
+ * One fails: YOLO rejects the item through `rejectByMission` with the code and detail in the decision
+ * event and writes an `fyi` (`plan_item_rejected`); standard mode leaves it `proposed` for the Ideas
+ * tab. An item already decided is not proposed any more, so a second run writes nothing. Returns the
+ * adopted item ids. Pinned by `plan-adopt.test.ts`.
+ */
+export async function adoptPlanItems(
+  deps: PlanAdoptDeps,
+  mission: Mission,
+  charter: MissionCharter,
+  yolo: boolean,
+): Promise<string[]> {
+  const { store, machine, audit } = deps;
+  const current = [...store.listVersions(mission.id)]
+    .sort((a, b) => a.ordinal - b.ordinal)
+    .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+  if (current === undefined) return [];
+  const decidedBy: MissionActor = yolo ? 'mission:auto' : (`mission:${mission.id}` as MissionActor);
+  const out: string[] = [];
+  const todo = store
+    .listBacklog(mission.id, 'proposed')
+    .filter((i) => i.sourceKind === 'plan' && i.versionId === current.versionId)
+    .sort((a, b) => a.rank - b.rank);
+  for (const item of todo) {
+    const verdict = await verdictOf(deps, mission, charter, item);
+    if (verdict.ok) {
+      machine.adoptByMission(mission.id, item.id, decidedBy, 'auto-adopted: in grant, in budget');
+      out.push(item.id);
+      continue;
+    }
+    if (!yolo) continue;
+    const reason = clipText(`${verdict.code}: ${verdict.detail}`, DETAIL_MAX);
+    machine.rejectByMission(mission.id, item.id, decidedBy, reason);
+    audit.append({
+      missionId: mission.id,
+      kind: 'fyi',
+      actor: 'system',
+      refStore: 'missions',
+      refId: item.id,
+      payload: {
+        code: 'plan_item_rejected',
+        title: clipText(`plan_item_rejected: ${item.title}`, DETAIL_MAX),
+        item_id: item.id,
+        reason,
+      },
+    });
+  }
+  return out;
+}
+
+async function verdictOf(
+  deps: PlanAdoptDeps,
+  mission: Mission,
+  charter: MissionCharter,
+  item: BacklogItem,
+): Promise<AdoptVerdict> {
+  const grant = inGrant(mission, charter, item.bodyMd);
+  if (!grant.ok) return grant;
+  const budget = await fitsBudget(mission, deps.estimateUsd(item), {
+    store: deps.store,
+    caps: deps.caps,
+    nowMs: (deps.now ?? Date.now)(),
+  });
+  if (!budget.ok) return budget;
+  return scopeOpen(mission, item, deps.store.listVersions(mission.id), undefined);
+}

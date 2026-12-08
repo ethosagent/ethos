@@ -376,6 +376,18 @@ export {
   unmappedRisks,
 } from './think/premortem';
 export {
+  MAX_PLAN_ATTEMPTS,
+  MAX_PLAN_ITEMS,
+  MissionPlanner,
+  type MissionPlannerDeps,
+  type PlanItem,
+  type PlanOutcome,
+  parseVersionPlan,
+  planItemId,
+  type VersionPlanInput,
+  type VersionPlanPort,
+} from './think/version-plan';
+export {
   type AutoDecision,
   MissionAutoDecider,
   type MissionAutoDeciderDeps,
