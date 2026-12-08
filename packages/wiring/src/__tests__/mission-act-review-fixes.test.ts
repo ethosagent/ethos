@@ -183,6 +183,7 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
               cmd.includes("'config'") ||
               cmd.includes("'commit'") ||
               cmd.includes("'add'") ||
+              cmd.includes("'checkout'") || // the goal branch `mission/<goalId>`
               cmd.includes('README.md')
             ? 0
             : 1;
