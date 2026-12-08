@@ -145,7 +145,7 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
   return {
     questions: { ...(premortem ? { premortem } : {}), verifier },
     runner: {
-      // The tick gives its write lock back during a Think turn or git call (`mission-tick-lock.ts`).
+      // The tick gives its write lock back during a Think model call (`mission-tick-lock.ts`).
       tickLock: tickLockState,
       ...(lander ? { lander } : {}),
       // YOLO locks the checks its own goal drafted (owner decision 4); absent a port, goals wait for a person.
@@ -164,6 +164,7 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
         store: view,
         audit: d.audit,
         atomic: (fn) => d.store.atomic(fn),
+        tickLock: tickLockState,
       }),
     },
   };

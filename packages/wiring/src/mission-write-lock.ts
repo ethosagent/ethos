@@ -9,6 +9,13 @@
 // write, and the refusal says so. A live pid, even this process's own, is never taken over, so a
 // second runner in one process is excluded too.
 //
+// Exception: during a Think model call the tick gives the lock back (`mission-tick-lock.ts`), so
+// another process's tick can run in that window. What makes that safe: the plan-items check
+// (`MissionPlanner.#stillCurrent`), the newest-premortem id check (`MissionVersions` `stillCurrent`),
+// the charter sha and state check (`MissionRunner.#gone`), the merge compare-and-swap with its
+// idempotency key (`git_merge`, `merge.ts`). The lander treats `nothing_to_merge` and
+// `ledger_in_flight` as landed or in progress, not as a block (`MissionLander`).
+//
 // No raw `node:fs` of its own: a caller of `acquireSentinelLock` (backup/sentinel-lock.ts), like
 // gateway-lock.ts. Pinned by `__tests__/compose-missions.test.ts` ("two runners on one db ...",
 // "a busy lock names the holder and how to clear it").

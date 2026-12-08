@@ -23,6 +23,7 @@ import type {
   MissionActor,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { tickLockState } from './mission-tick-lock';
 
 // The questions half of Task 2.6a, composed (plan missions): the `MissionDecisionService` the web,
 // the CLI and a card tap all call, and the `MissionVersions` the runner ticks. Kept out of
@@ -152,6 +153,7 @@ export function buildQuestionParts(d: QuestionPartsDeps) {
     questions,
     constitution: d.constitution,
     atomic: d.atomic,
+    tickLock: tickLockState,
     ...(d.premortem ? { premortem: d.premortem } : {}),
     ...(d.verifier ? { verifier: d.verifier } : {}),
   });

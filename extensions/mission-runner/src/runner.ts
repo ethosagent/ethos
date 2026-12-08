@@ -115,8 +115,7 @@ export interface MissionRunnerDeps {
    */
   goalApprover?: Pick<MissionGoalApprover, 'approveParked'>;
   /**
-   * The caller's write lock, when it gives it back during a slow Think turn or landing
-   * (`outsideTickLock`). `yielding`: such a call is running, so a mission's tick timeout waits for it
+   * The caller's write lock, when it gives it back during a slow Think turn (`outsideTickLock`). `yielding`: such a call is running, so a mission's tick timeout waits for it
    * (each call has its own timeout). `lost`: the lock could not be taken again, so the tick stops and
    * writes nothing. Absent: the caller holds its lock throughout. Pinned by `tick-lock-yield.test.ts`.
    */
@@ -503,9 +502,9 @@ export class MissionRunner {
         }
         // `act.run` takes no signal: check before calling it, and again before the writes after it. A
         // Think turn may have run with the lock given back: an owner pause or stop in that time ends it.
-        if (this.#gone(mission.id, signal)) return null;
+        if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
         const ran = await this.#deps.act.run(current, checked.charter);
-        if (signal.aborted) return null;
+        if (this.#stopped(signal)) return null;
         this.#deps.versions?.markStarted(current, ran);
         // Verified commits land (level 2+), then a finished version is achieved. Neither failure
         // stops the tick: both are retried on the next one.
@@ -514,12 +513,14 @@ export class MissionRunner {
           if (goal !== undefined) facts.goal = goal;
           const land = await this.#deps.lander?.landVerified(current);
           if (land !== undefined) facts.land = land;
-          if (this.#gone(mission.id, signal)) return null;
+          if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
           const achieve = await this.#deps.versions?.achieveIfDone?.(current);
           if (achieve !== undefined) facts.achieve = achieve;
         } catch (err) {
           this.#report(mission.id, err);
         }
+        // A landing or an achieve can end after the lock was lost or the owner moved the mission.
+        if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
         outcome = 'acted';
         try {
           this.#blocked.observe(current, checked.charter, facts);
@@ -532,18 +533,26 @@ export class MissionRunner {
         outcome = 'error';
       }
     }
-    if (signal.aborted) return null;
+    // Not `#gone`: `#blocked.observe` may have paused the mission itself, and that pause is reported.
+    if (this.#stopped(signal)) return null;
     await this.#tell(current, checked.charter);
     return { outcome };
   }
 
+  /** True when this tick must write nothing more: it timed out, or the caller lost its lock. */
+  #stopped(signal: AbortSignal): boolean {
+    return signal.aborted || this.#deps.tickLock?.lost() === true;
+  }
+
   /**
-   * True when this mission's tick must write nothing more: it timed out, the caller lost its lock, or
-   * the row is no longer `active` (a pause or stop landed while a slow call ran without the lock).
+   * `#stopped`, or the row moved while a slow call ran without the lock: no longer `active` (a pause
+   * or stop), or its charter changed (a save), so the charter this tick read is stale. Pinned by
+   * `tick-lock-yield.test.ts`.
    */
-  #gone(missionId: string, signal: AbortSignal): boolean {
-    if (signal.aborted || this.#deps.tickLock?.lost() === true) return true;
-    return this.#deps.store.getMission(missionId)?.state !== 'active';
+  #gone(missionId: string, signal: AbortSignal, charterSha256: string): boolean {
+    if (this.#stopped(signal)) return true;
+    const row = this.#deps.store.getMission(missionId);
+    return row?.state !== 'active' || row.charterSha256 !== charterSha256;
   }
 
   /**

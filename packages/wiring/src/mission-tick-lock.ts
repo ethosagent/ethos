@@ -34,7 +34,7 @@
 // budget hold of a Think turn that ended this way is not settled; it expires on its own TTL.
 // L-2: a store write already in flight when the lock is lost still lands. L-3: the lock is taken
 // again by a plain acquire, so another process may have run a whole tick in between (the re-checks
-// above, the merge CAS and `maxInFlightCode` are what make that safe).
+// above and the merge CAS are what make that safe).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';

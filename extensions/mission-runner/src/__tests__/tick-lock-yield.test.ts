@@ -1,4 +1,4 @@
-// Review 3, H1: while a Think turn or a git call runs with the caller's write lock given back
+// Review 3, H1 (narrowed in review 4: Think turns only): while a Think turn runs with the caller's write lock given back
 // (`MissionRunnerDeps.tickLock`), the runner must (1) stop acting on a mission the owner paused in
 // that time, (2) not time the mission out for the length of such a call, and (3) stop the whole tick
 // once the lock is lost. Enforcers: `MissionRunner.#gone`, `#bounded`, the loop's `lost` check.
@@ -55,6 +55,31 @@ describe('MissionRunner with a caller that gives its lock back', () => {
     holder.pause = () => w.h.store.updateMission('m1', { state: 'paused' });
     await w.runner.tick();
     expect(ran).toEqual([]);
+  });
+
+  it('does not run the bridge when the charter was saved while the planner turn was in flight (review 4, M-B)', async () => {
+    const holder: { save: () => void } = { save: () => {} };
+    const { w, ran } = rig({ afterPlan: () => holder.save() });
+    holder.save = () => w.h.store.updateMission('m1', { charterSha256: 'b'.repeat(64) });
+    await w.runner.tick();
+    expect(ran).toEqual([]);
+  });
+
+  it('writes nothing more once the lock is lost after the bridge ran (review 4, M-A)', async () => {
+    const lock = { lost: false };
+    const w = world('yolo', {
+      versions: [V0],
+      runnerDeps: {
+        tickLock: { yielding: () => false, lost: () => lock.lost },
+        act: {
+          run: async () => {
+            lock.lost = true;
+            return { goals: [] } as never;
+          },
+        },
+      },
+    });
+    expect((await w.runner.tick()).missions).toEqual([]);
   });
 
   it('a call that runs without the lock is not timed out, while any other hang still is', async () => {

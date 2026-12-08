@@ -56,6 +56,27 @@ describe('a plan that arrives after the mission left active', () => {
     expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'backlog_item')).toEqual([]);
   });
 
+  it('a plan draft that throws after the lock was lost writes no plan_attempt row (review 4, M-A)', async () => {
+    const lock = { lost: false };
+    const w = world('yolo', { versions: [V0] });
+    const planner = new MissionPlanner({
+      llm: {
+        draft: async () => {
+          lock.lost = true;
+          throw new Error('model down');
+        },
+      },
+      store: w.h.view,
+      audit: w.h.audit,
+      atomic: (fn) => w.h.store.atomic(fn),
+      tickLock: { lost: () => lock.lost },
+    });
+    await w.versions.advance(w.h.mission(), w.c);
+    const before = w.h.store.listEvents('m1').length;
+    expect(await planner.ensure(w.h.mission())).toBe('discarded');
+    expect(w.h.store.listEvents('m1')).toHaveLength(before);
+  });
+
   it('a plan for an unchanged, active mission is still written', async () => {
     const g = gated(PLAN);
     const { w, planner } = plannerWorld(g);
@@ -78,6 +99,48 @@ describe('a premortem that arrives after the mission left active', () => {
     expect(await locking).toEqual({ ok: false, code: 'premortem_missing' });
     expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'premortem')).toEqual([]);
     expect(w.h.store.getVersion('m1', 'v1')?.state).toBe('draft');
+  });
+
+  it('a draft that throws after the lock was lost writes no attempt_failed row (review 4, M-A)', async () => {
+    const g = gated(MAPPED);
+    const lock = { lost: false };
+    const w = versionWorld('yolo', {
+      versionsDeps: {
+        premortem: {
+          draft: async () => {
+            await g.draft();
+            throw new Error('model down');
+          },
+        },
+        tickLock: { lost: () => lock.lost },
+      },
+    });
+    const locking = w.versions.lock(w.h.mission(), 'v1');
+    await g.inFlight;
+    lock.lost = true;
+    g.release();
+    await locking;
+    expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'premortem')).toEqual([]);
+    // The stall note is a store write too.
+    expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'fyi')).toEqual([]);
+  });
+
+  it('a premortem another process wrote meanwhile is kept, ours is dropped (review 4, M-C)', async () => {
+    const g = gated(MAPPED);
+    const w = versionWorld('yolo', { versionsDeps: { premortem: { draft: g.draft } } });
+    const locking = w.versions.lock(w.h.mission(), 'v1');
+    await g.inFlight;
+    w.h.audit.append({
+      missionId: 'm1',
+      kind: 'premortem',
+      actor: 'mission:auto',
+      refStore: 'missions',
+      refId: 'v1',
+      payload: { version_id: 'v1', ...MAPPED },
+    });
+    g.release();
+    await locking;
+    expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'premortem')).toHaveLength(1);
   });
 
   it('an unchanged mission writes it as before', async () => {

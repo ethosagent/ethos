@@ -50,7 +50,7 @@ export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTic
       let runner: MissionRunner;
       let sendBreakerCards: BreakerSends;
       let startWakes: () => void = () => {};
-      // The Think turns and the landing give the lock back while they run (`outsideTickLock`).
+      // The Think model calls give the lock back while they run (`outsideTickLock`); git does not.
       const held = createMissionTickLock({
         dataDir: d.dataDir,
         release: lock.release,
@@ -63,7 +63,7 @@ export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTic
         result = await held.run(() => runner.tick({ deferReports: true }));
         // The lock could not be taken again after a slow call: this tick holds nothing, so writes nothing.
         if (held.lost()) {
-          d.warn('mission tick stopped: the write lock stayed busy after a Think turn or landing');
+          d.warn('mission tick stopped: the write lock stayed busy after a Think turn');
           return { skipped: 'locked', holderPid: null, message: 'missions_busy' };
         }
         // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.

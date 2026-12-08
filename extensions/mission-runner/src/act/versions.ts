@@ -65,6 +65,8 @@ export interface MissionVersionsDeps {
   now?: () => Date;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
   maxAvailableLevel?: number | undefined;
+  /** `lost()`: the tick's write lock could not be taken again after the premortem call, so it writes nothing. */
+  tickLock?: { lost(): boolean } | undefined;
 }
 
 export interface AdvanceResult {
@@ -292,6 +294,8 @@ export class MissionVersions {
   #noteStall(mission: Mission, versionId: string, code: string): void {
     if (code !== 'premortem_missing' && code !== 'premortem_unmapped' && code !== 'demo_only_spec')
       return;
+    // The lock is gone (a Think turn could not take it back): no store write. Pinned by `think-stale.test.ts`.
+    if (this.#deps.tickLock?.lost() === true) return;
     const { store, audit } = this.#deps;
     const seen = store.listEvents(mission.id).some((e) => {
       if (e.kind !== 'fyi' || e.refId !== versionId) return false;
@@ -473,16 +477,25 @@ export class MissionVersions {
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     if (!this.#isFirst(mission, version)) {
       const stateBefore = this.#deps.store.getMission(mission.id)?.state;
+      const newestBefore = premortemsOf(this.#deps.store.listEvents(mission.id), versionId).at(
+        -1,
+      )?.eventId;
       await ensurePremortem(
         {
           llm: this.#deps.premortem,
           store: this.#deps.store,
           audit: this.#deps.audit,
           // The draft may run with the caller's write lock given back: the mission or the version
-          // may have moved meanwhile, and then the draft is dropped, not written.
+          // may have moved meanwhile, and then the draft is dropped, not written: the lock was lost,
+          // the state or the spec moved, or another process's tick wrote a premortem in that time.
           stillCurrent: () => {
+            if (this.#deps.tickLock?.lost() === true) return false;
             const now = this.#find(mission.id, versionId);
+            const newest = premortemsOf(this.#deps.store.listEvents(mission.id), versionId).at(
+              -1,
+            )?.eventId;
             return (
+              newest === newestBefore &&
               this.#deps.store.getMission(mission.id)?.state === stateBefore &&
               now !== undefined &&
               lockable(now) &&

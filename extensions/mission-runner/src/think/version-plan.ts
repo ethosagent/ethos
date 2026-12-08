@@ -93,6 +93,8 @@ export interface MissionPlannerDeps {
   audit: Pick<MissionAudit, 'append'>;
   /** One write transaction on the handle the audit appends to; absent, `fn` just runs. */
   atomic?: <T>(fn: () => T) => T;
+  /** `lost()`: the tick's write lock could not be taken again after the draft, so nothing is written. */
+  tickLock?: { lost(): boolean } | undefined;
 }
 
 export type PlanOutcome =
@@ -197,6 +199,7 @@ export class MissionPlanner {
     specSha256: string,
   ): boolean {
     const { store } = this.#deps;
+    if (this.#deps.tickLock?.lost() === true) return false;
     if (store.getMission(missionId)?.state !== stateBefore) return false;
     const now = store.listVersions(missionId).find((v) => v.versionId === versionId);
     if (now?.specSha256 !== specSha256) return false;

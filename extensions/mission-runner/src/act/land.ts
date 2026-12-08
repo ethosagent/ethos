@@ -1,6 +1,9 @@
 import type { BacklogItem, Goal, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
 
+/** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
+const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
+
 /** What the lander needs from the host: the granted remote, the branch test, the box and the tools. */
 export interface LandPort {
   /** The mission's granted bare repo (`grant.git.remote`); undefined when none is granted. */
@@ -87,11 +90,13 @@ export class MissionLander {
       const args = { remote, branch };
       const pushed = await port.call(mission.id, goalId, 'git_push', args);
       if (!pushed.ok) {
-        this.#block(mission.id, item, goalId, pushed.code);
+        if (!IN_PROGRESS.has(pushed.code)) this.#block(mission.id, item, goalId, pushed.code);
         return false;
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
       if (merged.ok) return false;
+      // Another process's tick landed it (or is landing it) between our check and the call: not a block.
+      if (IN_PROGRESS.has(merged.code)) return false;
       if (merged.code !== 'ci_not_green') {
         this.#block(mission.id, item, goalId, merged.code);
         return false;
