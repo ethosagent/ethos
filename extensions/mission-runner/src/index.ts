@@ -85,6 +85,7 @@ export {
 } from './act/demo';
 export {
   type GoalApprovalPort,
+  type GoalReviewFacts,
   MissionGoalApprover,
   type MissionGoalApproverDeps,
 } from './act/goal-approval';

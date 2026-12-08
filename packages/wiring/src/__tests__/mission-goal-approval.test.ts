@@ -116,3 +116,117 @@ describe('createGoalChecksApproverOver', () => {
     expect(await port.approveParked('g1')).toEqual({ ok: true, tier: 'T2' });
   });
 });
+
+// A YOLO mission decides a review from the last verdict (`reviewOf` reads, `decideReview` writes through the
+// review service as `mission:auto`; the CLI's and the web's path, no second writer of goal status).
+describe('createGoalChecksApprover review decisions', () => {
+  const crit = (c: Record<string, unknown>) => ({ id: 'c', evidence: '', ...c });
+  function over(o: {
+    verdict?: { score: number; perCriterion: unknown[] } | null;
+    lockThreshold?: number;
+    specThreshold?: number;
+    maxAttempts?: number;
+    attempts?: number;
+    throws?: unknown;
+  }) {
+    const decided: Array<Record<string, unknown>> = [];
+    const port = createGoalChecksApprover({
+      store: {
+        get: () =>
+          ({
+            status: 'needs_review',
+            maxAttempts: o.maxAttempts ?? 3,
+            acceptanceCriteria:
+              o.specThreshold === undefined
+                ? null
+                : { checks: [], rubric: [], threshold: o.specThreshold },
+          }) as never,
+        latestDraft: () => null,
+        getEvents: () => [{ eventType: 'review_requested', payload: { reason: 'r' } }] as never,
+        getAttempts: () =>
+          Array.from({ length: o.attempts ?? 1 }, (_, i) => ({
+            n: i + 1,
+            verdict: i + 1 === (o.attempts ?? 1) ? (o.verdict ?? null) : null,
+          })) as never,
+        getLock: () =>
+          o.lockThreshold === undefined
+            ? null
+            : ({ payload: { spec: { threshold: o.lockThreshold } } } as never),
+      },
+      review: {
+        approveDraft: async () => ({ tier: 'T2' }),
+        decideReview: async (i) => {
+          decided.push(i);
+          if (o.throws !== undefined) throw o.throws;
+          return {};
+        },
+      },
+    });
+    return { port, decided };
+  }
+
+  it('reviewOf reports the score, the lock threshold, the criteria counts and the attempts', () => {
+    const { port } = over({
+      lockThreshold: 0.9,
+      specThreshold: 0.5,
+      attempts: 2,
+      maxAttempts: 4,
+      verdict: {
+        score: 0.95,
+        perCriterion: [
+          crit({ pass: true, status: 'pass' }),
+          crit({ pass: false }),
+          crit({ score: 0.9 }),
+          crit({ status: 'unverifiable' }),
+          crit({ status: 'contested', pass: true }),
+          crit({ method: 'human' }),
+          crit({ score: 0.1 }),
+        ],
+      },
+    });
+    expect(port.reviewOf?.('g1')).toEqual({
+      reason: 'r',
+      verdict: { score: 0.95, threshold: 0.9, passed: 2, failed: 1, unverified: 3 },
+      attemptsUsed: 2,
+      maxAttempts: 4,
+    });
+  });
+
+  it('with no lock the threshold is the goal spec, else 1; no verdict reports none', () => {
+    const v = { score: 1, perCriterion: [crit({ pass: true })] };
+    expect(over({ specThreshold: 0.7, verdict: v }).port.reviewOf?.('g1')?.verdict?.threshold).toBe(
+      0.7,
+    );
+    expect(over({ verdict: v }).port.reviewOf?.('g1')?.verdict?.threshold).toBe(1);
+    const none = over({ verdict: null }).port.reviewOf?.('g1');
+    expect(none).toEqual({ reason: 'r', attemptsUsed: 1, maxAttempts: 3 });
+  });
+
+  it('decideReview goes through the review service as mission:auto', async () => {
+    const r = over({});
+    expect(await r.port.decideReview?.('g1', 'accept', 'because')).toEqual({ ok: true });
+    expect(r.decided).toEqual([
+      { goalId: 'g1', kind: 'accept', note: 'because', actor: 'mission:auto', via: 'cli' },
+    ]);
+  });
+
+  it('a service refusal is its code, any other error decide_failed', async () => {
+    const bad = Object.assign(new Error('x'), { code: 'bad_state' });
+    expect(await over({ throws: bad }).port.decideReview?.('g1', 'retry', 'n')).toEqual({
+      ok: false,
+      code: 'bad_state',
+    });
+    expect(await over({ throws: 'boom' }).port.decideReview?.('g1', 'retry', 'n')).toEqual({
+      ok: false,
+      code: 'decide_failed',
+    });
+  });
+
+  it('without a review service that can decide, decideReview is not offered', () => {
+    const port = createGoalChecksApprover({
+      store: { get: () => null, latestDraft: () => null },
+      review: { approveDraft: async () => ({ tier: 'T2' }) },
+    });
+    expect(port.decideReview).toBeUndefined();
+  });
+});

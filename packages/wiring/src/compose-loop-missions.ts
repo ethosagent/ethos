@@ -183,6 +183,8 @@ export function composeLoopMissions(
               get: (id) => base.goalStore.get(id),
               latestDraft: (id) => base.goalStore.latestDraft?.(id) ?? null,
               getEvents: (id) => base.goalStore.getEvents?.(id) ?? [],
+              getAttempts: (id) => base.goalStore.getAttempts(id),
+              getLock: (id) => base.goalStore.getLock?.(id) ?? null,
             },
             host.act.goalReview,
           ),

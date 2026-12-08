@@ -19,10 +19,13 @@ function rig(
     constitution?: Constitution;
     results?: Record<string, Result>;
     items?: Array<{ id: string; state: string; goalId: string | null }>;
-    reviewOf?: (goalId: string) => { reason: string } | null;
+    reviewOf?: NonNullable<GoalApprovalPort['reviewOf']>;
+    decideResult?: Awaited<ReturnType<NonNullable<GoalApprovalPort['decideReview']>>>;
   } = {},
 ) {
   const approved: string[] = [];
+  const decided: Array<{ goalId: string; kind: string; note: string }> = [];
+  const decisionRefs: string[] = [];
   const decisions: Array<Record<string, unknown>> = [];
   const events: Array<{ kind: string; refId?: string; payload: Record<string, unknown> }> = [];
   const approver = new MissionGoalApprover({
@@ -32,7 +35,9 @@ function rig(
           sourceKind: 'plan',
           ...i,
         })) as never,
-      hasEvent: (_m, kind, refId) => events.some((e) => e.kind === kind && e.refId === refId),
+      hasEvent: (_m, kind, refId) =>
+        (kind === 'decision' && decisionRefs.includes(refId)) ||
+        events.some((e) => e.kind === kind && e.refId === refId),
     },
     constitution: async () => o.constitution ?? OPEN,
     audit: {
@@ -42,8 +47,10 @@ function rig(
         refId?: string;
         payload: Record<string, unknown>;
       }) => {
-        if (e.kind === 'decision') decisions.push({ actor: e.actor, ...e.payload });
-        else events.push(e);
+        if (e.kind === 'decision') {
+          decisions.push({ actor: e.actor, ...e.payload });
+          if (e.refId) decisionRefs.push(e.refId);
+        } else events.push(e);
         return {} as never;
       },
     } as unknown as Pick<MissionAudit, 'append'>,
@@ -53,10 +60,14 @@ function rig(
         return o.results?.[goalId] ?? { ok: true, tier: 'T2' };
       },
       ...(o.reviewOf ? { reviewOf: o.reviewOf } : {}),
+      decideReview: async (goalId, kind, note) => {
+        decided.push({ goalId, kind, note });
+        return o.decideResult ?? { ok: true };
+      },
     },
   });
   const run = () => approver.approveParked({ id: 'm1', mode: o.mode ?? 'yolo' } as never);
-  return { run, approved, decisions, events };
+  return { run, approved, decided, decisions, events };
 }
 
 describe('MissionGoalApprover.approveParked', () => {
@@ -193,5 +204,142 @@ describe('MissionGoalApprover.approveParked', () => {
     });
     await r.run();
     expect(r.approved).toEqual(['g2']);
+  });
+});
+
+// Owner decision: a YOLO mission decides its goals' reviews from the verdict. Enforcer:
+// `MissionGoalApprover.approveParked` (decides only when `yoloActive`); the status write is the review
+// service's (`GoalReviewService.decideReview`), reached through `port.decideReview`.
+describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
+  const NOT_PARKED = { g1: { ok: false, code: 'not_parked' } } as const;
+  const review = (
+    o: {
+      score?: number;
+      failed?: number;
+      passed?: number;
+      unverified?: number;
+      used?: number;
+      max?: number;
+      reason?: string;
+    } = {},
+  ) => ({
+    reason: o.reason ?? 'test_infra_changed: package.json changed',
+    verdict: {
+      score: o.score ?? 1,
+      threshold: 0.8,
+      passed: o.passed ?? 2,
+      failed: o.failed ?? 0,
+      unverified: o.unverified ?? 0,
+    },
+    attemptsUsed: o.used ?? 1,
+    maxAttempts: o.max ?? 3,
+  });
+
+  it('a passing verdict is auto-accepted through the review service, with a decision event', async () => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review() });
+    const out = await r.run();
+    expect(r.decided).toEqual([{ goalId: 'g1', kind: 'accept', note: expect.any(String) }]);
+    expect(r.decisions).toHaveLength(1);
+    expect(r.decisions[0]).toMatchObject({
+      actor: 'mission:auto',
+      verdict: 'allow',
+      mode: 'yolo',
+      tool: 'goal_review',
+      target: 'g1',
+      alternatives: ['leave the goal for the owner to review'],
+    });
+    expect(String(r.decisions[0]?.reasoning)).toContain('test_infra_changed');
+    expect(String(r.decisions[0]?.reasoning)).toContain('1');
+    // Decided: nothing waits for the owner, so no blocked code and no fyi.
+    expect(out.review).toBeUndefined();
+    expect(r.events).toEqual([]);
+  });
+
+  it('a score-0 verdict with attempts left is auto-retried', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ score: 0, failed: 1, passed: 0, used: 1, max: 3 }),
+    });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
+    expect(r.decisions[0]).toMatchObject({ tool: 'goal_review', target: 'g1' });
+    expect(String(r.decisions[0]?.reasoning)).toContain('0');
+  });
+
+  it('a score-0 verdict with no attempts left is auto-rejected', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ score: 0, failed: 1, passed: 0, used: 3, max: 3 }),
+    });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['reject']);
+    expect(r.decisions).toHaveLength(1);
+  });
+
+  it('a failing criterion, a score under the threshold, or nothing passed is not a pass', async () => {
+    for (const o of [{ failed: 1 }, { score: 0.5 }, { passed: 0, unverified: 2 }] as const) {
+      const r = rig({ results: NOT_PARKED, reviewOf: () => review(o) });
+      await r.run();
+      expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
+    }
+  });
+
+  it('an unverified criterion is neither a failure nor a pass', async () => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ unverified: 1 }) });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['accept']);
+  });
+
+  it('a standard mission is untouched: the blocked code opens, no decision', async () => {
+    const r = rig({ mode: 'standard', results: NOT_PARKED, reviewOf: () => review() });
+    const out = await r.run();
+    expect(r.decided).toEqual([]);
+    expect(r.decisions).toEqual([]);
+    expect(r.approved).toEqual([]);
+    expect(out.review).toMatchObject({ goalId: 'g1' });
+    expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
+  });
+
+  it('a second tick on the same attempt makes no second decision', async () => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ score: 0, failed: 1 }) });
+    await r.run();
+    const out = await r.run();
+    expect(r.decided).toHaveLength(1);
+    expect(r.decisions).toHaveLength(1);
+    expect(out.review).toBeUndefined();
+  });
+
+  it('a new attempt of the same goal is decided again', async () => {
+    let used = 1;
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ score: 0, failed: 1, used }),
+    });
+    await r.run();
+    used = 2;
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['retry', 'retry']);
+  });
+
+  it('a refused decision opens the blocked code with the reason and records no decision', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review(),
+      decideResult: { ok: false, code: 'bad_state' },
+    });
+    const out = await r.run();
+    expect(r.decisions).toEqual([]);
+    expect(out.review).toMatchObject({
+      goalId: 'g1',
+      reason: 'test_infra_changed: package.json changed',
+    });
+    expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
+  });
+
+  it('a review with no verdict facts is only reported, never decided', async () => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => ({ reason: 'x' }) });
+    const out = await r.run();
+    expect(r.decided).toEqual([]);
+    expect(out.review).toMatchObject({ goalId: 'g1' });
   });
 });
