@@ -6,12 +6,14 @@
 // mission-git-rig.ts) and the LLM (the spec has no rubric, so no judge is ever asked).
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { GoalVerifierPort } from '@ethosagent/goal-runner';
+import { DefaultHookRegistry } from '@ethosagent/core';
+import { GoalRunner, type GoalVerifierPort } from '@ethosagent/goal-runner';
 import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { ExecutionPosture, Goal, Tool, VerifierSpec } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
+import { branchOfCommit } from '../compose-missions-think';
 import {
   composeLoopGoalVerification,
   type LoopGoalVerificationInput,
@@ -188,8 +190,61 @@ async function world(
     const tool = r.tools.get(name) as Tool;
     return tool.execute(args, toolCtx({ sessionKey, sessionId: `sid-${goal.id}` }));
   };
-  const push = () => call('git_push', a, { remote: g.bare, branch: 'feat/x' });
-  const merge = () => call('git_merge', b, { remote: g.bare, branch: 'feat/x' });
+  const push = (branch = 'feat/x') => call('git_push', a, { remote: g.bare, branch });
+  const merge = (branch = 'feat/x') => call('git_merge', b, { remote: g.bare, branch });
+  /** The coder's work on the branch the seed put the box on (no checkout): one commit. */
+  const commitHere = () => {
+    writeFileSync(join(g.boxRepo, 'b.txt'), 'feature');
+    box('add', '.');
+    box('commit', '-q', '-m', 'feature');
+    return box('rev-parse', 'HEAD');
+  };
+  /**
+   * Attempt 1's checks run and the verdict is `review`; a decider accepts it as the review service
+   * does: `GoalRunner.finishReview` (the one status writer) then the review row. `sha` false: the
+   * attempt recorded no commit.
+   */
+  const reviewAndAccept = async (actor: string, o: { recordSha?: boolean } = {}) => {
+    const result = await verifier.verify({
+      goal: goalA(),
+      attemptN: 1,
+      output: 'done',
+      signal: new AbortController().signal,
+    });
+    store.updateStatus(a.id, 'needs_review');
+    store.saveAttempt({
+      goalId: a.id,
+      n: 1,
+      sessionKey: `goal:${a.id}:1`,
+      outputMd: 'done',
+      artifacts: null,
+      verdict: null,
+      strategyUsed: 'first',
+      costUsd: null,
+      traceId: null,
+      startedAt: 1,
+      completedAt: 2,
+    });
+    store.appendEvent(a.id, 'verify_done', {
+      attemptN: 1,
+      decision: 'review',
+      ...(o.recordSha === false ? {} : { sha: result.checkedSha }),
+    });
+    const runner = new GoalRunner({
+      store,
+      hooks: new DefaultHookRegistry(),
+      verifier,
+      runAttempt: async function* () {},
+    });
+    expect(runner.finishReview(a.id, { kind: 'accept', note: '', actor })).toBe('completed');
+    store.recordReviewDecision(
+      a.id,
+      1,
+      { kind: 'accept', note: '', decidedBy: actor, via: 'web' },
+      { kind: 'accept' },
+    );
+    return store.get(a.id);
+  };
   const verifyDir = join(r.verifyRoot, 'm1', a.id);
   return {
     g,
@@ -200,6 +255,8 @@ async function world(
     ranIn,
     lockAndBaseline,
     commitFeature,
+    commitHere,
+    reviewAndAccept,
     verify,
     push,
     merge,
@@ -242,6 +299,53 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     expect(git(w.g.bare, 'notes', '--ref=ci', 'show', sha)).toBe('green');
     expect(await w.merge()).toMatchObject({ ok: true });
     expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+  });
+
+  it('a box commit on the seeded mission/<goalId> branch (no checkout) is found and lands on main', async () => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const branch = `mission/${w.a.id}`;
+    const sha = w.commitHere();
+    expect(git(w.g.boxRepo, 'symbolic-ref', '--short', 'HEAD')).toBe(branch);
+    expect(await w.verify()).toMatchObject({ decision: 'converged', verifiedSha: sha });
+    // The lander's own lookup: a protected `main` is never returned, the goal branch is.
+    expect(await branchOfCommit(w.r.binding.gitExec, 'm1', w.a.id, sha, w.g.bare)).toBe(branch);
+    expect(await w.push(branch)).toMatchObject({ ok: true });
+    expect(await w.merge(branch)).toMatchObject({ ok: true });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+  });
+
+  it('a person accepting the review of the attempt checked at the commit lands it', async () => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const branch = `mission/${w.a.id}`;
+    const sha = w.commitHere();
+    expect(await w.reviewAndAccept('alice')).toMatchObject({
+      verificationLevel: 'human',
+      verifiedSha: sha,
+    });
+    expect(await w.push(branch)).toMatchObject({ ok: true });
+    expect(await w.merge(branch)).toMatchObject({ ok: true });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+  });
+
+  it.each([
+    ['the mission itself accepts (mission:auto)', 'mission:auto', undefined],
+    ['the attempt recorded no commit', 'alice', false],
+  ])('%s: nothing is stamped and the merge is refused', async (_n, actor, recordSha) => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const branch = `mission/${w.a.id}`;
+    w.commitHere();
+    const after = await w.reviewAndAccept(actor, recordSha === false ? { recordSha } : {});
+    expect(after).toMatchObject({ verificationLevel: 'human' });
+    expect(after?.verifiedSha ?? null).toBeNull();
+    expect(await w.push(branch)).toMatchObject({ ok: true });
+    expect(await w.merge(branch)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('not_verified'),
+    });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(w.mainSha);
   });
 
   it('an uncommitted tree is a retry flagged workspace_not_committed, and nothing merges', async () => {

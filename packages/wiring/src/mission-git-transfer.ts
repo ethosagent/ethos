@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { GitBundleOf } from '@ethosagent/tools-missions';
+import { type GitBundleOf, isPlainBranchName } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
 import {
   inBox,
@@ -25,6 +25,11 @@ import { MISSION_MARKER } from './mission-workspace-folder';
  *   after decoding.
  * - "Objects from the box are fsck'd before they reach a ref": `-c transfer.fsckObjects=true fetch`.
  * - "A seed failure is fail-closed": `mission_seed_failed`, the workspace is not run in.
+ * - "A mounted owner folder is never wiped": a folder with files the seed does not account for fails
+ *   `seed_folder_not_empty` and nothing is deleted (`MOUNTED_INIT_SCRIPT`, `MOUNTED_CLONE_SCRIPT`;
+ *   mission-seed.test.ts, "fails closed ... deleting nothing").
+ * - "A goal box starts on `mission/<goalId>`": `seedGoalWorkspace` (`onGoalBranch`); mission-seed.test.ts and
+ *   mission-verify-merge-e2e.test.ts ("a box commit on the seeded mission/<goalId> branch ... lands").
  * Limitation: the staging repo is never garbage-collected (one per mission, under the state dir).
  */
 
@@ -54,17 +59,28 @@ const CLONE_SCRIPT = `${BUNDLE_TO_FILE}git clone -q -b main "$f" "$1"; git -C "$
 const MOUNTED_PROBE_YES = 'mounted';
 const MOUNTED_PROBE_SCRIPT = `if test -n "$GIT_DIR"; then echo ${MOUNTED_PROBE_YES}; fi`;
 /**
- * `git clean -fdx -e <marker>` (review 6 M3): untracked and ignored files left by a prior goal or by the
- * owner's own edits are wiped at every seed, so the next goal's `git add -A` never commits them. One code
- * goal runs per mission (extensions/mission-runner/src/act/bridge.ts), so nothing live is in the folder.
- * It runs before any planning turn, after which `mission-plan-guard.ts` preserves what planning leaves.
+ * The owner's folder is NEVER wiped (no `git clean`, no delete of a folder file). Every box over the same
+ * folder shares it, and files in it that the seed does not account for are live work (a done-but-unlanded
+ * goal's files) or the owner's own, so a folder with content beyond the marker `$1` is handled so:
+ * - empty remote: exit `FOLDER_NOT_EMPTY_EXIT` (`seed_folder_not_empty`);
+ * - remote main: the index is set to it WITHOUT touching the folder (`reset --mixed`), and only a folder
+ *   that then shows no change (it already equals the remote main) is kept; anything else is the same exit.
+ * On that exit the half-made git dir (`$GIT_DIR`, outside the folder, the mission's own scratch) is removed so
+ * a retry does not see a seeded repo. An empty folder takes the remote main with `reset --hard`.
+ * Pinned by mission-seed.test.ts ("fails closed ... deleting nothing").
  */
-const MOUNTED_INIT_SCRIPT =
-  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"; ' +
-  'git clean -q -fdx -e "$1"';
+const FOLDER_NOT_EMPTY_EXIT = 7;
+const FOLDER_HAS_CONTENT = 'test -n "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" -print -quit)"';
+const FOLDER_REFUSE = `rm -rf "\${GIT_DIR:?}"; exit ${FOLDER_NOT_EMPTY_EXIT}`;
+const MOUNTED_INIT_HEAD =
+  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"; ';
+const MOUNTED_INIT_SCRIPT = `${MOUNTED_INIT_HEAD}if ${FOLDER_HAS_CONTENT}; then ${FOLDER_REFUSE}; fi`;
 const MOUNTED_CLONE_SCRIPT =
   BUNDLE_TO_FILE +
-  `${MOUNTED_INIT_SCRIPT}; git fetch -q "$f" refs/heads/main; git reset -q --hard FETCH_HEAD`;
+  `${MOUNTED_INIT_HEAD}git fetch -q "$f" refs/heads/main; ` +
+  `if ${FOLDER_HAS_CONTENT}; then git reset -q --mixed FETCH_HEAD; ` +
+  `if [ -n "$(git status --porcelain --untracked-files=all)" ]; then ${FOLDER_REFUSE}; fi; ` +
+  'else git reset -q --hard FETCH_HEAD; fi';
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
 const README_SCRIPT = 'printf \'# %s\\n\\nCreated by an Ethos mission.\\n\' "$2" > "$1/README.md"';
@@ -145,6 +161,8 @@ export async function seedGoalWorkspace(
   o: { missionId: string; workspaceKey: string },
 ): Promise<SeedResult> {
   const failed = (why: string): SeedResult => ({ ok: false, error: `mission_seed_failed: ${why}` });
+  const FOLDER_NOT_EMPTY =
+    'seed_folder_not_empty: the workspace folder already holds files this goal did not start from, so nothing was changed; land or move them, or retry the earlier item first';
   const { missionId } = o;
   let manager: Awaited<ReturnType<MissionBoxes['managerFor']>>;
   try {
@@ -153,6 +171,10 @@ export async function seedGoalWorkspace(
     return failed('box_unavailable');
   }
   if (manager === null) return { ok: true };
+  const goalBranch = `mission/${o.workspaceKey.replace(/^goal:/, '')}`;
+  if (!o.workspaceKey.startsWith('goal:') || !isPlainBranchName(goalBranch)) {
+    return failed('branch_invalid');
+  }
   // Review 6 L1: mounted is a fact about THIS box (the docker provider sets GIT_DIR in the container env
   // only when it mounts the owner's folder), not about the current charter, which may have changed since.
   const probe = await inBox(d.boxes, ['sh', '-c', MOUNTED_PROBE_SCRIPT], {
@@ -180,6 +202,10 @@ export async function seedGoalWorkspace(
       name.code === 0 ? await cfg('user.email', `mission-${missionId}@ethos.invalid`) : name;
     return mail.code === 0;
   };
+  // The goal's own branch (G-MSN-VERIFY): created at the seed commit, so the coder's "commit on the current
+  // branch" lands on a branch `branchOfCommit` returns (never `main`). Only a fresh seed gets one.
+  const onGoalBranch = async (): Promise<boolean> =>
+    (await box(['git', '-C', MISSION_REPO_DIR, 'checkout', '-q', '-b', goalBranch])).code === 0;
   const present = await box(['test', '-d', mounted ? MISSION_GIT_DIR : `${MISSION_REPO_DIR}/.git`]);
   if (present.code === 0) return { ok: true };
 
@@ -200,6 +226,7 @@ export async function seedGoalWorkspace(
     const init = mounted
       ? await box(['sh', '-c', MOUNTED_INIT_SCRIPT, 'sh', MISSION_MARKER])
       : await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
+    if (init.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
     if (init.code !== 0) return failed('init_failed');
     if (!(await setIdentity())) return failed('identity_failed');
     // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
@@ -218,7 +245,8 @@ export async function seedGoalWorkspace(
       '-m',
       `mission ${missionId}: start`,
     ]);
-    return born.code === 0 ? { ok: true } : failed('initial_commit_failed');
+    if (born.code !== 0) return failed('initial_commit_failed');
+    return (await onGoalBranch()) ? { ok: true } : failed('branch_failed');
   }
   if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
   const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);
@@ -248,8 +276,10 @@ export async function seedGoalWorkspace(
         ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
       },
     );
+    if (cloned.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
     if (cloned.code !== 0) return failed('clone_failed');
-    return (await setIdentity()) ? { ok: true } : failed('identity_failed');
+    if (!(await setIdentity())) return failed('identity_failed');
+    return (await onGoalBranch()) ? { ok: true } : failed('branch_failed');
   } catch {
     return failed('bundle_failed');
   } finally {
