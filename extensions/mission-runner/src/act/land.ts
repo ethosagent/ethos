@@ -1,5 +1,6 @@
 import type { BacklogItem, Goal, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
+import { landStallFix } from '../tell/blocked';
 
 /** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
 const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
@@ -10,6 +11,11 @@ export interface LandPort {
   remoteOf(missionId: string): Promise<string | undefined>;
   /** True when `sha` is an ancestor of the remote's default branch (`onDefaultBranch`). */
   onDefault(missionId: string, remote: string, sha: string): Promise<boolean>;
+  /**
+   * True while YOLO is active for the mission (its mode AND the constitution's `missions.allowYolo`), read now.
+   * Absent, the lander cannot tell and never says `yolo_off`.
+   */
+  yoloOf?(missionId: string): Promise<boolean>;
   /** The local branch of the goal's box that points at `sha`, or undefined when there is none. */
   branchOf(missionId: string, goalId: string, sha: string): Promise<string | undefined>;
   /**
@@ -25,9 +31,24 @@ export interface LandPort {
   ): Promise<{ ok: true } | { ok: false; code: string; detail?: string }>;
 }
 
+/**
+ * Why a done item cannot land and only a person can end it. `needs_person_accept`: its goal is still in review.
+ * `yolo_off`: the gate refused the mission's own accept because YOLO is off now. `no_checked_commit`: the goal
+ * has no checked, verified commit at all.
+ */
+export const LAND_STALLS = ['needs_person_accept', 'yolo_off', 'no_checked_commit'] as const;
+export type LandStall = (typeof LAND_STALLS)[number];
+
+export interface LandResult {
+  ciNotGreen: boolean;
+  blocked?: { goalId: string; code: LandStall };
+}
+
 export interface MissionLanderDeps {
   view: Pick<MissionStoreNoUpdate, 'getMission' | 'listBacklog' | 'hasEvent'>;
-  goals: { get(id: string): Pick<Goal, 'verificationLevel' | 'verifiedSha'> | null };
+  goals: {
+    get(id: string): (Pick<Goal, 'verificationLevel' | 'verifiedSha'> & { status?: string }) | null;
+  };
   audit: Pick<MissionAudit, 'append'>;
   port: LandPort;
 }
@@ -58,12 +79,18 @@ export class MissionLander {
     this.#deps = deps;
   }
 
-  /** `ciNotGreen` is true when this tick's merge was refused for want of green CI (`BlockedTracker` counts it). */
-  async landVerified(mission: Pick<Mission, 'id' | 'level'>): Promise<{ ciNotGreen: boolean }> {
-    return { ciNotGreen: await this.#land(mission) };
+  /**
+   * `ciNotGreen` is true when this tick's merge was refused for want of green CI (`BlockedTracker` counts it).
+   * `blocked` names a stall that only a person can end (`LAND_STALLS`), which `BlockedTracker` shows as the
+   * `land_blocked` code with its fix.
+   */
+  async landVerified(mission: Pick<Mission, 'id' | 'level'>): Promise<LandResult> {
+    const out: LandResult = { ciNotGreen: false };
+    out.ciNotGreen = await this.#land(mission, out);
+    return out;
   }
 
-  async #land(mission: Pick<Mission, 'id' | 'level'>): Promise<boolean> {
+  async #land(mission: Pick<Mission, 'id' | 'level'>, out: LandResult): Promise<boolean> {
     const { view, goals, port } = this.#deps;
     if (mission.level < 2) return false;
     const items = view
@@ -83,23 +110,26 @@ export class MissionLander {
       const landable =
         goal?.verificationLevel === 'verified' || goal?.verificationLevel === 'human';
       if (!landable || !goal?.verifiedSha) {
-        this.#block(mission.id, item, goalId, 'no_checked_commit', goal?.verificationLevel);
+        const code = goal?.status === 'needs_review' ? 'needs_person_accept' : 'no_checked_commit';
+        this.#block(mission.id, item, goalId, code, out, goal?.verificationLevel);
         return false;
       }
       if (remote === undefined) {
-        this.#block(mission.id, item, goalId, 'no_git_grant');
+        this.#block(mission.id, item, goalId, 'no_git_grant', out);
         return false;
       }
       if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
       const branch = await port.branchOf(mission.id, goalId, goal.verifiedSha);
       if (branch === undefined) {
-        this.#block(mission.id, item, goalId, 'no_branch');
+        this.#block(mission.id, item, goalId, 'no_branch', out);
         return false;
       }
       const args = { remote, branch };
       const pushed = await port.call(mission.id, goalId, 'git_push', args);
       if (!pushed.ok) {
-        if (!IN_PROGRESS.has(pushed.code)) this.#block(mission.id, item, goalId, pushed.code);
+        if (!IN_PROGRESS.has(pushed.code)) {
+          this.#block(mission.id, item, goalId, pushed.code, out);
+        }
         return false;
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
@@ -107,13 +137,19 @@ export class MissionLander {
       // Another process's tick landed it (or is landing it) between our check and the call: not a block.
       if (IN_PROGRESS.has(merged.code)) return false;
       if (merged.code !== 'ci_not_green') {
-        this.#block(mission.id, item, goalId, merged.code);
+        // The gate refused a `human` goal (`landableAt`) and YOLO is off now: the mission's own accept no longer counts.
+        const yoloOff =
+          (merged.code === 'not_verified' || merged.code === 'verified_sha_mismatch') &&
+          goal.verificationLevel === 'human' &&
+          port.yoloOf !== undefined &&
+          !(await port.yoloOf(mission.id));
+        this.#block(mission.id, item, goalId, yoloOff ? 'yolo_off' : merged.code, out);
         return false;
       }
       // Pending or no CI yet is the normal wait: quiet, asked again next tick. Red is a failure the
       // owner can act on: one `fyi`, and it counts toward `ci_not_green_repeated`.
       if (merged.detail !== 'red') return false;
-      this.#block(mission.id, item, goalId, 'ci_red');
+      this.#block(mission.id, item, goalId, 'ci_red', out);
       return true;
     }
     return false;
@@ -125,14 +161,15 @@ export class MissionLander {
     item: BacklogItem,
     goalId: string,
     code: string,
+    out: LandResult,
     level?: string | null,
   ): void {
+    // A stall only a person can end is shown every tick as a blocked reason (`BlockedTracker`), not just once.
+    const stall = LAND_STALLS.find((s) => s === code);
+    if (stall !== undefined) out.blocked = { goalId, code: stall };
     const refId = `land:${goalId}:${code}`;
     if (this.#deps.view.hasEvent(missionId, 'fyi', refId)) return;
-    const reason =
-      code === 'no_checked_commit'
-        ? `The goal for "${item.title}" ${level === 'human' ? 'was accepted without a checked commit' : 'finished without a checked, verified commit'}, so its work cannot be merged and the items after it wait: retry the item.`
-        : undefined;
+    const reason = this.#reasonOf(code, item.title, goalId, level);
     this.#deps.audit.append({
       missionId,
       kind: 'fyi',
@@ -148,5 +185,24 @@ export class MissionLander {
         backlog_item_id: item.id,
       },
     });
+  }
+
+  /** The owner-facing reason of a stall, with the fix they can do (`landStallFix`); other codes carry none. */
+  #reasonOf(
+    code: string,
+    title: string,
+    goalId: string,
+    level?: string | null,
+  ): string | undefined {
+    switch (code) {
+      case 'needs_person_accept':
+        return `The goal for "${title}" is still in review and waits for a person, so its work cannot be merged and the items after it wait: ${landStallFix(code, goalId)}`;
+      case 'yolo_off':
+        return `The mission accepted the goal for "${title}" on its own while it was allowed to, but that permission is off now, so the merge was refused and the items after it wait: ${landStallFix(code, goalId)}`;
+      case 'no_checked_commit':
+        return `The goal for "${title}" ${level === 'human' ? 'was accepted without a checked commit' : 'finished without a checked, verified commit'}, so its work cannot be merged and the items after it wait: ${landStallFix(code, goalId)}`;
+      default:
+        return undefined;
+    }
   }
 }

@@ -1,6 +1,8 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
+import { autoLandable } from '@ethosagent/mission-runner';
 import type { PrMergeDeps } from '@ethosagent/tools-missions';
 import type { Goal, GoalStore, GoalVerificationStore, MissionAction } from '@ethosagent/types';
+import { reviewFactsOf, thresholdOf } from './mission-review-facts';
 import type { MaterializeResult } from './mission-verify-workspace';
 
 type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
@@ -23,15 +25,93 @@ function undoneMergeOf(a: LedgerRow): string | null {
 }
 
 /**
- * True when a person accepted (not `mission:*`) an attempt of `goalId` whose `verify_done` recorded `sha`.
- * Both reads are required; a store without them answers false (fail closed).
+ * The goal-store reads the landing gate makes. All are REQUIRED (`ComposeMissionsDeps.goalStore` makes them
+ * required), so the gate is never silently off: a store that lacks one does not compile; a test double that
+ * does is cast, and the checks below still fail closed on an absent attempt, lock or event.
  */
+export interface LandableReads {
+  get(id: string): (Pick<Goal, 'origin'> & Partial<Pick<Goal, 'acceptanceCriteria'>>) | null;
+  listReviews: GoalVerificationStore['listReviews'];
+  getEvents: GoalStore['getEvents'];
+  getAttempts: GoalStore['getAttempts'];
+  getLock: GoalVerificationStore['getLock'];
+}
+
+/** A store double that lacks a read the gate needs answers "not landable", never a throw. */
+const canRead = (s: Partial<LandableReads>): boolean =>
+  typeof s.listReviews === 'function' &&
+  typeof s.getEvents === 'function' &&
+  typeof s.getAttempts === 'function' &&
+  typeof s.get === 'function';
+
+/**
+ * The mission's own accept lands only while ALL of these hold (G-MSN-VERIFY, rule (a) to (d)):
+ * (a) YOLO is active NOW (`yoloNow`, read at the merge);
+ * (b) the accept row is `decidedBy === 'mission:auto'` and `via === 'mission_yolo'`, for attempt N;
+ * (c) attempt N's `verify_done` carries exactly `sha` and `sandboxed: true`;
+ * (d) the facts REBUILT from attempt N's stored verdict (`reviewFactsOf`, never what a runner passed) satisfy
+ *     `autoLandable`: no tamper flag, no weak spec, at least one check and every check passing, no failed rubric
+ *     item, no missing outcome, score at or over the lock's threshold. Only an unsettled rubric item is waived.
+ * Pinned by mission-human-accept-gate.test.ts.
+ */
+export function autoAcceptedAt(
+  s: LandableReads,
+  goalId: string,
+  sha: string,
+  yoloNow: boolean,
+): boolean {
+  if (!yoloNow || !canRead(s)) return false;
+  const goal = s.get(goalId);
+  if (goal === null) return false;
+  const events = s.getEvents(goalId);
+  const attempts = s.getAttempts(goalId);
+  return s
+    .listReviews(goalId)
+    .filter(
+      (r) =>
+        r.kind === 'accept' &&
+        r.decidedBy === 'mission:auto' &&
+        r.via === 'mission_yolo' &&
+        r.attemptN !== null,
+    )
+    .some((r) => {
+      const done = events
+        .filter((e) => e.eventType === 'verify_done' && e.payload.attemptN === r.attemptN)
+        .at(-1);
+      if (done?.payload.sha !== sha || done.payload.sandboxed !== true) return false;
+      const verdict = attempts.find((a) => a.n === r.attemptN)?.verdict;
+      if (!verdict) return false;
+      const reason = done.payload.reason;
+      return autoLandable(
+        reviewFactsOf(verdict, {
+          threshold: thresholdOf(goal, s.getLock?.(goalId)),
+          ...(typeof reason === 'string' ? { reason } : {}),
+        }),
+      );
+    });
+}
+
+/**
+ * The ONE predicate for "this `human`-level goal may land at `sha`": a person accepted the attempt checked at
+ * `sha`, or the mission accepted it under the full YOLO rule (`autoAcceptedAt`). Used by the merge gate
+ * (`defaultVerificationOf`) and the version verifier (`createVersionVerifier`), so they cannot disagree.
+ */
+export function landableAt(
+  s: LandableReads,
+  goalId: string,
+  sha: string,
+  yoloNow: boolean,
+): boolean {
+  if (!canRead(s)) return false;
+  return humanAcceptedAt(s, goalId, sha) || autoAcceptedAt(s, goalId, sha, yoloNow);
+}
+
+/** True when a person accepted (not `mission:*`) an attempt of `goalId` whose `verify_done` recorded `sha`. */
 function humanAcceptedAt(
-  s: { listReviews?: GoalVerificationStore['listReviews']; getEvents?: GoalStore['getEvents'] },
+  s: Pick<LandableReads, 'listReviews' | 'getEvents'>,
   goalId: string,
   sha: string,
 ): boolean {
-  if (s.listReviews === undefined || s.getEvents === undefined) return false;
   const attempts = new Set(
     s
       .getEvents(goalId)
@@ -62,24 +142,25 @@ function humanAcceptedAt(
  *
  * Also `verified` at `sha`: a completed goal of the mission at level `human` with `verifiedSha === sha`, that a
  * PERSON accepted (a `goal_reviews` accept row whose `decided_by` does not start with `mission:`) for an attempt
- * whose `verify_done` event recorded exactly `sha` (`humanAcceptedAt`). A store that cannot list reviews or
- * events never satisfies it. Pinned by `mission-human-accept-gate.test.ts`.
+ * whose `verify_done` event recorded exactly `sha` (`humanAcceptedAt`), OR the mission itself accepted under
+ * YOLO (`autoAcceptedAt`: YOLO active at this merge via `yoloOf`, `mission:auto` via `mission_yolo`, a sandboxed
+ * attempt whose rebuilt facts pass `autoLandable`). Both are `landableAt`. No `yoloOf` means YOLO is off. A store
+ * that cannot list reviews, events or attempts never satisfies it. Pinned by `mission-human-accept-gate.test.ts`.
  */
 export function defaultVerificationOf(
-  goals: {
-    get(id: string): Pick<Goal, 'origin'> | null;
+  goals: LandableReads & {
     list(opts?: {
       status?: Goal['status'];
     }): Array<Pick<Goal, 'id' | 'origin' | 'verificationLevel' | 'verifiedSha'>>;
-    listReviews?: GoalVerificationStore['listReviews'];
-    getEvents?: GoalStore['getEvents'];
   },
   actionsOf: (missionId: string) => readonly LedgerRow[] | Promise<readonly LedgerRow[]> = () => [],
+  yoloOf: (missionId: string) => boolean | Promise<boolean> = () => false,
 ): PrMergeDeps['verificationOf'] {
   return async ({ missionId, goalId, sha }) => {
     const origin = `mission:${missionId}`;
     if (sha === undefined || goals.get(goalId)?.origin !== origin) return null;
     if ((await actionsOf(missionId)).some((a) => undoneMergeOf(a) === sha)) return null;
+    const yoloNow = (await yoloOf(missionId)) === true;
     const hit = goals
       .list({ status: 'completed' })
       .some(
@@ -87,7 +168,7 @@ export function defaultVerificationOf(
           g.origin === origin &&
           g.verifiedSha === sha &&
           (g.verificationLevel === 'verified' ||
-            (g.verificationLevel === 'human' && humanAcceptedAt(goals, g.id, sha))),
+            (g.verificationLevel === 'human' && landableAt(goals, g.id, sha, yoloNow))),
       );
     return hit ? { level: 'verified', sha } : null;
   };
@@ -239,7 +320,8 @@ export function withMissionWorkspace(
         if (r === null) return result;
         // Every decision records the commit its checks ran on (`verify_done.sha`); only a converged
         // `verified` result is also stamped as the goal's verifiedSha.
-        const checked = { ...result, checkedSha: r.sha };
+        // Read while the goal is still live: `sandboxed` is false once `holding` releases it.
+        const checked = { ...result, checkedSha: r.sha, checkedSandboxed: ws.sandboxed(i.goal) };
         return result.decision === 'converged' && result.level === 'verified'
           ? { ...checked, verifiedSha: r.sha }
           : checked;

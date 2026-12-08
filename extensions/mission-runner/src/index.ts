@@ -84,8 +84,10 @@ export {
   reviewDemo,
 } from './act/demo';
 export {
+  autoLandable,
   type GoalApprovalPort,
   type GoalReviewFacts,
+  type GoalReviewVerdictFacts,
   MissionGoalApprover,
   type MissionGoalApproverDeps,
 } from './act/goal-approval';
@@ -419,3 +421,4 @@ export {
   MissionAutoDecider,
   type MissionAutoDeciderDeps,
 } from './yolo';
+export { yoloActive } from './yolo-active';

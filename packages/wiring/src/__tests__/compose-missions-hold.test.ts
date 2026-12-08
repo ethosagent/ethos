@@ -13,6 +13,10 @@ function rig(goals: Goal[]) {
       create: (i) => ({ id: `goal-${i.title}` }),
       get: () => null,
       list: (o) => goals.filter((g) => o?.status === undefined || g.status === o.status),
+      getEvents: () => [],
+      listReviews: () => [],
+      getAttempts: () => [],
+      getLock: () => null,
     },
     goalHold: {
       hold: (id, reason) => {

@@ -138,6 +138,37 @@ describe('blocked events: one case per code', () => {
     ]);
   });
 
+  it.each([
+    ['needs_person_accept', /still in review/, 'ethos goals review g_7 accept', 'Goals page'],
+    ['yolo_off', /permission is off/, 'allowYolo', 'allowYolo'],
+    [
+      'no_checked_commit',
+      /without a checked, verified commit/,
+      'mission/g_7',
+      'ethos goals review',
+    ],
+  ] as const)(
+    'land_blocked (%s): shown at once, with its fix, ended when it clears',
+    (code, say, fix, more) => {
+      const r = rig();
+      withItem(r);
+      r.observe({ land: { ciNotGreen: false, blocked: { goalId: 'g_7', code } } });
+      const open = r.opened();
+      expect(open.map((x) => x.p.code)).toEqual(['land_blocked']);
+      expect(String(open[0]?.p.sentence)).toMatch(say);
+      expect(String(open[0]?.p.sentence)).toContain('g_7');
+      expect(String(open[0]?.p.fix)).toContain(fix);
+      expect(String(open[0]?.p.fix)).toContain(more);
+      // `retryFailedItem` refuses a done item: that fix is never offered.
+      expect(String(open[0]?.p.fix)).not.toMatch(/retry/);
+      r.observe({ land: { ciNotGreen: false } });
+      expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+        ['land_blocked', false],
+        ['land_blocked', true],
+      ]);
+    },
+  );
+
   it('ci_not_green_repeated: only on the third tick in a row', () => {
     const r = rig();
     withItem(r);

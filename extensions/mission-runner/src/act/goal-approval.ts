@@ -28,28 +28,57 @@ export interface GoalApprovalPort {
 }
 
 /**
- * What a review decision reads. `passed`, `failed` and `unverified` count the last verdict's criteria:
- * `failed` is a check that did not pass or a criterion judged `fail`; `unverified` is one judged
- * `unverifiable` or `contested` or settled by a person (neither a failure nor a pass); `passed` is the rest
- * that passed. Counted by `reviewOf` (packages/wiring `mission-goal-approval.ts`).
+ * What a review decision reads, rebuilt from the stored attempt row (`reviewFactsOf`, packages/wiring
+ * `mission-review-facts.ts`, the one builder the merge gate shares). A CHECK is `pass`, `fail` or
+ * `unverifiable` (a contested or unverifiable check is neither a pass nor a failure); a RUBRIC item is `pass`,
+ * `fail` or unsettled (`contested`, `unverifiable`).
  */
+export interface GoalReviewVerdictFacts {
+  score: number;
+  /** The converge threshold the verifier judged against (the lock's, else the goal's own spec). */
+  threshold: number;
+  /** The verdict's flags, raw. */
+  flags: string[];
+  /** A tamper flag is among `flags` (`TAMPER_FLAGS`, extensions/goal-verifier/src/verdict.ts). */
+  tampered: boolean;
+  /** Checks whose lock strength is `strong`. */
+  strongChecks: number;
+  checks: number;
+  checksPassed: number;
+  checksFailed: number;
+  /** At least one check and every one of them passed. */
+  checksAllPass: boolean;
+  rubricFail: number;
+  /** Rubric items judged `contested` or `unverifiable`: the only thing a YOLO accept waives. */
+  rubricUnsettled: number;
+  /** The attempt's review reason names a missing outcome: never waived. */
+  missingOutcome: boolean;
+}
+
 export interface GoalReviewFacts {
   reason: string;
-  verdict?: {
-    score: number;
-    /** The converge threshold the verifier judged against (the lock's, else the goal's own spec). */
-    threshold: number;
-    passed: number;
-    failed: number;
-    unverified: number;
-  };
+  verdict?: GoalReviewVerdictFacts;
   attemptsUsed?: number;
   maxAttempts?: number;
 }
 
-/** A review passes when the score meets the threshold, no criterion failed, and at least one criterion passed. */
-export function reviewPasses(v: NonNullable<GoalReviewFacts['verdict']>): boolean {
-  return v.failed === 0 && v.passed > 0 && v.score >= v.threshold;
+/**
+ * The one rule for a YOLO accept that may also LAND (G-MSN-VERIFY): no tamper flag, no `weak_spec` (flag or no
+ * strong check), at least one check and every check passing, no failed rubric item, no missing outcome, and a
+ * score at or over the threshold. The only thing waived is an unsettled (contested or unverifiable) rubric item.
+ * Used by `MissionGoalApprover` (decide) and by `landableAt` (the merge gate, packages/wiring), so the two cannot
+ * disagree. Pinned by goal-approval-yolo.test.ts and mission-human-accept-gate.test.ts.
+ */
+export function autoLandable(v: GoalReviewVerdictFacts): boolean {
+  return (
+    !v.tampered &&
+    !v.flags.includes('weak_spec') &&
+    v.strongChecks > 0 &&
+    v.checksAllPass &&
+    v.rubricFail === 0 &&
+    !v.missingOutcome &&
+    v.score >= v.threshold
+  );
 }
 
 /** A goal waiting for a person's review, as the tracker shows it (`goal_needs_review`). */
@@ -78,8 +107,10 @@ export interface MissionGoalApproverDeps {
  * A goal in `needs_review` (`port.reviewOf`): a standard mission only reports it (one `fyi`
  * `goal_needs_review` per goal and reason, which opens the blocked code). A YOLO mission decides it from
  * the last verdict through `port.decideReview` (the review service, no second writer of goal status):
- * a pass (`reviewPasses`) is accepted, a non-pass with attempts left is retried, a non-pass with none left
- * is rejected, and one `decision` event (tool `goal_review`) records it. At most one decision per goal and
+ * a landable attempt (`autoLandable`) is accepted, a non-landable one with attempts left is retried, and a
+ * non-landable one with none left gets NO decision (the goal stays in `needs_review` with its `goal_needs_review`
+ * fyi and blocked code, so a person can accept it; never an auto-reject). One `decision` event (tool
+ * `goal_review`) records an accept or a retry. At most one decision per goal and
  * attempt: its `refId` is `goal-review:<goal>:<attempts used>`, checked with `view.hasEvent` before
  * deciding. A refused decision, or a review with no verdict facts, falls back to the report above.
  * Pinned by "YOLO decides a goal in needs_review" in goal-approval-yolo.test.ts. These decision events
@@ -207,14 +238,16 @@ export class MissionGoalApprover {
     if (!port.decideReview || attemptsUsed === undefined || maxAttempts === undefined) return false;
     const refId = `goal-review:${goalId}:${attemptsUsed}`;
     if (view.hasEvent(missionId, 'decision', refId)) return true;
-    const pass = verdict !== undefined && reviewPasses(verdict);
-    const kind = pass ? 'accept' : attemptsUsed < maxAttempts ? 'retry' : 'reject';
+    const pass = verdict !== undefined && autoLandable(verdict);
+    // Not landable with no attempt left: NO decision (never an auto-reject): the review stays for a person.
+    if (!pass && attemptsUsed >= maxAttempts) return false;
+    const kind = pass ? 'accept' : 'retry';
     const reason = asked.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
     const judged =
       verdict === undefined
         ? 'no verdict'
-        : `score ${verdict.score} against threshold ${verdict.threshold} (${verdict.passed} passed, ${verdict.failed} failed, ${verdict.unverified} unverified)`;
-    const reasoning = `${kind === 'accept' ? 'accepted' : kind === 'retry' ? 'retried' : 'rejected'} the review of goal ${goalId} (${reason}): ${judged}, attempt ${attemptsUsed} of ${maxAttempts}, because the mission is YOLO`;
+        : `score ${verdict.score} against threshold ${verdict.threshold} (${verdict.checksPassed} of ${verdict.checks} checks passed, ${verdict.checksFailed} failed, ${verdict.rubricUnsettled} rubric items unsettled)`;
+    const reasoning = `${kind === 'accept' ? 'accepted' : 'retried'} the review of goal ${goalId} (${reason}): ${judged}, attempt ${attemptsUsed} of ${maxAttempts}, because the mission is YOLO`;
     const done = await port.decideReview(goalId, kind, reasoning);
     if (!done.ok) return false;
     audit.append({

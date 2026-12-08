@@ -5,6 +5,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
+import type { LandStall } from '../act/land';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
@@ -24,6 +25,7 @@ export const BLOCKED_CODES = [
   'all_items_parked',
   'item_failed',
   'ci_not_green_repeated',
+  'land_blocked',
   'verifier_unverifiable',
   'goal_awaiting_approval',
   'goal_no_checks',
@@ -39,11 +41,28 @@ export interface BlockedReason {
   fix: string;
 }
 
-/** The item `item_failed` names: its id, title and how many goal runs it has failed. */
+/** The item `item_failed` names: its id, title, how many goal runs it has failed and the last goal's error text, if any. */
 export interface FailedItem {
   id: string;
   title: string;
   times: number;
+  error?: string;
+}
+
+/**
+ * The fix for a stall only a person can end (`land_blocked`; the `fyi` reason of `MissionLander` repeats it).
+ * Each names a command or a place the owner can actually use: `retryFailedItem` refuses a done item, so a
+ * retry is never offered here. Pinned by mission-blocked.test.ts and mission-land.test.ts.
+ */
+export function landStallFix(code: LandStall, goalId: string): string {
+  switch (code) {
+    case 'needs_person_accept':
+      return `accept it in the goal's review on the Goals page of the web app, or run \`ethos goals review ${goalId} accept\`.`;
+    case 'yolo_off':
+      return 'allow it again with `ethos missions settings set allowYolo true` (the mission must still be set to decide for itself) so its own accept counts again.';
+    case 'no_checked_commit':
+      return `read what happened with \`ethos goals review ${goalId}\`; the mission cannot merge this work, so merge it by hand from the branch \`mission/${goalId}\`.`;
+  }
 }
 
 /**
@@ -92,6 +111,14 @@ export function blockedCopy(
       };
     case 'item_failed': {
       const ref = item?.id ?? '<item id>';
+      // The goal never started: its workspace folder held files it did not start from (`seedGoalWorkspace`).
+      // Nothing was changed, so the fix is the owner's: clear the folder, then retry.
+      if (item?.error?.includes('seed_folder_not_empty')) {
+        return {
+          sentence: `${item.title} could not start ${item.times} times: its workspace folder already holds files the goal did not start from, so nothing was changed.`,
+          fix: `Commit, move or remove those files in the workspace folder, then run \`ethos missions idea ${id} ${ref} retry\`.`,
+        };
+      }
       return {
         sentence:
           item === undefined
@@ -106,6 +133,19 @@ export function blockedCopy(
           'The checks on the repository have failed three times in a row, so nothing is merged.',
         fix: `Open the failing check on the repository and fix it, then run \`ethos missions show ${id}\` to watch the next merge.`,
       };
+    case 'land_blocked': {
+      // `detail` is `<stall code>\n<goal id>` (`BlockedTracker`).
+      const [stall = 'no_checked_commit', goal = '<goal id>'] = (detail ?? '').split('\n');
+      const known: LandStall =
+        stall === 'needs_person_accept' || stall === 'yolo_off' ? stall : 'no_checked_commit';
+      const sentence = {
+        needs_person_accept: `Goal ${goal} is still in review, so its work cannot be merged and the items after it wait.`,
+        yolo_off: `The mission accepted goal ${goal} on its own while it was allowed to, but that permission is off now, so its work cannot be merged and the items after it wait.`,
+        no_checked_commit: `Goal ${goal} finished without a checked, verified commit, so its work cannot be merged and the items after it wait.`,
+      }[known];
+      const fix = landStallFix(known, goal);
+      return { sentence, fix: `${fix.charAt(0).toUpperCase()}${fix.slice(1)}` };
+    }
     case 'verifier_unverifiable':
       return {
         sentence: 'The finished version cannot be proven to work.',
@@ -284,6 +324,23 @@ export function clearBlocked(
   return true;
 }
 
+/** The `error` text on the newest `goal_ended` event of `itemId` (`createOnGoalEnded` writes it for a seed failure), else undefined. */
+function lastGoalError(events: readonly MissionEvent[], itemId: string): string | undefined {
+  for (const e of [...events].reverse()) {
+    if (e.kind !== 'goal') continue;
+    try {
+      const p: unknown = JSON.parse(e.payloadJson);
+      if (p === null || typeof p !== 'object' || Array.isArray(p)) continue;
+      const rec = p as Record<string, unknown>;
+      if (rec.code !== 'goal_ended' || rec.item_id !== itemId) continue;
+      return typeof rec.error === 'string' ? rec.error : undefined;
+    } catch {
+      continue; // An unreadable payload is not this item's error.
+    }
+  }
+  return undefined;
+}
+
 /** What one tick learned. A field that is absent was not checked this tick: its code is left alone. */
 export interface BlockedFacts {
   /** `achieveIfDone`'s answer; `blocked` is its refusal code, absent when nothing refused. */
@@ -304,8 +361,11 @@ export interface BlockedFacts {
    * `{}` is a tick that started goals or had none refused, which ends it. Absent: not checked.
    */
   budget?: { refused?: NonNullable<ActBridgeResult['budgetRefused']> };
-  /** Whether the merge asked CI and CI was not green. */
-  land?: { ciNotGreen: boolean };
+  /**
+   * Whether the merge asked CI and CI was not green, and `blocked`: a done item that only a person can land
+   * (`land_blocked`; `MissionLander`'s `LAND_STALLS`).
+   */
+  land?: { ciNotGreen: boolean; blocked?: { goalId: string; code: LandStall } };
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
   failed?: string;
 }
@@ -395,7 +455,10 @@ export class BlockedTracker {
     }
     const refused = facts.budget?.refused;
     if (facts.budget !== undefined) checks.push(['goal_budget_refused', refused !== undefined]);
-    if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
+    if (facts.land !== undefined) {
+      checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
+      checks.push(['land_blocked', facts.land.blocked !== undefined]);
+    }
     checks.push(['tick_failed', facts.failed !== undefined]);
     for (const [code, holds] of checks) {
       // `refused` opens the posture reason; a tick that got this far acted, so it ends it.
@@ -407,13 +470,15 @@ export class BlockedTracker {
           code === 'item_failed' ? stuck : undefined,
           code === 'tick_failed'
             ? facts.failed
-            : facts.goal?.review && code === 'goal_needs_review'
-              ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
-              : refused && code === 'goal_budget_refused'
-                ? [refused.code, refused.usd, refused.capUsd, refused.usedUsd, perDay ?? ''].join(
-                    '\n',
-                  )
-                : undefined,
+            : facts.land?.blocked && code === 'land_blocked'
+              ? `${facts.land.blocked.code}\n${facts.land.blocked.goalId}`
+              : facts.goal?.review && code === 'goal_needs_review'
+                ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
+                : refused && code === 'goal_budget_refused'
+                  ? [refused.code, refused.usd, refused.capUsd, refused.usedUsd, perDay ?? ''].join(
+                      '\n',
+                    )
+                  : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }
@@ -431,7 +496,13 @@ export class BlockedTracker {
     for (const item of store.listBacklog(missionId, 'failed')) {
       const { auto, total } = retryCounts(events, item.id);
       if (item.versionId === current.versionId && auto >= AUTO_RETRIES) {
-        return { id: item.id, title: item.title, times: total + 1 };
+        const error = lastGoalError(events, item.id);
+        return {
+          id: item.id,
+          title: item.title,
+          times: total + 1,
+          ...(error === undefined ? {} : { error }),
+        };
       }
     }
     return undefined;

@@ -10,14 +10,21 @@ export interface VersionVerifierDeps {
   gitExec: GitExec | undefined;
   /** The mission's granted git remote (`MissionActRuntime.gitRemoteOf`). */
   remoteOf(missionId: string): Promise<string | undefined>;
+  /**
+   * `landableAt` for this goal and sha, with YOLO read now (`compose-missions-think.ts`): the merge gate's own
+   * predicate. Absent, a `human`-level goal never counts.
+   */
+  landable?(i: { missionId: string; goalId: string; sha: string }): boolean | Promise<boolean>;
 }
 
 /**
  * The `VersionVerifierPort` behind `MissionVersions.achieve` (owner decision 3: aggregate). A version
  * passes only when it has plan items and EVERY plan item of it is `done`, its goal is `verified`
- * (`verificationLevel`, with a `verifiedSha`: the sandboxed verifier's stamp, G-MSN-VERIFY) and that
- * commit has LANDED: at level 2 and up it is an ancestor of the default branch of the granted bare
- * repo (`onDefaultBranch`); at level 1 the goal has a `done` `pr_open` ledger row. A rejected, failed
+ * (`verificationLevel`, with a `verifiedSha`: the sandboxed verifier's stamp, G-MSN-VERIFY), or is `human`
+ * and `landable` at that sha (`landableAt`), and that commit has LANDED: at level 2 and up it is an
+ * ancestor of the default branch of the granted bare repo (`onDefaultBranch`); at level 1 the goal has a
+ * `done` `pr_open` ledger row. The level is `verified` only when every goal is; a version that leans on a
+ * `human` goal is `human`, which `MissionVersions.achieve` does not accept. A rejected, failed
  * or parked plan item, or a mission below level 1, never passes. Enforcer of "achieved only when
  * verified and merged"; pinned by `mission-version-verifier.test.ts`.
  * LIMITATION: the verifier does not re-run the suites on the merged head, so a merge that is clean
@@ -34,10 +41,21 @@ export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifie
         .filter((i) => i.sourceKind === 'plan' && i.versionId === versionId);
       if (items.length === 0) return no;
       const remote = mission.level >= 2 ? await deps.remoteOf(missionId) : undefined;
+      let allVerified = true;
       for (const item of items) {
         if (item.state !== 'done' || item.goalId === null) return no;
         const goal = deps.goals.get(item.goalId);
-        if (goal?.verificationLevel !== 'verified' || !goal.verifiedSha) return no;
+        if (!goal?.verifiedSha) return no;
+        if (goal.verificationLevel !== 'verified') {
+          // A `human` goal counts only through `landableAt` at its own sha (a person's accept, or the
+          // mission's YOLO accept under the full rule); the version is then `human`, not `verified`.
+          const ok =
+            goal.verificationLevel === 'human' &&
+            (await deps.landable?.({ missionId, goalId: item.goalId, sha: goal.verifiedSha })) ===
+              true;
+          if (!ok) return no;
+          allVerified = false;
+        }
         if (mission.level >= 2) {
           if (deps.gitExec === undefined || remote === undefined) return no;
           if (!(await onDefaultBranch(deps.gitExec, missionId, remote, goal.verifiedSha)))
@@ -50,7 +68,7 @@ export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifie
           if (!opened) return no;
         }
       }
-      return { passed: true, level: 'verified' };
+      return { passed: true, level: allVerified ? 'verified' : 'human' };
     },
   };
 }

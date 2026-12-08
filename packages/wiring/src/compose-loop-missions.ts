@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { resolveSandbox, type SandboxConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
-import { UnresolvedSessionError } from '@ethosagent/mission-runner';
+import { UnresolvedSessionError, yoloActive } from '@ethosagent/mission-runner';
 import {
   createDeployTool,
   createGitMergeTool,
@@ -32,6 +32,7 @@ import {
   type ComposeMissionsDeps,
   composeMissions,
   type MissionsRuntime,
+  readMissionsConstitution,
 } from './compose-missions';
 import { type MissionContained, UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
 import type { MissionGoalHoldPort } from './compose-missions-hold';
@@ -182,12 +183,9 @@ export function composeLoopMissions(
             {
               get: (id) => base.goalStore.get(id),
               latestDraft: (id) => base.goalStore.latestDraft?.(id) ?? null,
-              getEvents: (id) => base.goalStore.getEvents?.(id) ?? [],
-              // Absent, `reviewOf` gives only the reason and a YOLO mission decides nothing.
-              ...(base.goalStore.getAttempts
-                ? { getAttempts: (id: string) => base.goalStore.getAttempts?.(id) ?? [] }
-                : {}),
-              getLock: (id) => base.goalStore.getLock?.(id) ?? null,
+              getEvents: (id) => base.goalStore.getEvents(id),
+              getAttempts: (id) => base.goalStore.getAttempts(id),
+              getLock: (id) => base.goalStore.getLock(id),
             },
             host.act.goalReview,
           ),
@@ -311,8 +309,17 @@ function missionTools(
   // The goal's level and the commit it was verified at; both merge tools refuse any other head.
   const verificationOf: NonNullable<MissionHostPorts['verificationOf']> =
     ports?.verificationOf ??
-    defaultVerificationOf(base.goalStore, async (id) =>
-      (await runtime.open()).view.listActions(id),
+    defaultVerificationOf(
+      base.goalStore,
+      async (id) => (await runtime.open()).view.listActions(id),
+      // YOLO as it is at THIS merge, not at the decision: the mission's mode AND `missions.allowYolo`, read fresh.
+      async (id) => {
+        const mission = (await runtime.open()).view.getMission(id);
+        return (
+          mission !== null &&
+          yoloActive(mission.mode, await readMissionsConstitution(base.storage, base.dataDir))
+        );
+      },
     );
   const deployLedger = {
     run: (...a: Parameters<typeof runtime.act.ledger.run>) => runtime.act.ledger.run(...a),

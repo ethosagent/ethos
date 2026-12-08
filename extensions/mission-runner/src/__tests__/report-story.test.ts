@@ -171,12 +171,16 @@ describe('report facts: blocked, failures and version moves', () => {
       fyi('2026-12-08T05:05:00.000Z', {
         code: 'land_blocked',
         title: 'Could not land Add login',
-        reason: 'It was accepted without a checked commit: retry the item',
+        reason_code: 'needs_person_accept',
+        reason:
+          "The goal is still in review: accept it in the goal's review on the Goals page of the web app, or run `ethos goals review g1 accept`",
       }),
     ]);
+    // Each stall names the fix the owner can do; a done item cannot be retried, so none says so.
     expect(why.observations.join(' ')).toContain(
-      'Could not land Add login: It was accepted without a checked commit: retry the item.',
+      "Could not land Add login: The goal is still in review: accept it in the goal's review on the Goals page of the web app, or run `ethos goals review g1 accept`.",
     );
+    expect(why.observations.join(' ')).not.toContain('retry the item');
     expect(f.observations.join(' ')).toMatch(/spend of \$2.*refused/);
     expect(f.versions).toEqual(['v0 done']);
   });

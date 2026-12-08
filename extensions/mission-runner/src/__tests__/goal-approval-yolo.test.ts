@@ -5,7 +5,7 @@
 
 import type { Constitution } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { type GoalApprovalPort, MissionGoalApprover } from '../act/goal-approval';
+import { autoLandable, type GoalApprovalPort, MissionGoalApprover } from '../act/goal-approval';
 import type { MissionAudit } from '../tell/audit';
 
 const OPEN = { missions: { allowYolo: true } } as unknown as Constitution;
@@ -212,31 +212,49 @@ describe('MissionGoalApprover.approveParked', () => {
 // service's (`GoalReviewService.decideReview`), reached through `port.decideReview`.
 describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
   const NOT_PARKED = { g1: { ok: false, code: 'not_parked' } } as const;
+  // The default is a landable verdict: every check passed, one strong, nothing tampered, score over the threshold.
   const review = (
     o: {
       score?: number;
-      failed?: number;
-      passed?: number;
-      unverified?: number;
+      flags?: readonly string[];
+      tampered?: boolean;
+      strongChecks?: number;
+      checks?: number;
+      checksPassed?: number;
+      checksFailed?: number;
+      rubricFail?: number;
+      rubricUnsettled?: number;
+      missingOutcome?: boolean;
       used?: number;
       max?: number;
       reason?: string;
     } = {},
-  ) => ({
-    reason: o.reason ?? 'test_infra_changed: package.json changed',
-    verdict: {
-      score: o.score ?? 1,
-      threshold: 0.8,
-      passed: o.passed ?? 2,
-      failed: o.failed ?? 0,
-      unverified: o.unverified ?? 0,
-    },
-    attemptsUsed: o.used ?? 1,
-    maxAttempts: o.max ?? 3,
-  });
+  ) => {
+    const checks = o.checks ?? 2;
+    const checksPassed = o.checksPassed ?? checks;
+    return {
+      reason: o.reason ?? 'contested rubric item r1',
+      verdict: {
+        score: o.score ?? 1,
+        threshold: 0.8,
+        flags: [...(o.flags ?? [])],
+        tampered: o.tampered ?? false,
+        strongChecks: o.strongChecks ?? 1,
+        checks,
+        checksPassed,
+        checksFailed: o.checksFailed ?? 0,
+        checksAllPass: checks > 0 && checksPassed === checks,
+        rubricFail: o.rubricFail ?? 0,
+        rubricUnsettled: o.rubricUnsettled ?? 0,
+        missingOutcome: o.missingOutcome ?? false,
+      },
+      attemptsUsed: o.used ?? 1,
+      maxAttempts: o.max ?? 3,
+    };
+  };
 
-  it('a passing verdict is auto-accepted through the review service, with a decision event', async () => {
-    const r = rig({ results: NOT_PARKED, reviewOf: () => review() });
+  it('an attempt with every check passing and one contested rubric item is auto-accepted, with a decision event', async () => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ rubricUnsettled: 1 }) });
     const out = await r.run();
     expect(r.decided).toEqual([{ goalId: 'g1', kind: 'accept', note: expect.any(String) }]);
     expect(r.decisions).toHaveLength(1);
@@ -248,46 +266,69 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
       target: 'g1',
       alternatives: ['leave the goal for the owner to review'],
     });
-    expect(String(r.decisions[0]?.reasoning)).toContain('test_infra_changed');
-    expect(String(r.decisions[0]?.reasoning)).toContain('1');
+    expect(String(r.decisions[0]?.reasoning)).toContain('contested rubric item r1');
     // Decided: nothing waits for the owner, so no blocked code and no fyi.
     expect(out.review).toBeUndefined();
     expect(r.events).toEqual([]);
   });
 
-  it('a score-0 verdict with attempts left is auto-retried', async () => {
+  it('an attempt that tripped a tamper flag is NOT accepted even when every check passed', async () => {
     const r = rig({
       results: NOT_PARKED,
-      reviewOf: () => review({ score: 0, failed: 1, passed: 0, used: 1, max: 3 }),
+      reviewOf: () =>
+        review({ flags: ['test_infra_changed'], tampered: true, reason: 'test_infra_changed: x' }),
+    });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
+  });
+
+  it('a non-landable attempt with attempts left is auto-retried', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ score: 0, checksFailed: 1, checksPassed: 0, used: 1, max: 3 }),
     });
     await r.run();
     expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
     expect(r.decisions[0]).toMatchObject({ tool: 'goal_review', target: 'g1' });
-    expect(String(r.decisions[0]?.reasoning)).toContain('0');
   });
 
-  it('a score-0 verdict with no attempts left is auto-rejected', async () => {
+  it('a non-landable attempt with no attempts left makes NO decision and leaves the review for a person', async () => {
     const r = rig({
       results: NOT_PARKED,
-      reviewOf: () => review({ score: 0, failed: 1, passed: 0, used: 3, max: 3 }),
+      reviewOf: () =>
+        review({
+          tampered: true,
+          flags: ['lock_violation'],
+          reason: 'lock_violation: a',
+          used: 3,
+          max: 3,
+        }),
     });
-    await r.run();
-    expect(r.decided.map((d) => d.kind)).toEqual(['reject']);
-    expect(r.decisions).toHaveLength(1);
+    const out = await r.run();
+    expect(r.decided).toEqual([]);
+    expect(r.decisions).toEqual([]);
+    expect(out.review).toMatchObject({ goalId: 'g1', reason: 'lock_violation: a' });
+    expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
   });
 
-  it('a failing criterion, a score under the threshold, or nothing passed is not a pass', async () => {
-    for (const o of [{ failed: 1 }, { score: 0.5 }, { passed: 0, unverified: 2 }] as const) {
-      const r = rig({ results: NOT_PARKED, reviewOf: () => review(o) });
-      await r.run();
-      expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
-    }
+  it.each([
+    ['a failing check', { checksFailed: 1, checksPassed: 1 }],
+    ['an unverifiable check', { checksPassed: 1 }],
+    ['no check at all', { checks: 0 }],
+    ['a weak spec flag', { flags: ['weak_spec'] }],
+    ['no strong check', { strongChecks: 0 }],
+    ['a failed rubric item', { rubricFail: 1 }],
+    ['a missing outcome', { missingOutcome: true, rubricUnsettled: 1 }],
+    ['a score under the threshold', { score: 0.5 }],
+  ] as const)('%s is not landable: retried, never accepted', async (_name, o) => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review(o) });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
   });
 
-  it('an unverified criterion is neither a failure nor a pass', async () => {
-    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ unverified: 1 }) });
-    await r.run();
-    expect(r.decided.map((d) => d.kind)).toEqual(['accept']);
+  it('autoLandable is the one predicate: it waives only an unsettled rubric item', () => {
+    expect(autoLandable(review({ rubricUnsettled: 2 }).verdict)).toBe(true);
+    expect(autoLandable(review({ tampered: true }).verdict)).toBe(false);
   });
 
   it('a standard mission is untouched: the blocked code opens, no decision', async () => {
@@ -301,7 +342,7 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
   });
 
   it('a second tick on the same attempt makes no second decision', async () => {
-    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ score: 0, failed: 1 }) });
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ score: 0, checksFailed: 1 }) });
     await r.run();
     const out = await r.run();
     expect(r.decided).toHaveLength(1);
@@ -313,7 +354,7 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
     let used = 1;
     const r = rig({
       results: NOT_PARKED,
-      reviewOf: () => review({ score: 0, failed: 1, used }),
+      reviewOf: () => review({ score: 0, checksFailed: 1, used }),
     });
     await r.run();
     used = 2;
@@ -331,7 +372,7 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
     expect(r.decisions).toEqual([]);
     expect(out.review).toMatchObject({
       goalId: 'g1',
-      reason: 'test_infra_changed: package.json changed',
+      reason: 'contested rubric item r1',
     });
     expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
   });

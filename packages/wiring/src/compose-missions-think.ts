@@ -6,6 +6,7 @@ import {
   MissionPlanner,
   type PremortemPort,
   type VersionPlanPort,
+  yoloActive,
 } from '@ethosagent/mission-runner';
 import { type GitExec, isPlainBranchName } from '@ethosagent/tools-missions';
 import type { MissionStoreNoUpdate } from '@ethosagent/types';
@@ -16,6 +17,7 @@ import { onDefaultBranch } from './mission-default-branch';
 import { planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionThinkTurn } from './mission-think-turn';
 import { tickLockState } from './mission-tick-lock';
+import { landableAt } from './mission-verified-sha';
 import { createVersionVerifier } from './mission-version-verifier';
 
 // The Think half of the production Think to Act path, composed (plan missions, `think-act-design`):
@@ -118,11 +120,18 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
   };
   const remoteOf = async (missionId: string) =>
     (await d.charters.load(missionId))?.grant.git?.remote;
+  // YOLO as it is NOW: the mission's mode AND the constitution's `missions.allowYolo`, read at each call.
+  const yoloOf = async (missionId: string): Promise<boolean> => {
+    const mission = view.getMission(missionId);
+    return mission !== null && yoloActive(mission.mode, await d.act.constitution());
+  };
   const verifier = createVersionVerifier({
     view,
     goals: deps.goalStore,
     gitExec: deps.gitExec,
     remoteOf,
+    landable: async ({ missionId, goalId, sha }) =>
+      landableAt(deps.goalStore, goalId, sha, await yoloOf(missionId)),
   });
   const { gitExec, landTool } = deps;
   // The lander needs the box (to find the coder's branch), the host git and a tool caller; without
@@ -140,6 +149,7 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
             branchOf: async (missionId, goalId, sha) =>
               branchOfCommit(gitExec, missionId, goalId, sha, await remoteOf(missionId)),
             call: landTool,
+            yoloOf,
           },
         });
   return {

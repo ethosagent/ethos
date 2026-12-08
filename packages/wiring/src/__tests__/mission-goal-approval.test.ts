@@ -1,6 +1,7 @@
 // P4: the YOLO approval port approves as mission:auto with the operator flag and never acknowledges a
 // weak spec. Enforcer: `createGoalChecksApprover` (the review service's own checks do the rest).
 
+import { TAMPER_FLAGS } from '@ethosagent/goal-verifier';
 import { describe, expect, it } from 'vitest';
 import {
   createGoalChecksApprover,
@@ -128,6 +129,8 @@ describe('createGoalChecksApprover review decisions', () => {
     maxAttempts?: number;
     attempts?: number;
     throws?: unknown;
+    flags?: string[];
+    reason?: string;
   }) {
     const decided: Array<Record<string, unknown>> = [];
     const port = createGoalChecksApprover({
@@ -142,11 +145,15 @@ describe('createGoalChecksApprover review decisions', () => {
                 : { checks: [], rubric: [], threshold: o.specThreshold },
           }) as never,
         latestDraft: () => null,
-        getEvents: () => [{ eventType: 'review_requested', payload: { reason: 'r' } }] as never,
+        getEvents: () =>
+          [{ eventType: 'review_requested', payload: { reason: o.reason ?? 'r' } }] as never,
         getAttempts: () =>
           Array.from({ length: o.attempts ?? 1 }, (_, i) => ({
             n: i + 1,
-            verdict: i + 1 === (o.attempts ?? 1) ? (o.verdict ?? null) : null,
+            verdict:
+              i + 1 === (o.attempts ?? 1) && o.verdict
+                ? { ...o.verdict, flags: o.flags ?? [] }
+                : null,
           })) as never,
         getLock: () =>
           o.lockThreshold === undefined
@@ -165,31 +172,101 @@ describe('createGoalChecksApprover review decisions', () => {
     return { port, decided };
   }
 
-  it('reviewOf reports the score, the lock threshold, the criteria counts and the attempts', () => {
+  it('reviewOf rebuilds the facts: a check is pass, fail or unverifiable; a rubric item pass, fail or unsettled', () => {
     const { port } = over({
       lockThreshold: 0.9,
       specThreshold: 0.5,
       attempts: 2,
       maxAttempts: 4,
+      flags: ['test_infra_changed'],
       verdict: {
         score: 0.95,
         perCriterion: [
-          crit({ pass: true, status: 'pass' }),
-          crit({ pass: false }),
-          crit({ score: 0.9 }),
-          crit({ status: 'unverifiable' }),
-          crit({ status: 'contested', pass: true }),
-          crit({ method: 'human' }),
-          crit({ score: 0.1 }),
+          crit({ id: 'a', method: 'sandbox', pass: true, status: 'pass', strength: 'strong' }),
+          crit({
+            id: 'b',
+            method: 'sandbox',
+            pass: false,
+            status: 'unverifiable',
+            strength: 'weak',
+          }),
+          crit({ id: 'c', method: 'sandbox', pass: false, status: 'fail', strength: 'strong' }),
+          crit({ id: 'r1', method: 'panel', pass: false, status: 'contested' }),
+          crit({ id: 'r2', method: 'panel', pass: false, status: 'unverifiable' }),
+          crit({ id: 'r3', method: 'panel', pass: false, status: 'fail' }),
+          crit({ id: 'r4', method: 'panel', pass: true, status: 'pass', score: 0.9 }),
         ],
       },
     });
     expect(port.reviewOf?.('g1')).toEqual({
       reason: 'r',
-      verdict: { score: 0.95, threshold: 0.9, passed: 2, failed: 1, unverified: 3 },
+      verdict: {
+        score: 0.95,
+        threshold: 0.9,
+        flags: ['test_infra_changed'],
+        tampered: true,
+        strongChecks: 2,
+        checks: 3,
+        checksPassed: 1,
+        checksFailed: 1,
+        checksAllPass: false,
+        rubricFail: 1,
+        rubricUnsettled: 2,
+        missingOutcome: false,
+      },
       attemptsUsed: 2,
       maxAttempts: 4,
     });
+  });
+
+  it('an unverifiable or contested check is not a failed check and not a passed one', () => {
+    const { port } = over({
+      verdict: {
+        score: 1,
+        perCriterion: [
+          crit({ method: 'sandbox', pass: false, status: 'unverifiable', strength: 'strong' }),
+          crit({ method: 'sandbox', pass: false, status: 'contested', strength: 'strong' }),
+        ],
+      },
+    });
+    expect(port.reviewOf?.('g1')?.verdict).toMatchObject({
+      checks: 2,
+      checksPassed: 0,
+      checksFailed: 0,
+      checksAllPass: false,
+    });
+  });
+
+  it('a rubric item contested by the panel is unsettled, not a failure', () => {
+    const { port } = over({
+      verdict: {
+        score: 1,
+        perCriterion: [
+          crit({ method: 'sandbox', pass: true, status: 'pass', strength: 'strong' }),
+          crit({ method: 'panel', pass: false, status: 'contested' }),
+        ],
+      },
+    });
+    expect(port.reviewOf?.('g1')?.verdict).toMatchObject({
+      checksAllPass: true,
+      rubricFail: 0,
+      rubricUnsettled: 1,
+    });
+  });
+
+  it('every tamper flag of the verifier marks the facts tampered, and a missing outcome is named', () => {
+    for (const f of TAMPER_FLAGS) {
+      const { port } = over({
+        flags: [f],
+        verdict: { score: 1, perCriterion: [crit({ pass: true })] },
+      });
+      expect(port.reviewOf?.('g1')?.verdict?.tampered).toBe(true);
+    }
+    const missing = over({
+      reason: 'missing outcome r2',
+      verdict: { score: 1, perCriterion: [crit({ pass: true })] },
+    });
+    expect(missing.port.reviewOf?.('g1')?.verdict?.missingOutcome).toBe(true);
   });
 
   it('with no lock the threshold is the goal spec, else 1; no verdict reports none', () => {
@@ -206,7 +283,13 @@ describe('createGoalChecksApprover review decisions', () => {
     const r = over({});
     expect(await r.port.decideReview?.('g1', 'accept', 'because')).toEqual({ ok: true });
     expect(r.decided).toEqual([
-      { goalId: 'g1', kind: 'accept', note: 'because', actor: 'mission:auto', via: 'cli' },
+      {
+        goalId: 'g1',
+        kind: 'accept',
+        note: 'because',
+        actor: 'mission:auto',
+        via: 'mission_yolo',
+      },
     ]);
   });
 

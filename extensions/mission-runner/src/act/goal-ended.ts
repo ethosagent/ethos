@@ -58,9 +58,13 @@ export function createOnGoalEnded(
     const capped =
       status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)
         ? { reason: 'budget_exceeded', error: goal.errorText }
-        : // An exhausted goal's text says why verification never ran (e.g. the work was not committed).
-          status === 'exhausted' && goal.errorText
-          ? { error: goal.errorText }
+        : // An exhausted goal's text says why verification never ran (e.g. the work was not committed). A goal
+          // whose workspace could not be seeded (`mission_seed_failed`, e.g. `seed_folder_not_empty`) keeps its text
+          // too, so the blocked reason can name the fix (`blockedCopy` `item_failed`).
+          (status === 'exhausted' || status === 'failed') && goal.errorText
+          ? status === 'failed' && !goal.errorText.includes('mission_seed_failed')
+            ? {}
+            : { error: goal.errorText }
           : {};
     deps.machine.settleBacklogForGoal(goal.id, OUTCOME[status], {
       status,

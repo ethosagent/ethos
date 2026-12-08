@@ -174,6 +174,25 @@ describe('YOLO retries a failed item twice', () => {
     ).toEqual([]);
   });
 
+  it('a goal that could not seed its folder says so and names the fix (seed_folder_not_empty)', async () => {
+    const w = await seeded('yolo', [{ id: 'p1' }]);
+    await run(w);
+    for (const n of [1, 2, 3]) {
+      w.h.machine.settleBacklogForGoal(`goal-${n}`, 'failed', {
+        status: 'failed',
+        verificationLevel: null,
+        extra: { error: 'mission_seed_failed: seed_folder_not_empty: the folder holds files' },
+      });
+      await run(w);
+    }
+    const tracker = new BlockedTracker({ store: w.h.view, audit: w.h.audit });
+    tracker.observe(w.h.mission(), w.c, {});
+    const open = openBlockedAll(w.h.store.listEvents('m1')).find((r) => r.code === 'item_failed');
+    expect(open?.sentence).toContain('workspace folder already holds files');
+    expect(open?.fix).toContain('`ethos missions idea m1 p1 retry`');
+    expect(open?.fix).toMatch(/move or remove/);
+  });
+
   it('does not block while retries remain', async () => {
     const w = await seeded('yolo', [{ id: 'p1' }]);
     await run(w);

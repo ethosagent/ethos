@@ -30,6 +30,21 @@ describe('withMissionWorkspace records the checked commit for every decision', (
     expect(r).not.toHaveProperty('verifiedSha');
   });
 
+  it('records whether the checks ran sandboxed (the goal exec was contained)', async () => {
+    const loose = createMissionWorkspaces({
+      materialize: async () => ({ ok: true, sha: SHA, dir: '/v/g1' }),
+      contained: () => false,
+    });
+    expect(
+      await withMissionWorkspace(verifier({ decision: 'review' }), ws).verify({ goal } as never),
+    ).toMatchObject({ checkedSandboxed: true });
+    expect(
+      await withMissionWorkspace(verifier({ decision: 'review' }), loose).verify({
+        goal,
+      } as never),
+    ).toMatchObject({ checkedSandboxed: false });
+  });
+
   it('a goal with no workspace records no checkedSha', async () => {
     const none = createMissionWorkspaces({ materialize: async () => null, contained: () => true });
     const r = await withMissionWorkspace(verifier({ decision: 'review' }), none).verify({
@@ -126,7 +141,130 @@ describe('defaultVerificationOf accepts a person-accepted attempt', () => {
       get: (id: string) => store.get(id),
       list: (o?: Parameters<typeof store.list>[0]) => store.list(o),
     };
-    const g = defaultVerificationOf(bare);
+    const g = defaultVerificationOf(bare as never);
     expect(await g({ missionId: 'm7', goalId: caller().id, sha: SHA })).toBeNull();
+  });
+});
+
+// A `mission:auto` accept lands only while YOLO holds at the merge, for a sandboxed attempt whose facts the
+// gate REBUILDS from the stored attempt row (`autoAcceptedAt`, `landableAt`): no tamper flag, no weak spec,
+// every check passing, no failed rubric item, score over the lock's threshold.
+describe('defaultVerificationOf accepts a mission:auto accept only under the full rule', () => {
+  const store = new SQLiteGoalStore(':memory:');
+  let yolo = true;
+  const gate = defaultVerificationOf(store, undefined, () => yolo);
+  const check = (
+    status: 'pass' | 'fail' | 'unverifiable',
+    strength: 'strong' | 'weak' = 'strong',
+  ) => ({
+    id: `k${Math.random()}`,
+    method: 'sandbox' as const,
+    pass: status === 'pass',
+    status,
+    strength,
+    evidence: '',
+  });
+  const rubric = (status: 'pass' | 'fail' | 'contested' | 'unverifiable') => ({
+    id: `r${Math.random()}`,
+    method: 'panel' as const,
+    pass: status === 'pass',
+    status,
+    score: status === 'pass' ? 1 : undefined,
+    evidence: '',
+  });
+  const GOOD = [check('pass'), rubric('contested')];
+
+  const accepted = (
+    o: {
+      criteria?: ReturnType<typeof check | typeof rubric>[];
+      flags?: string[];
+      score?: number;
+      sandboxed?: boolean | null;
+      by?: string;
+      via?: 'mission_yolo' | 'cli' | 'web';
+      reason?: string;
+      reviewAttempt?: number;
+      mission?: string;
+    } = {},
+  ) => {
+    const mission = o.mission ?? `a${Math.random().toString(36).slice(2)}`;
+    const g = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: `mission:${mission}`,
+      title: 't',
+      goalText: 'g',
+      acceptanceCriteria: { checks: [], rubric: [], threshold: 0.8 },
+    });
+    store.saveAttempt({
+      goalId: g.id,
+      n: 1,
+      sessionKey: 's',
+      outputMd: 'out',
+      artifacts: null,
+      verdict: { score: o.score ?? 1, perCriterion: o.criteria ?? GOOD, flags: o.flags ?? [] },
+      strategyUsed: 'first',
+      costUsd: 0,
+      traceId: null,
+      startedAt: 1,
+      completedAt: 2,
+    });
+    store.updateStatus(g.id, 'completed', { verificationLevel: 'human', verifiedSha: SHA });
+    store.appendEvent(g.id, 'verify_done', {
+      attemptN: 1,
+      decision: 'review',
+      sha: SHA,
+      ...(o.sandboxed === null ? {} : { sandboxed: o.sandboxed ?? true }),
+      ...(o.reason === undefined ? {} : { reason: o.reason }),
+    });
+    store.recordReview(g.id, o.reviewAttempt ?? 1, {
+      kind: 'accept',
+      note: '',
+      decidedBy: o.by ?? 'mission:auto',
+      via: (o.via ?? 'mission_yolo') as never,
+    });
+    const caller = store.create({
+      userId: 'u',
+      personalityId: 'p',
+      origin: `mission:${mission}`,
+      title: 'c',
+      goalText: 'g',
+    });
+    return () => gate({ missionId: mission, goalId: caller.id, sha: SHA });
+  };
+
+  it('lands under YOLO for a sandboxed attempt with no tamper flag and only a rubric item unsettled', async () => {
+    yolo = true;
+    expect(await accepted()()).toEqual({ level: 'verified', sha: SHA });
+  });
+
+  it('refuses when YOLO was turned off before the merge', async () => {
+    const ask = accepted();
+    yolo = false;
+    expect(await ask()).toBeNull();
+    yolo = true;
+    expect(await ask()).toEqual({ level: 'verified', sha: SHA });
+  });
+
+  it.each([
+    ['a mission:auto row with via cli', { via: 'cli' as const }],
+    ['a mission:auto row with via web', { via: 'web' as const }],
+    ['another mission:* actor', { by: 'mission:other' }],
+    ['sandboxed false', { sandboxed: false }],
+    ['sandboxed missing', { sandboxed: null }],
+    ['an accept of another attempt', { reviewAttempt: 2 }],
+    ['a test_infra_changed flag', { flags: ['test_infra_changed'] }],
+    ['a lock_violation flag', { flags: ['lock_violation'] }],
+    ['a weak_spec flag', { flags: ['weak_spec'] }],
+    ['no strong check', { criteria: [check('pass', 'weak')] }],
+    ['a failed check', { criteria: [check('pass'), check('fail')] }],
+    ['an unverifiable check', { criteria: [check('pass'), check('unverifiable')] }],
+    ['no check at all', { criteria: [rubric('pass')] }],
+    ['a failed rubric item', { criteria: [check('pass'), rubric('fail')] }],
+    ['a missing outcome', { reason: 'missing outcome r2' }],
+    ['a score under the lock threshold', { score: 0.5 }],
+  ])('%s is refused', async (_n, o) => {
+    yolo = true;
+    expect(await accepted(o as never)()).toBeNull();
   });
 });

@@ -505,6 +505,11 @@ const NO_GOALS = {
   },
   list: (): never[] => [],
   get: (): null => null,
+  // The landing gate's reads (`ComposeMissionsDeps.goalStore`): no goals, so no accept and nothing landable.
+  getEvents: (): never[] => [],
+  listReviews: (): never[] => [],
+  getAttempts: (): never[] => [],
+  getLock: (): null => null,
 };
 
 /**

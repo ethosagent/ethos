@@ -1,12 +1,12 @@
 import type { GoalApprovalPort, GoalReviewFacts } from '@ethosagent/mission-runner';
 import type {
-  CriterionResult,
   Goal,
   GoalAttempt,
   GoalCheckLock,
   GoalEvent,
   GoalVerificationStore,
 } from '@ethosagent/types';
+import { reviewFactsOf, thresholdOf } from './mission-review-facts';
 
 /** The review-service calls the approver makes (`GoalReviewService`, a structural subset). */
 export interface GoalChecksReview {
@@ -25,7 +25,7 @@ export interface GoalChecksReview {
     kind: 'accept' | 'reject' | 'retry';
     note: string;
     actor: string;
-    via: 'web' | 'cli';
+    via: 'web' | 'cli' | 'mission_yolo';
   }): Promise<unknown>;
 }
 
@@ -38,27 +38,6 @@ interface ApproverStore {
   getEvents?(id: string): GoalEvent[];
   getAttempts?(id: string): Array<Pick<GoalAttempt, 'n' | 'verdict'>>;
   getLock?(id: string): Pick<GoalCheckLock, 'payload'> | null;
-}
-
-/**
- * How one criterion of a verdict counts toward a review decision. `fail`: a check that did not pass
- * (`pass === false`) or a criterion judged `fail`. `unverified`: judged `unverifiable` or `contested`, or
- * settled by a person (`method: 'human'`) without a pass: neither a failure nor a pass. `pass`: `pass === true`,
- * judged `pass`, or a rubric item (no `pass`, no `status`) whose score meets the threshold. Anything else
- * (a rubric item under the threshold) counts as none: the verdict's own score already weighs it.
- */
-function classify(c: CriterionResult, threshold: number): 'fail' | 'unverified' | 'pass' | 'none' {
-  if (c.pass === false || c.status === 'fail') return 'fail';
-  if (
-    c.status === 'unverifiable' ||
-    c.status === 'contested' ||
-    (c.method === 'human' && c.pass !== true && c.status !== 'pass')
-  ) {
-    return 'unverified';
-  }
-  if (c.pass === true || c.status === 'pass') return 'pass';
-  if (c.pass === undefined && c.status === undefined && (c.score ?? 0) >= threshold) return 'pass';
-  return 'none';
 }
 
 /**
@@ -96,7 +75,7 @@ export function createGoalChecksApproverOver(
  * (`getLock`), else the goal's own spec (`acceptanceCriteria`), else 1 (`judgedSpec`,
  * extensions/goal-runner/src/retry-context.ts). `decideReview` goes through the review service
  * (`GoalReviewService.decideReview`, which writes status only through `runner.finishReview`), as
- * `mission:auto` via `cli`; a thrown error is its `code`, else `decide_failed`.
+ * `mission:auto` via `mission_yolo`; a thrown error is its `code`, else `decide_failed`.
  */
 export function createGoalChecksApprover(d: {
   store: {
@@ -125,19 +104,10 @@ export function createGoalChecksApprover(d: {
       facts.attemptsUsed = last?.n ?? 0;
       facts.maxAttempts = goal.maxAttempts;
       if (last?.verdict) {
-        const threshold =
-          d.store.getLock?.(goalId)?.payload.spec.threshold ??
-          goal.acceptanceCriteria?.threshold ??
-          1;
-        const count = { pass: 0, fail: 0, unverified: 0, none: 0 };
-        for (const c of last.verdict.perCriterion) count[classify(c, threshold)]++;
-        facts.verdict = {
-          score: last.verdict.score,
-          threshold,
-          passed: count.pass,
-          failed: count.fail,
-          unverified: count.unverified,
-        };
+        facts.verdict = reviewFactsOf(last.verdict, {
+          threshold: thresholdOf(goal, d.store.getLock?.(goalId)),
+          reason: facts.reason,
+        });
       }
       return facts;
     },
@@ -145,7 +115,13 @@ export function createGoalChecksApprover(d: {
       ? {
           decideReview: async (goalId, kind, note) => {
             try {
-              await decideReview({ goalId, kind, note, actor: 'mission:auto', via: 'cli' });
+              await decideReview({
+                goalId,
+                kind,
+                note,
+                actor: 'mission:auto',
+                via: 'mission_yolo',
+              });
               return { ok: true as const };
             } catch (err) {
               const code =

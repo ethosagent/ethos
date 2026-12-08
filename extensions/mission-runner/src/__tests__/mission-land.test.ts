@@ -27,7 +27,12 @@ function rig(
     branch?: string | undefined;
     remote?: string | undefined;
     calls?: Record<string, { ok: true } | { ok: false; code: string; detail?: string }>;
-    goals?: Record<string, { verificationLevel: string; verifiedSha: string | null }>;
+    goals?: Record<
+      string,
+      { verificationLevel: string; verifiedSha: string | null; status?: string }
+    >;
+    /** Present: the port answers `yoloOf` with it; absent: the port cannot tell. */
+    yolo?: boolean;
   } = {},
 ) {
   const log: string[] = [];
@@ -40,6 +45,7 @@ function rig(
       log.push(`${tool}:${goalId}:${JSON.stringify(args)}`);
       return o.calls?.[tool] ?? { ok: true };
     },
+    ...(o.yolo === undefined ? {} : { yoloOf: async () => o.yolo as boolean }),
   };
   const lander = new MissionLander({
     view: {
@@ -187,7 +193,52 @@ describe('MissionLander.landVerified', () => {
       goal_id: 'g1',
     });
     expect(String(r.events[0]?.payload.reason)).toMatch(say);
-    expect(String(r.events[0]?.payload.reason)).toContain('retry the item');
+    // `retryFailedItem` refuses a done item, so "retry the item" would be a fix the owner cannot do.
+    expect(String(r.events[0]?.payload.reason)).not.toContain('retry the item');
+  });
+
+  it('a goal still in review blocks as needs_person_accept, with the accept command', async () => {
+    const r = rig([done('p1', 'g1')], {
+      goals: { g1: { verificationLevel: 'unverified', verifiedSha: null, status: 'needs_review' } },
+    });
+    await r.land();
+    expect(r.log).toEqual([]);
+    expect(r.events[0]).toMatchObject({ refId: 'land:g1:needs_person_accept' });
+    expect(r.events[0]?.payload).toMatchObject({
+      code: 'land_blocked',
+      reason_code: 'needs_person_accept',
+    });
+    const reason = String(r.events[0]?.payload.reason);
+    expect(reason).toContain('Goals page');
+    expect(reason).toContain('ethos goals review g1 accept');
+    expect(reason).not.toContain('retry the item');
+  });
+
+  it('a merge the gate refused with YOLO off blocks as yolo_off, with the fix', async () => {
+    const r = rig([done('p1', 'g1')], {
+      goals: { g1: { verificationLevel: 'human', verifiedSha: SHA_A } },
+      calls: { git_merge: { ok: false, code: 'not_verified' } },
+      yolo: false,
+    });
+    await r.land();
+    expect(r.events).toHaveLength(1);
+    expect(r.events[0]?.payload).toMatchObject({
+      code: 'land_blocked',
+      reason_code: 'yolo_off',
+      goal_id: 'g1',
+    });
+    expect(String(r.events[0]?.payload.reason)).toContain('allowYolo');
+    expect(String(r.events[0]?.payload.reason)).not.toContain('retry the item');
+  });
+
+  it('the same refusal with YOLO on is not blamed on YOLO', async () => {
+    const r = rig([done('p1', 'g1')], {
+      goals: { g1: { verificationLevel: 'human', verifiedSha: SHA_A } },
+      calls: { git_merge: { ok: false, code: 'not_verified' } },
+      yolo: true,
+    });
+    await r.land();
+    expect(r.events[0]?.payload).toMatchObject({ reason_code: 'not_verified' });
   });
 
   it('an earlier item already on the default branch does not hold a later one back', async () => {

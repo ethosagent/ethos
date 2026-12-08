@@ -46,6 +46,7 @@ function verifier(
     actions?: Array<{ actionClass: string; state: string; goalId: string | null }>;
     noRemote?: boolean;
     noGit?: boolean;
+    landable?: (i: { missionId: string; goalId: string; sha: string }) => Promise<boolean>;
   } = {},
 ) {
   const git = fakeGit(o.landed ?? []);
@@ -61,6 +62,7 @@ function verifier(
     },
     gitExec: o.noGit === true ? undefined : git.exec,
     remoteOf: async () => (o.noRemote === true ? undefined : '/srv/app.git'),
+    ...(o.landable === undefined ? {} : { landable: o.landable }),
   });
   const run = () => v.verify({ missionId: 'm1', versionId: 'v0', specJson: '{}', specSha256: 'x' });
   return { run, git };
@@ -145,6 +147,53 @@ describe('createVersionVerifier', () => {
 
   it('level 0 never passes', async () => {
     expect((await verifier([done('p1')], { level: 0, landed: [A] }).run()).passed).toBe(false);
+  });
+
+  // A `human` goal counts only through `landableAt` (the merge gate's own predicate, injected as `landable`)
+  // at its verifiedSha, with that sha landed; the version is then `human`, not `verified`.
+  describe('a human-level goal', () => {
+    const human = { g1: { verificationLevel: 'human', verifiedSha: A } };
+    const asked: Array<[string, string, string]> = [];
+    const landable =
+      (ok: boolean) => async (i: { missionId: string; goalId: string; sha: string }) => {
+        asked.push([i.missionId, i.goalId, i.sha]);
+        return ok;
+      };
+
+    it('counts when landableAt says so and the sha landed, and reports level human', async () => {
+      const v = verifier([done('p1')], { goals: human, landed: [A], landable: landable(true) });
+      expect(await v.run()).toEqual({ passed: true, level: 'human' });
+      expect(asked.at(-1)).toEqual(['m1', 'g1', A]);
+    });
+
+    it('does not count when landableAt refuses, or without a predicate', async () => {
+      expect(
+        (
+          await verifier([done('p1')], {
+            goals: human,
+            landed: [A],
+            landable: landable(false),
+          }).run()
+        ).passed,
+      ).toBe(false);
+      expect((await verifier([done('p1')], { goals: human, landed: [A] }).run()).passed).toBe(
+        false,
+      );
+    });
+
+    it('does not count when its commit has not landed', async () => {
+      const v = verifier([done('p1')], { goals: human, landed: [], landable: landable(true) });
+      expect((await v.run()).passed).toBe(false);
+    });
+
+    it('is verified only when every goal is: a mix reports human', async () => {
+      const goals = { ...human, g2: { verificationLevel: 'verified', verifiedSha: B } };
+      const items = [done('p1', 'g1'), done('p2', 'g2')];
+      const v = verifier(items, { goals, landed: [A, B], landable: landable(true) });
+      expect(await v.run()).toEqual({ passed: true, level: 'human' });
+      const all = verifier(items.slice(1), { goals, landed: [B], landable: landable(true) });
+      expect(await all.run()).toEqual({ passed: true, level: 'verified' });
+    });
   });
 });
 

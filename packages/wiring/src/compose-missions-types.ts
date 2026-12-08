@@ -70,11 +70,17 @@ export interface ComposeMissionsDeps {
       | null;
     /** The verifier-first draft read (`GoalVerificationStore`); the YOLO checks approver needs it. */
     latestDraft?: GoalVerificationStore['latestDraft'];
-    /** A goal's events: the needs_review reason the YOLO approver reports (read-only). */
-    getEvents?: GoalStore['getEvents'];
-    /** A goal's attempts and its lock: the verdict, threshold and attempt count a YOLO review decision reads (read-only). */
-    getAttempts?: GoalStore['getAttempts'];
-    getLock?: GoalVerificationStore['getLock'];
+    /**
+     * REQUIRED, with `listReviews`, `getAttempts` and `getLock`: the landing gate reads them (`landableAt`,
+     * mission-verified-sha.ts), so an optional one would silently turn a person's or YOLO's accept off.
+     * A goal's events also carry the needs_review reason the YOLO approver reports (read-only).
+     */
+    getEvents: GoalStore['getEvents'];
+    /** A goal's review rows: who accepted which attempt, and by which surface (`LandableReads`). */
+    listReviews: GoalVerificationStore['listReviews'];
+    /** A goal's attempts and its lock: the verdict, threshold and attempt count the gate and a YOLO review decision read (read-only). */
+    getAttempts: GoalStore['getAttempts'];
+    getLock: GoalVerificationStore['getLock'];
   };
   /**
    * Runs `git_push` or `git_merge` for a goal's synthetic `goal:<id>:land` session through the grant
