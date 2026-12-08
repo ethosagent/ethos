@@ -24,6 +24,7 @@ import {
   scopeOpen,
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
+import { buildGoalBrief } from './goal-brief';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
 import { adoptPlanItems } from './plan-adopt';
 import {
@@ -536,7 +537,12 @@ export class ActBridge {
           missionId: mission.id,
           backlogItemId: item.id,
           title: item.title,
-          bodyMd: item.bodyMd,
+          bodyMd: buildGoalBrief({
+            missionTitle: charter.title,
+            outcome: charter.outcome,
+            item,
+            backlog: store.listBacklog(mission.id),
+          }),
           origin: actor,
           userId: this.#deps.ownerUserId(mission, charter),
           workspaceKey: actor,

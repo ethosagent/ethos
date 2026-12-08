@@ -18,7 +18,8 @@ const PlanSchema = z.object({
     .array(
       z.object({
         title: Text(120),
-        bodyMd: Text(1000),
+        // Room for a prescriptive brief (Builds on, Before you start, Steps, Done when) on one line.
+        bodyMd: Text(4000),
         check: Text(300),
         kind: z.enum(['code', 'other']),
         covers: z.array(Text(64)).max(10).default([]),

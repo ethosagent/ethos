@@ -101,6 +101,20 @@ describe('buildThinkParts', () => {
     expect(planPrompt(base)).not.toContain('Every premortem check id');
   });
 
+  it('the plan prompt asks for self-contained prescriptive items: Builds on, Before you start, Steps, Done when', () => {
+    const p = planPrompt({ missionId: 'm1', versionId: 'v1', doneWhenMd: 'x' });
+    for (const label of ['Builds on:', 'Before you start:', 'Steps:', 'Done when:']) {
+      expect(p).toContain(label);
+    }
+    expect(p).toContain('Step 1');
+    expect(p).toContain('Step 2');
+    expect(p).toContain('must not recreate');
+    expect(p).toContain('Research the item');
+    // The text is static: nothing about it depends on the input.
+    const other = planPrompt({ missionId: 'm2', versionId: 'v9', doneWhenMd: 'y' });
+    expect(other).toContain(p.split('\n\n')[0] ?? '');
+  });
+
   it('without a loop there is no premortem and the verifier and planner still exist', () => {
     const { parts } = rig({ withLoop: false });
     expect(parts.questions.premortem).toBeUndefined();

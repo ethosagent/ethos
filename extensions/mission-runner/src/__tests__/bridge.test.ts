@@ -216,6 +216,35 @@ describe('goal creation', () => {
     });
   });
 
+  it('the goal text carries the mission context: the done earlier item, then the item brief', async () => {
+    const g = goalPort();
+    const h = host({ briefs: briefPort([]).port, goals: g.port });
+    for (const [id, rank] of [
+      ['p1', 1],
+      ['p2', 2],
+    ] as const) {
+      h.store.insertBacklogItem({
+        id,
+        missionId: 'm1',
+        sourceKind: 'plan',
+        title: `Step ${rank}`,
+        bodyMd: `Brief ${rank}.`,
+        kind: 'other',
+        rank,
+      });
+    }
+    h.machine.decideIdea('m1', 'p1', 'adopt', 'web:admin');
+    h.store.setBacklogState('p1', 'done');
+    h.machine.decideIdea('m1', 'p2', 'adopt', 'web:admin');
+    await run(h);
+    const text = g.calls.find((c) => c.backlogItemId === 'p2')?.bodyMd ?? '';
+    expect(text).toContain('## Mission context');
+    expect(text).toContain('Position: item 2 of 2');
+    expect(text).toContain('1. Step 1: Brief 1.');
+    expect(text).toContain('Do not recreate or replace existing files');
+    expect(text.endsWith('## Item\nBrief 2.')).toBe(true);
+  });
+
   it('a code item runs on the charter coding agent, any other item on the native loop', async () => {
     const g = goalPort();
     const b = briefPort([
