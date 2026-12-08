@@ -45,7 +45,12 @@ export type { QuestionOption } from './question-rows';
 //   later: `decide` on the FYI undoes the default's ledger action first, then records the choice.
 //   A mission switched from standard to YOLO closes its open questions with the default
 //   (`closeOpenIfYolo`, called by `MissionVersions.advance` on every tick).
-//   Enforcer: `ask`; pinned by `__tests__/mission-yolo-never-waits.test.ts` and `questions.test.ts`.
+//   Enforcer: `ask`, the single choke point: it is the only writer of a `question` event, so "a
+//   YOLO mission never opens an owner question" holds for every caller. Pinned by
+//   `__tests__/yolo-no-owner-question.test.ts` (sole writer + every input shape),
+//   `mission-yolo-never-waits.test.ts` and `questions.test.ts`. Each caller also decides for itself
+//   under YOLO rather than leaning on the default: the tool-call decider (`yolo.ts`), the breaker's
+//   cool-down (`circuit-breaker.ts`) and the milestone retry (`milestones.ts`).
 // - `decide` is for owner actors only (`isOwnerActor`; `owner_required`). WHO an `owner:<platform>:<id>`
 //   is, is the calling surface's job: `createMissionTapHandler` (apps/ethos/src/lib/mission-wiring.ts)
 //   for taps, `WEB_ADMIN_ACTOR` for the web, the literal `cli` for the CLI (`ethos missions answer`,

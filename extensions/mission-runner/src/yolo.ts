@@ -53,6 +53,8 @@ export interface AutoDecision {
   mode?: 'yolo' | 'standard';
   /** Overrides the actor (the smart reviewer's deny is `reviewer`). */
   actor?: MissionActor;
+  /** YOLO: the policy row of the decision table (`yolo.call.in_grant`, `yolo.call.out_of_grant`). */
+  policy?: string;
 }
 
 const ALTERNATIVES = ['refuse the call', 'ask the owner'] as const;
@@ -87,6 +89,26 @@ const REASONING_MAX = 500;
  *   one-shot approval (`takeApproval`) that allows the retried call once. Without `questions` a
  *   `pass` is the old unattended refusal ("no human is present to approve ...").
  * - a session that is not a mission's: `pass`.
+ *
+ * The YOLO decision table (owner requirement: no approvals from the owner under YOLO). Every row is
+ * decided here, recorded as a `decision` (actor `mission:auto`, `via: 'mission_yolo'`, a `policy`
+ * id and the reasoning), and NONE reaches `#askOwner`: the standard branch is unreachable once
+ * `yolo` is true. Pinned by `__tests__/yolo-decision-table.test.ts`.
+ *
+ * | `decideMissionCall` says                                | standard               | YOLO                                  |
+ * |---------------------------------------------------------|------------------------|---------------------------------------|
+ * | `pass` (the session is not a mission's)                 | `pass`                 | `pass` (not a mission call at all)    |
+ * | `allow`, a class named in the grant (pr_open, deploy..) | `allow`                | `allow` (`yolo.call.in_grant`)        |
+ * | `allow`, `workspace` (terminal, run_tests, lint)        | ask the owner          | `allow` (`yolo.call.in_grant`)        |
+ * | `allow`, no class (effect `none`, sandbox-local)        | ask the owner          | `allow` (`yolo.call.in_grant`)        |
+ * | `allow`, an irreversible class the grant names, level 4 | ask the owner (D12)    | `allow` (`yolo.call.in_grant`)        |
+ * | `refuse` (`above_level`, `out_of_grant`, `over_cap`,    | `refuse`               | `refuse` (`yolo.call.out_of_grant`);  |
+ * |   `irreversible_not_granted`, `tool_unclassified`,      |                        |   the agent gets the code and adapts  |
+ * |   `class_paused_by_breaker`, guard refusals)            |                        |                                       |
+ * | allow whose decision row cannot be written              | `decision_not_recorded`| `refuse` `decision_not_recorded`      |
+ *
+ * The safety floor is `decideMissionCall` itself (guard, level, `grantCovers`, caps, breaker): YOLO
+ * only removes the question, never a refusal.
  *
  * What never reaches it: a hardline command, a command substitution, a smart-reviewer deny and a
  * personality deny rule. Enforcers: `createDangerPredicate` (packages/wiring/src/danger-predicate.ts,
@@ -136,14 +158,20 @@ export class MissionAutoDecider {
     if (decision.verdict === 'refuse') {
       if (yolo) {
         try {
-          this.decide({ ...base, verdict: 'refuse', code: decision.code });
+          this.decide({
+            ...base,
+            verdict: 'refuse',
+            code: decision.code,
+            policy: 'yolo.call.out_of_grant',
+          });
         } catch {
           // Refused either way; the grant gate has its own `tool_blocked` record of this call.
         }
       }
       return { verdict: 'refuse', why: decision.code };
     }
-    if (yolo) return this.#allow({ ...base, verdict: 'allow' });
+    // YOLO never asks: every `allow` of the shared gate is the mission's to take (table above).
+    if (yolo) return this.#allow({ ...base, verdict: 'allow', policy: 'yolo.call.in_grant' });
     // Standard: only a target matched against a named grant entry is allowed here. `workspace` is
     // covered unconditionally and an irreversible class needs the owner (D12), so those pass.
     const standard = { ...base, mode: 'standard' as const };
@@ -273,6 +301,7 @@ export class MissionAutoDecider {
         reasoning: clipText(d.reasoning, REASONING_MAX),
         alternatives: [...d.alternatives],
         ...(d.code !== undefined ? { code: d.code } : {}),
+        ...(d.policy !== undefined ? { policy: d.policy, via: 'mission_yolo' } : {}),
         gate: 'approval',
       },
     });

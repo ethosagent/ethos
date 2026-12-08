@@ -227,18 +227,19 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 201, contains: "class: 'payment'" }
 
   G-MSN-HARDLINE:
-    - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 121, contains: "export class MissionAutoDecider" }
 
   G-MSN-YOLO:
     - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
-    - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
-    - { path: extensions/mission-runner/src/yolo.ts, line: 184, contains: "#allow(d: AutoDecision)" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 121, contains: "export class MissionAutoDecider" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 212, contains: "#allow(d: AutoDecision)" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 288, contains: "async ask(input: AskInput)" }
     - { path: extensions/mission-runner/src/charter.ts, line: 376, contains: "'yolo_not_allowed'" }
 
   G-MSN-APPROVE:
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 645, contains: "takeApproval(missionId: string" }
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 294, contains: "const tooLong" }
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 210, contains: "const seesFullText" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 650, contains: "takeApproval(missionId: string" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 299, contains: "const tooLong" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 215, contains: "const seesFullText" }
     - { path: extensions/mission-runner/src/act/approval-text.ts, line: 15, contains: "export const argsShaOf" }
     - { path: extensions/mission-runner/src/act/approval-text.ts, line: 26, contains: "const argText" }
 
@@ -299,7 +300,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/network.ts, line: 368, contains: "export function bindMissionFetch" }
 
   G-MSN-BREAKER:
-    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 210, contains: "export function isClassPaused" }
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 247, contains: "export function isClassPaused" }
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 350, contains: "#autoResume(mission: Mission" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 290, contains: "class_paused_by_breaker" }
 
   G-MSN-ACP:

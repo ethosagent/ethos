@@ -44,13 +44,22 @@ import { yoloActive } from '../yolo-active';
  *   key, or a charter with no `breaker` block, uses `DEFAULT_FAILED_DEPLOYS` and `DEFAULT_REVERTS`.
  * - "Only the last 24 hours count; the same failures never trip twice": the window is `deps.now`
  *   minus 24 h; every trip records its `action_ids` and later checks skip them.
- * - "Only an owner un-pauses": `unpauseClass` refuses a non-owner actor (`owner_required`); the owner
- *   choosing "Resume" on the breaker FYI is an override that `MissionDecisionService.decide`
- *   (extensions/mission-runner/src/tell/questions.ts) accepts from owner actors only
- *   (`owner_required`). `pausedClasses` honours an override only when its actor passes
- *   `isOwnerActor` and the FYI's actor is `mission:auto`, and a `paused: false` event only from an
- *   owner actor. Pinned by `circuit-breaker.test.ts` and `circuit-breaker-resume.test.ts`
- *   ("auto_closed does not unpause", "a non-owner decide on a breaker FYI is refused").
+ * - "Only an owner un-pauses, except the YOLO cool-down": `unpauseClass` refuses a non-owner actor
+ *   (`owner_required`); the owner choosing "Resume" on the breaker FYI is an override that
+ *   `MissionDecisionService.decide` (extensions/mission-runner/src/tell/questions.ts) accepts from
+ *   owner actors only (`owner_required`). `pausedClasses` honours an override only when its actor
+ *   passes `isOwnerActor` and the FYI's actor is `mission:auto`, and a `paused: false` event only
+ *   from an owner actor or, with `auto_resume: true`, from `mission:auto`. The one writer of that
+ *   second kind is `MissionCircuitBreaker.check` (`#autoResume`), and only while YOLO is active.
+ *   Pinned by `circuit-breaker.test.ts` and `circuit-breaker-resume.test.ts` ("auto_closed does not
+ *   unpause", "a non-owner decide on a breaker FYI is refused").
+ * - "Under YOLO a pause ends on its own and nobody is asked": a paused class resumes after a
+ *   cool-down (`coolDownMs`: 15 minutes, doubling per earlier auto-resume, at most 4 hours) with a
+ *   `decision` row (`mission:auto`, via `mission_yolo`, policy `yolo.breaker.auto_resume`) and a
+ *   stored FYI. After `MAX_AUTO_RESUMES` auto-resumes since the owner last resumed the class, the
+ *   next trip keeps it paused (decision `breaker_held`, policy `yolo.breaker.hold`); the FYI says so
+ *   and the paused class shows as the mission's breaker status (`breakerStatusOf`). Never a question.
+ *   Pinned by `circuit-breaker-yolo-auto-resume.test.ts`.
  * - "A resume does not re-trip on the failures that piled up while paused": the resume time
  *   (`counted_until` on the `breaker { paused: false }` event, or the override's `at`) is a cutoff
  *   per class; actions finished at or before it do not count. Pinned by
@@ -59,8 +68,10 @@ import { yoloActive } from '../yolo-active';
  *   event was written by an owner actor (`isOwnerActor`) counts toward neither `reverts_24h` nor
  *   a deploy's "rolled back" test. Pinned by `circuit-breaker-resume.test.ts`.
  * Limitations: failed deploys are `deploy` rows in state `failed` plus deploys that have a
- * `rollback` child (the canary's); a deploy that is healthy but wrong is not seen. A paused class
- * stays paused until an owner acts; the 24 h window only decides what counts toward a trip.
+ * `rollback` child (the canary's); a deploy that is healthy but wrong is not seen. In standard mode
+ * (and under YOLO once held) a paused class stays paused until an owner acts; the 24 h window only
+ * decides what counts toward a trip. An auto-resume happens on the first `check` after the
+ * cool-down, so it is as late as the tick interval.
  * `isClassPaused` scans the mission's events on every call (no cache), so the grant gate pays one
  * event read per gated call.
  */
@@ -68,6 +79,18 @@ import { yoloActive } from '../yolo-active';
 export const DEFAULT_FAILED_DEPLOYS = 2;
 export const DEFAULT_REVERTS = 3;
 export const BREAKER_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** YOLO: the first cool-down before a paused class resumes on its own. */
+export const BREAKER_COOLDOWN_MS = 15 * 60 * 1000;
+/** YOLO: the longest cool-down, whatever the number of re-trips. */
+export const BREAKER_COOLDOWN_MAX_MS = 4 * 60 * 60 * 1000;
+/** YOLO: auto-resumes since the owner last resumed a class; the trip after the last one holds it. */
+export const MAX_AUTO_RESUMES = 3;
+
+/** The cool-down after `resumes` earlier auto-resumes: 15 min, doubling, capped at 4 h. */
+export const coolDownMs = (resumes: number): number =>
+  Math.min(BREAKER_COOLDOWN_MS * 2 ** resumes, BREAKER_COOLDOWN_MAX_MS);
+
+const minutes = (ms: number): string => `${Math.round(ms / 60000)} minutes`;
 
 /** Classes the breaker never pauses: they are how an owner or the canary gets back. */
 const NEVER_PAUSED: readonly string[] = ['undo', 'rollback'];
@@ -141,28 +164,42 @@ const parse = (e: MissionEvent): Record<string, unknown> => {
  * `counted_until`, else its `at`, is the cutoff). An owner's "Resume" (option 1) on a breaker FYI
  * (`key: "breaker:<class>:..."`, written by `mission:auto`) resumes too, at the override's `at`,
  * unless a newer trip has paused the class since. Only a `decision` with code `override` counts:
- * `auto_closed` and `default_applied` do not. Pure.
+ * `auto_closed` and `default_applied` do not. A `{ paused: false, auto_resume: true }` event by
+ * `mission:auto` (the YOLO cool-down, `#autoResume`) resumes too and counts toward
+ * `autoResumes`, which an owner resume sets back to 0. Pure.
  */
 function scan(events: readonly MissionEvent[]): {
   paused: Map<string, number>;
   resumedAt: Map<string, number>;
+  /** Per class, when its current pause began (ms). */
+  pausedAt: Map<string, number>;
+  /** Per class, YOLO auto-resumes since the owner last resumed it. */
+  autoResumes: Map<string, number>;
 } {
   const paused = new Map<string, number>();
   const resumedAt = new Map<string, number>();
+  const pausedAt = new Map<string, number>();
+  const autoResumes = new Map<string, number>();
   const fyiClass = new Map<string, string>();
-  const resume = (cls: string, at: number): void => {
+  const resume = (cls: string, at: number, auto = false): void => {
     paused.delete(cls);
+    pausedAt.delete(cls);
     resumedAt.set(cls, Math.max(resumedAt.get(cls) ?? 0, at));
+    autoResumes.set(cls, auto ? (autoResumes.get(cls) ?? 0) + 1 : 0);
   };
   for (const e of events) {
     const p = parse(e);
     const at = Date.parse(e.at);
     if (e.kind === 'breaker' && typeof p.class === 'string' && typeof p.paused === 'boolean') {
+      const cutoff = typeof p.counted_until === 'number' ? p.counted_until : at;
       if (p.paused) {
         paused.set(p.class, typeof p.count === 'number' ? p.count : 0);
+        pausedAt.set(p.class, at);
         for (const [id, cls] of fyiClass) if (cls === p.class) fyiClass.delete(id);
       } else if (isOwnerActor({ id: e.actor })) {
-        resume(p.class, typeof p.counted_until === 'number' ? p.counted_until : at);
+        resume(p.class, cutoff);
+      } else if (e.actor === 'mission:auto' && p.auto_resume === true && paused.has(p.class)) {
+        resume(p.class, cutoff, true);
       }
     } else if (
       e.kind === 'fyi' &&
@@ -183,7 +220,7 @@ function scan(events: readonly MissionEvent[]): {
       if (cls !== undefined && paused.has(cls)) resume(cls, at);
     }
   }
-  return { paused, resumedAt };
+  return { paused, resumedAt, pausedAt, autoResumes };
 }
 
 /** The classes a mission has paused, with the failure count that paused each, oldest first. */
@@ -236,13 +273,32 @@ export function unpauseClass(
 ): { ok: true } | { ok: false; code: string } {
   if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' };
   if (!isClassPaused(deps.store, missionId, cls)) return { ok: false, code: 'not_paused' };
-  deps.audit.append({
+  appendResume(deps, missionId, cls, actor);
+  return { ok: true };
+}
+
+/**
+ * The `breaker { paused: false }` row itself: written by `unpauseClass` (an owner) and by the YOLO
+ * cool-down (`#autoResume`, actor `mission:auto`, `auto_resume: true`). Nothing else writes it.
+ */
+function appendResume(
+  deps: UnpauseDeps,
+  missionId: string,
+  cls: string,
+  actor: MissionActor,
+  auto?: { coolDownMs: number },
+): MissionEvent {
+  return deps.audit.append({
     missionId,
     kind: 'breaker',
     actor,
-    payload: { class: cls, paused: false, counted_until: deps.now?.() ?? Date.now() },
+    payload: {
+      class: cls,
+      paused: false,
+      counted_until: deps.now?.() ?? Date.now(),
+      ...(auto !== undefined ? { auto_resume: true, cool_down_ms: auto.coolDownMs } : {}),
+    },
   });
-  return { ok: true };
 }
 
 const ids = (a: readonly MissionAction[]): string[] => a.map((x) => x.id);
@@ -262,7 +318,11 @@ export class MissionCircuitBreaker {
     const charter = await this.#d.charter(missionId);
     const yolo = yoloActive(mission.mode, await this.#d.constitution());
     const events = store.listEvents(missionId);
-    const { paused, resumedAt } = scan(events);
+    const scanned = scan(events);
+    const { paused, resumedAt, autoResumes } = scanned;
+    // Under YOLO a pause past its cool-down ends here, before trips are counted, so the failures
+    // up to the resume (its `counted_until`) do not trip it again at once.
+    if (yolo) this.#autoResume(mission, scanned);
     const counted = new Set<string>();
     for (const e of events) {
       const list = e.kind === 'breaker' ? parse(e).action_ids : undefined;
@@ -276,7 +336,62 @@ export class MissionCircuitBreaker {
       paused: yolo ? paused : new Map(),
     });
     if (trips.length === 0) return { tripped: false };
-    return yolo ? this.#pause(mission, trips) : this.#demote(mission, trips, charter?.level);
+    return yolo
+      ? this.#pause(mission, trips, autoResumes)
+      : this.#demote(mission, trips, charter?.level);
+  }
+
+  /**
+   * YOLO only: every paused class whose cool-down has passed resumes, as `mission:auto`, with a
+   * `decision` row and an FYI in one transaction. A class at `MAX_AUTO_RESUMES` stays paused (its
+   * trip already recorded `breaker_held`). Updates `s` in place, so the trip count that follows
+   * sees the resume.
+   */
+  #autoResume(mission: Mission, s: ReturnType<typeof scan>): void {
+    const now = this.#d.now?.() ?? Date.now();
+    for (const [cls] of [...s.paused]) {
+      const resumes = s.autoResumes.get(cls) ?? 0;
+      if (resumes >= MAX_AUTO_RESUMES) continue;
+      const since = s.pausedAt.get(cls);
+      const wait = coolDownMs(resumes);
+      if (since === undefined || now - since < wait) continue;
+      const label = labelOf(cls);
+      const text = `${label} resumed on its own after a ${minutes(wait)} pause (resume ${resumes + 1} of ${MAX_AUTO_RESUMES}). If it fails again it pauses for longer.`;
+      this.#atomic(() => {
+        appendResume({ ...this.#d, now: () => now }, mission.id, cls, 'mission:auto', {
+          coolDownMs: wait,
+        });
+        const fyi = this.#d.audit.append({
+          missionId: mission.id,
+          kind: 'fyi',
+          actor: 'mission:auto',
+          payload: {
+            code: 'breaker_resumed',
+            text,
+            options: [],
+            decided: { index: 0, label: 'Resumed' },
+          },
+        });
+        this.#d.audit.append({
+          missionId: mission.id,
+          kind: 'decision',
+          actor: 'mission:auto',
+          parentId: fyi.id,
+          payload: {
+            code: 'breaker_auto_resume',
+            policy: 'yolo.breaker.auto_resume',
+            via: 'mission_yolo',
+            class: cls,
+            cool_down_ms: wait,
+            auto_resumes: resumes + 1,
+            reasoning: `The ${minutes(wait)} cool-down after the trip has passed; YOLO resumes the class instead of asking the owner.`,
+          },
+        });
+      });
+      s.paused.delete(cls);
+      s.resumedAt.set(cls, now);
+      s.autoResumes.set(cls, resumes + 1);
+    }
   }
 
   #trips(
@@ -431,10 +546,15 @@ export class MissionCircuitBreaker {
     return { tripped: true, mode: 'standard', demotedTo: to };
   }
 
-  async #pause(mission: Mission, trips: Trip[]): Promise<BreakerOutcome> {
+  async #pause(
+    mission: Mission,
+    trips: Trip[],
+    autoResumes: ReadonlyMap<string, number>,
+  ): Promise<BreakerOutcome> {
     const { audit, questions } = this.#d;
     let pausedClass: string | undefined;
-    const cards: Array<{ cls: string; count: number; key: string }> = [];
+    const cards: Array<{ cls: string; count: number; key: string; held: boolean; wait: number }> =
+      [];
     for (const t of trips) {
       // A trip that names no class (reverts of undo rows only) is recorded and pauses nothing.
       audit.append({
@@ -452,10 +572,31 @@ export class MissionCircuitBreaker {
       });
       if (t.cls === null) continue;
       pausedClass ??= t.cls;
+      const resumes = autoResumes.get(t.cls) ?? 0;
+      const held = resumes >= MAX_AUTO_RESUMES;
+      if (held) {
+        // Re-tripped after every auto-resume: the mission stops retrying this class on its own.
+        // Recorded as its decision, never asked; the owner resumes it (`unpauseClass` or the FYI).
+        audit.append({
+          missionId: mission.id,
+          kind: 'decision',
+          actor: 'mission:auto',
+          payload: {
+            code: 'breaker_held',
+            policy: 'yolo.breaker.hold',
+            via: 'mission_yolo',
+            class: t.cls,
+            auto_resumes: resumes,
+            reasoning: `${labelOf(t.cls)} failed again after ${resumes} automatic resumes; it stays paused until the owner resumes it.`,
+          },
+        });
+      }
       cards.push({
         cls: t.cls,
         count: t.count,
         key: `breaker:${t.cls}:${t.trigger}:${t.ids[0] ?? ''}`,
+        held,
+        wait: coolDownMs(resumes),
       });
     }
     // Every pause is stored before any FYI is sent, so a throwing `ask` cannot leave a trip
@@ -464,11 +605,18 @@ export class MissionCircuitBreaker {
     let failure: unknown;
     for (const c of cards) {
       try {
-        // The FYI never asks: under YOLO `ask` records the default ("Keep paused") and sends a card.
+        // The FYI never asks: under YOLO `ask` records the default (option 0) and sends a card. The
+        // owner may still override with option 1, "Resume" (`scan`).
+        const label = labelOf(c.cls);
         await questions.ask({
           missionId: mission.id,
-          text: `${labelOf(c.cls)} is paused after ${c.count} failures. Everything else continues.`,
-          options: [{ label: 'Keep paused' }, { label: `Resume ${labelOf(c.cls).toLowerCase()}` }],
+          text: c.held
+            ? `${label} is paused after ${c.count} failures. It failed again after ${MAX_AUTO_RESUMES} automatic resumes, so it stays paused until you resume it. Everything else continues.`
+            : `${label} is paused after ${c.count} failures. It resumes on its own in ${minutes(c.wait)}. Everything else continues.`,
+          options: [
+            { label: c.held ? 'Keep paused' : `Resume after ${minutes(c.wait)}` },
+            { label: `Resume ${label.toLowerCase()} now` },
+          ],
           recommended: 0,
           key: c.key,
         });

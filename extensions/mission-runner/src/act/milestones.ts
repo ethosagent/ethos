@@ -1,11 +1,13 @@
 import type {
   Constitution,
+  Milestone,
   Mission,
   MissionCharter,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
+import { yoloActive } from '../yolo-active';
 import { buildMilestoneMessage, renderFindings } from './milestone-context';
 import {
   globProblem,
@@ -22,6 +24,11 @@ export type { MilestoneEvidence, MilestoneFinding, MilestoneScope };
 
 /** A milestone gets its first run and one retry with the findings. */
 export const MAX_MILESTONE_ATTEMPTS = 2;
+/**
+ * YOLO: how many times a parked milestone is tried again on the mission's own decision (each with a
+ * fresh `MAX_MILESTONE_ATTEMPTS` and the last findings) before it is set aside.
+ */
+export const YOLO_MILESTONE_RETRIES = 2;
 const MAX_SUMMARY_CHARS = 4000;
 
 /**
@@ -100,7 +107,8 @@ export type StartMilestoneResult =
     };
 
 export type ValidateMilestoneResult =
-  | { outcome: 'passed' | 'retried' | 'parked' }
+  /** `reopened`: YOLO only, parked and put straight back to `pending` by the mission (`#yoloParked`). */
+  | { outcome: 'passed' | 'retried' | 'parked' | 'reopened' }
   | { outcome: 'not_validatable'; code?: 'no_charter' };
 
 /** Audit codes (kind `milestone`) written in the same transaction as a park: one per park. */
@@ -113,6 +121,37 @@ const FINDING_ASK_CHARS = 200;
  * first because `KEY_MAX` clips the tail of a key.
  */
 const askKey = (milestoneId: string, park: number): string => `milestone:${park}:${milestoneId}`;
+
+/** The first few findings, each worker string clipped: what an FYI, a question or a decision row shows. */
+const clipFindings = (findings: readonly MilestoneFinding[]): MilestoneFinding[] =>
+  findings
+    .slice(0, FINDINGS_IN_ASK)
+    .map(
+      (f): MilestoneFinding =>
+        f.kind === 'scope'
+          ? { ...f, path: clipText(f.path, FINDING_ASK_CHARS) }
+          : { ...f, text: clipText(f.text, FINDING_ASK_CHARS) },
+    );
+
+/**
+ * The findings of a stored FAILING validator verdict (`validatorVerdictJson`), or none. Only
+ * well-formed entries are kept; their strings are the worker's and `renderFindings` quotes them.
+ */
+function findingsOf(json: string | null): MilestoneFinding[] {
+  if (json === null) return [];
+  try {
+    const v = JSON.parse(json) as { passed?: unknown; findings?: unknown };
+    if (v?.passed !== false || !Array.isArray(v.findings)) return [];
+    return v.findings.filter((f): f is MilestoneFinding => {
+      if (f === null || typeof f !== 'object') return false;
+      const x = f as Record<string, unknown>;
+      if (x.kind === 'scope') return typeof x.path === 'string';
+      return (x.kind === 'check' || x.kind === 'demo') && typeof x.text === 'string';
+    });
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Milestones inside a locked version (plan D9, Task 4.3).
@@ -128,6 +167,13 @@ const askKey = (milestoneId: string, park: number): string => `milestone:${park}
  *   findings; the second parks the milestone and tells the owner through `MissionDecisionService.ask`
  *   (a question in standard mode, an FYI under YOLO). The mission and its other items carry on.
  * - `reopen` puts a parked milestone back to `pending` once the owner answered "Try it again".
+ * - Under YOLO (`yoloActive`) a parked milestone is never a question: `#yoloParked` puts it back to
+ *   `pending` itself, up to `YOLO_MILESTONE_RETRIES` times (decision `milestone_auto_retry`, policy
+ *   `yolo.milestone.retry`, actor `mission:auto`, via `mission_yolo`, with the findings, plus an
+ *   FYI), and `start` feeds the stored findings into the new first message. Past the cap it records
+ *   `milestone_skipped` (policy `yolo.milestone.skip`) with the findings and sends an FYI through
+ *   `ask` (an FYI under YOLO), where the owner may still choose "Try it again". `start` runs the same
+ *   step for a milestone parked before YOLO was on. Pinned by `milestone-yolo.test.ts`.
  *
  * Limitations: no production caller binds `MilestoneGoalPort` and `MilestoneEvidencePort` yet
  * (nothing in `packages/wiring` constructs this class), so no live mission runs milestones. A crash
@@ -182,12 +228,28 @@ export class MissionMilestones {
     }
     const list = store.listMilestones(mission.id, versionId);
     if (list.length === 0) return { ok: false, code: 'none' };
-    const next = list.find((m) => m.state !== 'passed');
-    if (next === undefined) return { ok: false, code: 'done' };
-    if (next.state === 'running' || next.state === 'validating') return { ok: false, code: 'busy' };
+    const first = list.find((m) => m.state !== 'passed');
+    if (first === undefined) return { ok: false, code: 'done' };
+    if (first.state === 'running' || first.state === 'validating') {
+      return { ok: false, code: 'busy' };
+    }
+    const scope = parseScope(first.scopeJson);
+    // Under YOLO a parked milestone (parked before YOLO was on, or a park whose reopen did not run)
+    // is decided here, never left waiting for an answer.
+    const reopened =
+      first.state === 'parked' &&
+      scope !== null &&
+      (await this.#yolo(mission)) &&
+      (await this.#yoloParked(mission, first, scope, findingsOf(first.validatorVerdictJson))) ===
+        'reopened';
+    const next = reopened
+      ? (store.listMilestones(mission.id, versionId).find((m) => m.id === first.id) ?? first)
+      : first;
     if (next.state !== 'pending') return { ok: false, code: 'blocked' };
-    const scope = parseScope(next.scopeJson);
     if (scope === null) return { ok: false, code: 'bad_scope' };
+    // A reopened milestone (owner "Try it again" or a YOLO retry) keeps its last failing verdict:
+    // the new first message carries those findings, like the in-place retry does.
+    const retryFindings = next.attempts === 0 ? findingsOf(next.validatorVerdictJson) : [];
     const charter = await this.#deps.charter(mission.id);
     if (charter === null) return { ok: false, code: 'no_charter' };
     const lastPassed = list.filter((m) => m.state === 'passed' && m.ordinal < next.ordinal).at(-1);
@@ -224,6 +286,7 @@ export class MissionMilestones {
           scope,
           ordinal: next.ordinal,
           lastPassedSummary: lastPassed?.summaryMd ?? null,
+          ...(retryFindings.length > 0 ? { findings: retryFindings } : {}),
         }),
       });
       return { ok: true, milestoneId: next.id, ordinal: next.ordinal, goalId: goal.id };
@@ -366,21 +429,137 @@ export class MissionMilestones {
           return true;
         });
         if (parked) {
-          await this.#tell(
-            mission,
-            found.ordinal,
-            scope,
-            milestoneId,
-            verdict.findings,
-            'retry_start',
-          ).catch(() => undefined);
+          await this.#afterPark(mission, milestoneId, scope, verdict.findings, 'retry_start').catch(
+            () => undefined,
+          );
         }
         throw err;
       }
       return { outcome: 'retried' };
     }
-    await this.#tell(mission, found.ordinal, scope, milestoneId, verdict.findings);
-    return { outcome: 'parked' };
+    const after = await this.#afterPark(mission, milestoneId, scope, verdict.findings);
+    return { outcome: after === 'reopened' ? 'reopened' : 'parked' };
+  }
+
+  /** After a park: the owner's question (standard), or the mission's own decision (YOLO). */
+  async #afterPark(
+    mission: Mission,
+    milestoneId: string,
+    scope: MilestoneScope,
+    findings: readonly MilestoneFinding[],
+    why: 'validation' | 'retry_start' = 'validation',
+  ): Promise<'asked' | 'reopened' | 'skipped'> {
+    const parked = this.#deps.store.listMilestones(mission.id).find((m) => m.id === milestoneId);
+    if (parked === undefined) return 'skipped';
+    if (await this.#yolo(mission)) return this.#yoloParked(mission, parked, scope, findings);
+    await this.#tell(mission, parked.ordinal, scope, milestoneId, findings, why);
+    return 'asked';
+  }
+
+  async #yolo(mission: Mission): Promise<boolean> {
+    return yoloActive(mission.mode, await this.#deps.constitution());
+  }
+
+  /**
+   * YOLO: a parked milestone is tried again by the mission itself, up to `YOLO_MILESTONE_RETRIES`
+   * times (back to `pending` with a fresh attempt budget; `start` feeds the stored findings in),
+   * each with a `milestone_auto_retry` decision and an FYI in one transaction. Past the cap it is
+   * set aside once per park: a `milestone_skipped` decision with the findings, and the FYI through
+   * `ask` (never a question under YOLO), on which the owner may still choose "Try it again".
+   */
+  async #yoloParked(
+    mission: Mission,
+    m: Milestone,
+    scope: MilestoneScope,
+    findings: readonly MilestoneFinding[],
+  ): Promise<'reopened' | 'skipped'> {
+    const { store, audit } = this.#deps;
+    const park = this.#parks(mission.id, m.id);
+    const shown = clipFindings(findings);
+    const title = JSON.stringify(clipText(scope.title, FINDING_ASK_CHARS));
+    const base = {
+      via: 'mission_yolo',
+      milestone_id: m.id,
+      ordinal: m.ordinal,
+      park,
+      findings: shown,
+    };
+    const retries = this.#decisions(mission.id, m.id, 'milestone_auto_retry').length;
+    if (retries < YOLO_MILESTONE_RETRIES) {
+      const text = `Milestone ${m.ordinal} (${title}) failed validation and was parked. The mission is trying it again with the ${findings.length} finding${findings.length === 1 ? '' : 's'} (retry ${retries + 1} of ${YOLO_MILESTONE_RETRIES}).`;
+      const done = this.#run(() => {
+        const fresh = store.listMilestones(mission.id).find((x) => x.id === m.id);
+        if (fresh?.state !== 'parked') return false;
+        store.setMilestoneResult(m.id, { attempts: 0 });
+        store.setMilestoneState(m.id, 'pending');
+        const fyi = audit.append({
+          missionId: mission.id,
+          kind: 'fyi',
+          actor: 'mission:auto',
+          refStore: 'missions',
+          refId: m.id,
+          payload: {
+            code: 'milestone_retried',
+            text,
+            options: [],
+            decided: { index: 0, label: 'Tried again' },
+          },
+        });
+        audit.append({
+          missionId: mission.id,
+          kind: 'decision',
+          actor: 'mission:auto',
+          parentId: fyi.id,
+          refStore: 'missions',
+          refId: m.id,
+          payload: {
+            ...base,
+            code: 'milestone_auto_retry',
+            policy: 'yolo.milestone.retry',
+            retry: retries + 1,
+            reasoning: `YOLO tries a parked milestone again with its findings, up to ${YOLO_MILESTONE_RETRIES} times, instead of asking the owner.`,
+          },
+        });
+        return true;
+      });
+      return done ? 'reopened' : 'skipped';
+    }
+    // Once per park: a later `start` on the same parked milestone must not repeat the FYI.
+    const skippedThisPark = this.#decisions(mission.id, m.id, 'milestone_skipped').some(
+      (p) => p.park === park,
+    );
+    if (skippedThisPark) return 'skipped';
+    audit.append({
+      missionId: mission.id,
+      kind: 'decision',
+      actor: 'mission:auto',
+      refStore: 'missions',
+      refId: m.id,
+      payload: {
+        ...base,
+        code: 'milestone_skipped',
+        policy: 'yolo.milestone.skip',
+        retries,
+        reasoning: `The milestone failed validation after ${retries} automatic retries; the mission sets it aside instead of asking the owner. Later milestones wait for it.`,
+      },
+    });
+    await this.#tell(mission, m.ordinal, scope, m.id, findings, 'yolo_skip');
+    return 'skipped';
+  }
+
+  /** The payloads of this milestone's `decision` rows with `code`, oldest first. */
+  #decisions(missionId: string, milestoneId: string, code: string): Array<Record<string, unknown>> {
+    const out: Array<Record<string, unknown>> = [];
+    for (const e of this.#deps.store.listEvents(missionId)) {
+      if (e.kind !== 'decision' || e.refId !== milestoneId || e.actor !== 'mission:auto') continue;
+      try {
+        const p = JSON.parse(e.payloadJson) as Record<string, unknown>;
+        if (p !== null && typeof p === 'object' && p.code === code) out.push(p);
+      } catch {
+        // An unreadable row is not a decision of this kind.
+      }
+    }
+    return out;
   }
 
   /** A parked milestone the owner said to try again goes back to `pending`, with a fresh retry budget. */
@@ -444,24 +623,19 @@ export class MissionMilestones {
     scope: MilestoneScope,
     milestoneId: string,
     findings: readonly MilestoneFinding[],
-    why: 'validation' | 'retry_start' = 'validation',
+    why: 'validation' | 'retry_start' | 'yolo_skip' = 'validation',
   ): Promise<void> {
     // The text stays far under `STORED_TEXT_MAX` (tell/questions.ts `ask` strips `approve` from a
     // longer text, so "Try it again" could never be approved): a count, the first few findings
     // clipped and JSON-quoted. The full findings are in the milestone's stored validator verdict.
     // Later milestones wait in both modes: `start` refuses past a parked milestone.
-    const shown = findings
-      .slice(0, FINDINGS_IN_ASK)
-      .map(
-        (f): MilestoneFinding =>
-          f.kind === 'scope'
-            ? { ...f, path: clipText(f.path, FINDING_ASK_CHARS) }
-            : { ...f, text: clipText(f.text, FINDING_ASK_CHARS) },
-      );
-    const header =
-      why === 'validation'
-        ? `Milestone ${ordinal} (${JSON.stringify(clipText(scope.title, FINDING_ASK_CHARS))}) failed validation twice and is parked. Later milestones wait for it.`
-        : `Milestone ${ordinal} (${JSON.stringify(clipText(scope.title, FINDING_ASK_CHARS))}) failed validation and its retry could not start, so it is parked. Later milestones wait for it.`;
+    const shown = clipFindings(findings);
+    const title = JSON.stringify(clipText(scope.title, FINDING_ASK_CHARS));
+    const header = {
+      validation: `Milestone ${ordinal} (${title}) failed validation twice and is parked. Later milestones wait for it.`,
+      retry_start: `Milestone ${ordinal} (${title}) failed validation and its retry could not start, so it is parked. Later milestones wait for it.`,
+      yolo_skip: `Milestone ${ordinal} (${title}) still failed validation after ${YOLO_MILESTONE_RETRIES} automatic retries, so the mission set it aside. Later milestones wait for it until you choose "Try it again".`,
+    }[why];
     const more =
       findings.length > shown.length
         ? `\nShowing ${shown.length} of ${findings.length} findings; the full list is in the milestone's validator verdict.`

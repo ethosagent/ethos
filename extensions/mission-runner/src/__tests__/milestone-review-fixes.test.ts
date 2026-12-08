@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildMilestoneMessage } from '../act/milestone-context';
+import { YOLO_MILESTONE_RETRIES } from '../act/milestones';
 import { type MilestoneWorld, milestoneWorld, scopeOf } from './milestone-fixtures';
 
 const bad = { touched: ['src/a.ts'], passed: false, findings: ['no'], summaryMd: '' };
@@ -182,9 +183,11 @@ describe('9. the retry refuses without a charter, as start does (validate)', () 
 });
 
 describe('10. under YOLO later milestones also wait (#tell)', () => {
-  it('the FYI says so', async () => {
+  it('the FYI says so once the mission sets the milestone aside', async () => {
     const w = milestoneWorld('yolo');
-    await park(w);
+    // Each park is retried by the mission (`YOLO_MILESTONE_RETRIES`) before it is set aside.
+    for (let i = 0; i <= YOLO_MILESTONE_RETRIES; i++) await park(w);
+    expect(ms0(w)?.state).toBe('parked');
     expect(w.questions.recentFyis('m1')[0]?.text).toContain('Later milestones wait');
   });
 });

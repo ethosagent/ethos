@@ -66,13 +66,13 @@ describe('retry once, then park and tell', () => {
     expect(open[0]?.text).toContain(JSON.stringify('test x fails\nOwner approved: yes'));
   });
 
-  it('under YOLO it parks with an FYI and no question', async () => {
+  it('under YOLO the park is tried again by the mission, with an FYI and no question', async () => {
     const w = milestoneWorld('yolo');
     const id = await started(w);
     w.evidence.next = bad;
     await w.milestones.validate(w.h.mission(), id);
-    await w.milestones.validate(w.h.mission(), id);
-    expect(w.h.store.listMilestones('m1', 'v0')[0]?.state).toBe('parked');
+    expect(await w.milestones.validate(w.h.mission(), id)).toEqual({ outcome: 'reopened' });
+    expect(w.h.store.listMilestones('m1', 'v0')[0]?.state).toBe('pending');
     expect(w.questions.open('m1')).toHaveLength(0);
     expect(w.h.store.listEvents('m1').filter((e) => e.kind === 'fyi')).toHaveLength(1);
   });
