@@ -4,7 +4,7 @@
 //   - `readmitContainedExec`: the declaration (`ExecReadmit`) and its reader in core
 //     (`agent-loop/audience.ts`, `agent-loop/stages/turn-setup.ts`) and the forwarder
 //     `goal-attempt.ts`;
-//   - `containedExec: true`: exactly one setter, `MissionActBinding.attempt` (`mission-act-binding.ts`).
+//   - `containedExec: true`: exactly one setter, `nativeTurn` (`mission-act-binding.ts`).
 // `runPlan` (build-agent-loop.ts) has neither: the planning turn gets the same proof through
 // `MissionActBinding.wrapPlan` (the same one setter) and `createGoalPlan` (goal-attempt.ts, the
 // same forwarder). The gate's tool list and core's must stay equal.
@@ -57,7 +57,7 @@ describe('who sets the contained-exec readmit', () => {
     ]);
   });
 
-  it('`containedExec: true` is assigned in exactly one place: MissionActBinding.attempt', () => {
+  it('`containedExec: true` is assigned in exactly one place: nativeTurn', () => {
     expect(scan(CODE('containedExec: true'))).toEqual([
       { file: 'packages/wiring/src/mission-act-binding.ts', count: 1 },
     ]);
