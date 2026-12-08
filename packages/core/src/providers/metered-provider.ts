@@ -171,6 +171,7 @@ export class MeteredProvider implements LLMProvider {
         if (sourceClass === 'turn_utility' && scope?.open && scope.charge && sum.cost > 0) {
           scope.charge(sum.cost);
         }
+        if (scope?.open && scope.onSpend && sum.cost > 0) scope.onSpend(sum.cost);
       }
     }
   }

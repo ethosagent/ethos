@@ -82,7 +82,8 @@ describe('GoalRunner: sandbox usage event', () => {
     expect(ev[0]?.payload).toEqual({ source: 'sandbox', costUsd: 0.15, activeSeconds: 42 });
   });
 
-  it('goal.costUsd stays the LLM sum only', async () => {
+  // A mission hold settles at goal.costUsd, so the workspace's compute is part of it (goal-cost.ts).
+  it('goal.costUsd is the LLM sum plus the compute spend', async () => {
     const r = runner({
       judgeCheck: passJudge,
       store,
@@ -92,7 +93,7 @@ describe('GoalRunner: sandbox usage event', () => {
     const goal = goalOf();
     await r.startGoal(goal.id);
     await waitFor(status(store, goal.id, 'completed'), 'completed');
-    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.4, 10);
+    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.55, 10);
   });
 
   it('an unchanged second status write (judging then exhausted) emits nothing more', async () => {

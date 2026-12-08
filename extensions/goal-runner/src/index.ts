@@ -29,6 +29,7 @@ import {
   preflightDraft,
   settleDrafting,
 } from './draft-checks';
+import { judgeScope, stampSpend } from './goal-cost';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
 import { runPlanningPhase, spent } from './plan-run';
@@ -218,7 +219,8 @@ export class GoalRunner {
     extra?: Parameters<GoalStore['updateStatus']>[2],
   ): boolean {
     const lease = run?.lease ?? this.activeRuns.get(goalId)?.lease ?? this.ownerId;
-    const ok = this.store.updateRunStatus(goalId, lease, status, extra);
+    const stamped = stampSpend({ store: this.store, ws: this.ws }, goalId, status, extra);
+    const ok = this.store.updateRunStatus(goalId, lease, status, stamped);
     if (ok) this.ws.statusWritten(goalId, status, extra?.errorText, this.shuttingDown);
     return ok;
   }
@@ -798,9 +800,6 @@ export class GoalRunner {
     let turns = 0;
     let tools = 0;
     let costUsd = 0;
-    // What the goal already spent before this attempt (the plan turn, earlier attempts): `goal.costUsd`
-    // is the goal's whole spend, so every write of it below adds this attempt's `costUsd` to this.
-    const priorCostUsd = this.store.get(goal.id)?.costUsd ?? 0;
     let inputTokens = 0;
     let outputTokens = 0;
     let pendingText = '';
@@ -995,7 +994,7 @@ export class GoalRunner {
           const written = this.setStatus(controller, goal.id, 'failed', {
             errorText: fatalError,
             outputPartial: accumulated || output,
-            ...spent(priorCostUsd + costUsd),
+            ...spent(costUsd),
           });
           if (written) this.notify.fireGoalFailed(goal, fatalError, accumulated || output);
           cleanupInjector?.();
@@ -1054,11 +1053,7 @@ export class GoalRunner {
           }
           // Recovery exhausted → terminal failure (owner decision: fail, don't ask).
           const errorText = recoveryExhaustedText(stopCause, recoveryCount);
-          const failed = {
-            errorText,
-            outputPartial: accumulated || output,
-            ...spent(priorCostUsd + costUsd),
-          };
+          const failed = { errorText, outputPartial: accumulated || output, ...spent(costUsd) };
           if (this.setStatus(controller, goal.id, 'failed', failed)) {
             this.notify.fireGoalFailed(goal, errorText, failed.outputPartial);
           }
@@ -1094,7 +1089,7 @@ export class GoalRunner {
       const written = this.setStatus(controller, goal.id, 'failed', {
         errorText: msg,
         outputPartial: accumulated || output,
-        ...spent(priorCostUsd + costUsd),
+        ...spent(costUsd),
       });
       if (written) this.notify.fireGoalFailed(goal, msg, accumulated || output);
       cleanupInjector?.();
@@ -1131,7 +1126,6 @@ export class GoalRunner {
       turnCount: turns,
       toolCount: tools,
       tokenCount: inputTokens + outputTokens,
-      costUsd: priorCostUsd + costUsd,
     });
 
     if (completionSummary !== undefined) {
@@ -1362,18 +1356,16 @@ export class GoalRunner {
     const exec = this.execAcceptanceCheck;
     // A judge model call is billed to this goal, never to whatever async
     // context the run started from (plan background-usage-accounting D10).
-    const verdict = await withUsageScope(
-      { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
-      () =>
-        judge(
-          { output, spec, goalText: goal.goalText },
-          {
-            ...(exec
-              ? { execCommand: (cmd) => exec(cmd, { personalityId: goal.personalityId, goalId }) }
-              : {}),
-            ...(this.judgeCheck ? { judgeCheck: this.judgeCheck } : {}),
-          },
-        ),
+    const verdict = await withUsageScope(judgeScope(this.store, goal), () =>
+      judge(
+        { output, spec, goalText: goal.goalText },
+        {
+          ...(exec
+            ? { execCommand: (cmd) => exec(cmd, { personalityId: goal.personalityId, goalId }) }
+            : {}),
+          ...(this.judgeCheck ? { judgeCheck: this.judgeCheck } : {}),
+        },
+      ),
     );
 
     this.store.updateAttempt(goalId, attemptN, {
@@ -1489,16 +1481,14 @@ export class GoalRunner {
 
     let result: GoalVerifyResult;
     try {
-      result = await withUsageScope(
-        { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
-        () =>
-          verifier.verify({
-            goal,
-            attemptN,
-            output,
-            ...(summary === undefined ? {} : { summary }),
-            signal,
-          }),
+      result = await withUsageScope(judgeScope(this.store, goal), () =>
+        verifier.verify({
+          goal,
+          attemptN,
+          output,
+          ...(summary === undefined ? {} : { summary }),
+          signal,
+        }),
       );
     } catch (err) {
       if (run && this.endIfStopped(goalId, run)) return false;

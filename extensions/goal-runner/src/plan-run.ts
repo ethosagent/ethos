@@ -212,9 +212,10 @@ export async function runPlanningPhase<C extends AbortController>(
   }
 
   // Persist the plan and return to 'running'; the attempt loop takes over.
-  // The plan turn's cost goes onto the goal now: each attempt adds its own on top (`runAttemptLoop`,
-  // `priorCostUsd`), so a completed goal's `costUsd` is the whole spend and a mission hold settles at it.
-  d.setStatus(controller, goal.id, 'running', { planMd: plan, ...spent(planCostUsd) });
+  // The plan turn's cost is a `usage` event: `stampSpend` (goal-cost.ts) adds it to every later total.
+  if (planCostUsd > 0)
+    d.store.appendEvent(goal.id, 'usage', { source: 'plan', costUsd: planCostUsd });
+  d.setStatus(controller, goal.id, 'running', { planMd: plan });
   d.store.appendEvent(goal.id, 'plan_ready', { summary: plan.slice(0, 200) });
   return true;
 }
