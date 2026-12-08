@@ -67,6 +67,8 @@ export function firstJsonBlock(text: string): unknown {
  */
 export function createMissionThinkTurn(deps: MissionThinkTurnDeps) {
   return async (input: ThinkTurnInput): Promise<unknown> => {
+    // A lost, ended or abandoned tick writes nothing: no hold row, no model call.
+    if (tickLockState.lost()) throw new Error('missions_lock_lost');
     const base = `think-${input.missionId}-${input.kind}-${input.versionId}-`;
     const n =
       deps.store.listReservations(input.missionId).filter((r) => r.id.startsWith(base)).length + 1;

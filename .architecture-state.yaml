@@ -219,7 +219,7 @@ register_anchors:
 
   G-MSN-ACTIVE:
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
-    - { path: extensions/mission-runner/src/runner.ts, line: 161, contains: "export const MISSIONS_DISABLED" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 173, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }

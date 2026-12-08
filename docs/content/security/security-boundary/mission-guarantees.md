@@ -39,7 +39,7 @@ A [mission](../../using/explanation/missions.md) is a long-running, owner-charte
 ### G-MSN-ACTIVE — A mission acts only while it is allowed to {#g-msn-active}
 
 - **Claim.** A mission acts only while it is active, missions are enabled, its charter is valid and unexpired, and its row does not exceed the charter. Turning `missions.enabled` off stops it at the next tick or call.
-- **Enforced at.** [`guard.ts:64`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/act/guard.ts#L64) (`MissionActGuard.check`, run on every call) and [`runner.ts:161`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/runner.ts#L161) (`MISSIONS_DISABLED`, the kill switch).
+- **Enforced at.** [`guard.ts:64`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/act/guard.ts#L64) (`MissionActGuard.check`, run on every call) and [`runner.ts:173`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/runner.ts#L173) (`MISSIONS_DISABLED`, the kill switch).
 - **Explicitly not covered.** A call that is already running when the switch is turned off finishes; the next one is refused. The tick-hang guard is per process.
 - **Verify it yourself.** `extensions/mission-runner/src/__tests__/mission-act-guard.test.ts` and `mission-kill-switch.test.ts`.
 - **If you need more.** Pause the mission first, then turn the switch off.

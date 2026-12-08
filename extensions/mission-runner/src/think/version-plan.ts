@@ -126,6 +126,8 @@ export class MissionPlanner {
 
   async ensure(mission: Mission): Promise<PlanOutcome> {
     const { store } = this.#deps;
+    // A lost, ended or abandoned tick writes nothing, not even the fallback plan and its fyi.
+    if (this.#deps.tickLock?.lost() === true) return 'discarded';
     const version = currentVersion(store.listVersions(mission.id));
     if (
       version === undefined ||

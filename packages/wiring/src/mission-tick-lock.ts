@@ -18,9 +18,18 @@
 // Overlapping calls are reference-counted: the lock is released when the first call goes outside and
 // taken again once the last one returns; every caller returns only after that re-take, so none ever
 // returns "holding" while nobody holds. `MissionTickLock.release()` closes the binding: a call the
-// runner abandoned (`#bounded`) keeps the binding in its async context, and after the close it never
-// takes the lock again (it throws `missions_lock_lost`); a re-take that lands after the close is
-// released at once. Enforcers: `__tests__/mission-tick-lock.test.ts`.
+// runner abandoned (`#bounded`) keeps the binding in its async context, and after the close
+// `outsideTickLock` throws `missions_lock_lost` BEFORE it runs `fn` (a closed or lost binding never
+// pays for a model call and never takes the lock); a re-take that lands after the close is released
+// at once.
+//
+// An abandoned run: `MissionRunner.#bounded` brackets each mission's work with `tickLockState.scope()`
+// and its abort signal. Once that signal aborts the run is abandoned while the tick goes on with the
+// next mission: `tickLockState.lost()` is true for it and `outsideTickLock` throws `missions_lock_lost`
+// before `fn`, so it can neither give back the lock the live tick holds nor start a model call.
+// `yielding()` of a scope is that run's own, so one mission's yield never re-arms another's timeout.
+// LIMITATION: a call already outside when its run is abandoned keeps running, and re-takes the lock
+// if it is the last one back. Enforcers: `__tests__/mission-tick-lock.test.ts`.
 //
 // Callers MUST re-check what they read before the call once it returns (the mission's state, the
 // version's spec sha, the newest premortem, the charter sha): the owner or another process's tick
@@ -57,14 +66,43 @@ interface Binding {
 
 const bound = new AsyncLocalStorage<Binding>();
 
+/** One mission's run inside the tick (`RunScope.enter`): its own signal and its own outside count. */
+interface Run {
+  signal: AbortSignal | null;
+  outside: number;
+}
+
+const runs = new AsyncLocalStorage<Run>();
+
+/** What `MissionRunner` brackets one mission's tick work with (`#bounded`). */
+export interface RunScope {
+  /** Runs `fn` as that run: once `signal` aborts the run is abandoned and can no longer go outside. */
+  enter<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T>;
+  /** True while a call of THIS run is outside the lock: only its own timeout waits. */
+  yielding(): boolean;
+}
+
 /** What the runner reads (`MissionRunnerDeps.tickLock`); false outside a bound tick. */
 export const tickLockState = {
-  /** True while a slow call runs with the lock given back: the per-mission timeout waits for it. */
-  yielding: (): boolean => (bound.getStore()?.outside ?? 0) > 0,
-  /** True once the tick holds nothing (lock lost, or the tick ended): it must write nothing more. */
+  /** True while a slow call runs with the lock given back (this run's, inside a scope): the per-mission timeout waits for it. */
+  yielding: (): boolean => ((runs.getStore() ?? bound.getStore())?.outside ?? 0) > 0,
+  /**
+   * True once this caller must write nothing more: the lock was lost, the tick ended, or (inside a
+   * scope) the runner abandoned this run. Pinned by `mission-tick-lock.test.ts`.
+   */
   lost: (): boolean => {
     const b = bound.getStore();
-    return b?.lost === true || b?.closed === true;
+    return b?.lost === true || b?.closed === true || runs.getStore()?.signal?.aborted === true;
+  },
+  scope: (): RunScope => {
+    const run: Run = { signal: null, outside: 0 };
+    return {
+      enter: (signal, fn) => {
+        run.signal = signal;
+        return runs.run(run, fn);
+      },
+      yielding: () => run.outside > 0,
+    };
   },
 };
 
@@ -123,12 +161,10 @@ export async function outsideTickLock<T>(fn: () => Promise<T>): Promise<T> {
       // The failure is on `b.lost`; checked below.
     }
   }
-  if (b.lost) throw new Error('missions_lock_lost');
-  if (b.closed) {
-    // The tick ended while this call was abandoned: run it (its result is dropped), never re-take.
-    await fn();
-    throw new Error('missions_lock_lost');
-  }
+  const run = runs.getStore();
+  // A lost or closed binding, or a run the runner abandoned, never runs `fn` (no model call is paid
+  // for) and never touches the lock the live tick holds.
+  if (b.lost || b.closed || run?.signal?.aborted === true) throw new Error('missions_lock_lost');
   if (b.outside === 0) {
     // First call out: give the lock back and open the window the last call to return will settle.
     b.window = new Promise<void>((resolve, reject) => {
@@ -142,12 +178,14 @@ export async function outsideTickLock<T>(fn: () => Promise<T>): Promise<T> {
   }
   const window = b.window as Promise<void>;
   b.outside++;
+  if (run !== undefined) run.outside++;
   let outcome: { ok: true; value: T } | { ok: false; error: unknown };
   try {
     outcome = { ok: true, value: await fn() };
   } catch (error) {
     outcome = { ok: false, error };
   }
+  if (run !== undefined) run.outside--;
   b.outside--;
   if (b.outside === 0) {
     // Last call back: take the lock again for everyone waiting on this window.
@@ -174,10 +212,9 @@ export async function outsideTickLock<T>(fn: () => Promise<T>): Promise<T> {
   try {
     await window;
   } catch (err) {
-    if (!outcome.ok && err instanceof Error && err.cause === undefined) {
-      err.cause = outcome.error;
-    }
-    throw err;
+    // The window's error is shared by every waiter: each gets its own, carrying its own fn error.
+    if (!(err instanceof Error)) throw err;
+    throw new Error(err.message, outcome.ok ? undefined : { cause: outcome.error });
   }
   if (!outcome.ok) throw outcome.error;
   return outcome.value;

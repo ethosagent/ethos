@@ -15,8 +15,9 @@ export interface LandCallerDeps {
 
 /** `code: message` text of a refusal to its code; a tool's own `code` when the text has none. */
 const codeOf = (error: string, fallback: string): string => {
-  const head = /^([a-z][a-z0-9_]*):/.exec(error)?.[1];
-  return head ?? fallback;
+  // `merge.ts` and `git.ts` refuse a ledger row as the bare text `ledger_<status>` (no colon).
+  const head = /^([a-z][a-z0-9_]*):|^(ledger_[a-z_]+)$/.exec(error);
+  return head?.[1] ?? head?.[2] ?? fallback;
 };
 
 /**

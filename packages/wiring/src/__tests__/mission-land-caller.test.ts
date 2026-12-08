@@ -87,6 +87,20 @@ describe('createLandCaller', () => {
     });
   });
 
+  it('the real ledger refusal of git_merge and git_push (no colon) answers ledger_in_flight (M2)', async () => {
+    // The shape `merge.ts` (`refusal(`ledger_${status}`)`) and `git.ts` return: code not_available,
+    // the status as the whole error text. `MissionLander` (`act/land.ts` IN_PROGRESS) matches the code.
+    for (const tool of ['git_merge', 'git_push'] as const) {
+      const r = rig({
+        result: { ok: false, code: 'not_available', error: 'ledger_in_flight' },
+      });
+      expect(await r.call('m1', 'g1', tool, ARGS)).toEqual({
+        ok: false,
+        code: 'ledger_in_flight',
+      });
+    }
+  });
+
   it('a tool that is not registered is not_available and is never gated', async () => {
     const r = rig({ noTool: true });
     expect(await r.call('m1', 'g1', 'git_push', ARGS)).toEqual({

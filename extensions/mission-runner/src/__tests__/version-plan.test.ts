@@ -67,10 +67,11 @@ describe('planItemId', () => {
   });
 });
 
-function planner(llm: VersionPlanPort | undefined) {
+function planner(llm: VersionPlanPort | undefined, tickLock?: { lost(): boolean }) {
   const w = world('yolo', { versions: [V0] });
   const p = new MissionPlanner({
     llm,
+    tickLock,
     store: w.h.view,
     audit: w.h.audit,
     atomic: (fn) => w.h.store.atomic(fn),
@@ -148,6 +149,16 @@ describe('MissionPlanner.ensure', () => {
     expect(rest).toEqual([]);
     expect(only).toMatchObject({ bodyMd: 'sign-up works', state: 'proposed', versionId: 'v0' });
     expect(fyis('plan_fallback')).toHaveLength(1);
+  });
+
+  it('a lost tick lock writes nothing, not even the fallback plan or its fyi (L2)', async () => {
+    const lost = { v: false };
+    const { w, p, lockV0, planItems, fyis } = planner(undefined, { lost: () => lost.v });
+    await lockV0();
+    lost.v = true;
+    expect(await p.ensure(w.h.mission())).toBe('discarded');
+    expect(planItems()).toHaveLength(0);
+    expect(fyis('plan_fallback')).toHaveLength(0);
   });
 
   it('an unbound port falls back at once', async () => {

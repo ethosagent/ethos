@@ -157,6 +157,22 @@ describe('createMissionThinkTurn', () => {
     expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5', 'settle:think-m1-plan-v0-1:0.01']);
   });
 
+  it('a lost or closed tick reserves no hold and makes no model call (L1)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'think-closed-'));
+    try {
+      const first = await tryAcquireMissionWriteLock(dir, 0);
+      if (!first.ok) throw new Error('setup');
+      const held = createMissionTickLock({ dataDir: dir, release: first.release });
+      const r = rig(answer('{}'));
+      held.release();
+      await expect(held.run(() => r.turn(INPUT))).rejects.toThrow('missions_lock_lost');
+      expect(r.calls).toEqual([]);
+      expect(r.runs).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('the model call runs with the tick lock given back; the hold and the settle run under it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'think-lock-'));
     try {

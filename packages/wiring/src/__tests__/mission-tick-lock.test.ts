@@ -160,6 +160,111 @@ describe('the tick gives its write lock back during a slow call', () => {
     if (free.ok) free.release();
   });
 
+  it('a closed binding never runs fn (L1)', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 40, release: first.release });
+    let ran = false;
+    await held.run(async () => {
+      held.release();
+      await expect(
+        outsideTickLock(async () => {
+          ran = true;
+        }),
+      ).rejects.toThrow('missions_lock_lost');
+    });
+    expect(ran).toBe(false);
+  });
+
+  it('a run the runner abandoned cannot go outside: the lock stays held and the call throws (M1)', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 40, release: first.release });
+    const scope = tickLockState.scope();
+    const abandoned = new AbortController();
+    let ran = false;
+    await held.run(async () => {
+      await scope.enter(abandoned.signal, async () => {
+        abandoned.abort();
+        expect(tickLockState.lost()).toBe(true);
+        await expect(
+          outsideTickLock(async () => {
+            ran = true;
+          }),
+        ).rejects.toThrow('missions_lock_lost');
+      });
+      // The live tick still holds the lock: nothing was given back.
+      const other = await tryAcquireMissionWriteLock(dir, 0);
+      expect(other.ok).toBe(false);
+      if (other.ok) other.release();
+    });
+    expect(ran).toBe(false);
+    held.release();
+  });
+
+  it('yielding is per run: only the run that is outside re-arms its own timeout (M1)', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 40, release: first.release });
+    const a = tickLockState.scope();
+    const b = tickLockState.scope();
+    const slow = gate();
+    await held.run(async () => {
+      const call = a.enter(new AbortController().signal, () =>
+        outsideTickLock(async () => {
+          slow.enter();
+          await slow.done;
+        }),
+      );
+      await slow.entered;
+      expect(a.yielding()).toBe(true);
+      expect(b.yielding()).toBe(false);
+      slow.open();
+      await call;
+      expect(a.yielding()).toBe(false);
+    });
+    held.release();
+  });
+
+  it('each waiter of a failed re-take gets its own error, with its own fn error as the cause (L3)', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 30, release: first.release });
+    const a = gate();
+    const b = gate();
+    const boom = new Error('model down');
+    const squatter: { release?: () => void } = {};
+    let errA: unknown;
+    let errB: unknown;
+    await held.run(async () => {
+      const callA = outsideTickLock(async () => {
+        const other = await tryAcquireMissionWriteLock(dir, 0);
+        if (other.ok) squatter.release = other.release;
+        a.enter();
+        await a.done;
+        throw boom;
+      }).catch((e) => {
+        errA = e;
+      });
+      await a.entered;
+      const callB = outsideTickLock(async () => {
+        b.enter();
+        await b.done;
+      }).catch((e) => {
+        errB = e;
+      });
+      await b.entered;
+      a.open();
+      b.open();
+      await Promise.all([callA, callB]);
+    });
+    squatter.release?.();
+    expect(errA).not.toBe(errB);
+    expect((errA as Error).cause).toBe(boom);
+    expect((errB as Error).cause).toBeUndefined();
+    expect((errB as Error).message).toMatch(/^missions_busy/);
+  });
+
   it('keeps fn error as the cause when the lock cannot be taken again', async () => {
     const first = await tryAcquireMissionWriteLock(dir, 0);
     if (!first.ok) throw new Error('setup');

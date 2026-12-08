@@ -14,7 +14,9 @@
 // (`MissionPlanner.#stillCurrent`), the newest-premortem id check (`MissionVersions` `stillCurrent`),
 // the charter sha and state check (`MissionRunner.#gone`), the merge compare-and-swap with its
 // idempotency key (`git_merge`, `merge.ts`). The lander treats `nothing_to_merge` and
-// `ledger_in_flight` as landed or in progress, not as a block (`MissionLander`).
+// `ledger_in_flight` as landed or in progress, not as a block (`MissionLander`); the tools refuse a
+// ledger row as the bare text `ledger_<status>` and `createLandCaller` (`mission-land-caller.ts`)
+// maps it to that code (`mission-land-caller.test.ts`).
 //
 // No raw `node:fs` of its own: a caller of `acquireSentinelLock` (backup/sentinel-lock.ts), like
 // gateway-lock.ts. Pinned by `__tests__/compose-missions.test.ts` ("two runners on one db ...",

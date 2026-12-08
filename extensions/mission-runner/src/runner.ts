@@ -119,7 +119,19 @@ export interface MissionRunnerDeps {
    * (each call has its own timeout). `lost`: the lock could not be taken again, so the tick stops and
    * writes nothing. Absent: the caller holds its lock throughout. Pinned by `tick-lock-yield.test.ts`.
    */
-  tickLock?: { yielding(): boolean; lost(): boolean };
+  tickLock?: {
+    yielding(): boolean;
+    lost(): boolean;
+    /**
+     * One run per mission (`#bounded`): inside `enter`, `lost()` is also true once `signal` aborts
+     * (an abandoned run cannot give the lock back), and the scope's `yielding()` is that run's own.
+     * Absent: `yielding()` is binding-wide and an abandoned run is not told apart.
+     */
+    scope?(): {
+      enter<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T>;
+      yielding(): boolean;
+    };
+  };
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -323,14 +335,21 @@ export class MissionRunner {
   ): Promise<Settled | null> {
     if (this.#hung.has(id)) return { outcome: 'error', code: 'tick_running' };
     const abort = new AbortController();
-    const run = work(abort.signal);
+    const scope = this.#deps.tickLock?.scope?.();
+    const run =
+      scope === undefined
+        ? work(abort.signal)
+        : scope.enter(abort.signal, () => work(abort.signal));
     const ms = this.#deps.tickTimeoutMs ?? MISSION_TICK_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
       // A call that runs with the caller's lock given back has its own timeout: wait for it.
       const arm = () => {
         timer = setTimeout(
-          () => (this.#deps.tickLock?.yielding() === true ? arm() : resolve('timeout')),
+          () =>
+            (scope?.yielding() ?? this.#deps.tickLock?.yielding()) === true
+              ? arm()
+              : resolve('timeout'),
           ms,
         );
         timer.unref?.();
@@ -495,6 +514,8 @@ export class MissionRunner {
         // The next version is decided before the bridge runs (a failure here never skips the bridge).
         try {
           await this.#deps.versions?.advance(current, checked.charter);
+          // An abandoned run (`#bounded`) or a lost lock goes no further: no plan, no Think turn.
+          if (this.#stopped(signal)) return null;
           // A locked version with no plan items gets its plan before the bridge adopts anything.
           await this.#deps.planner?.ensure(current);
         } catch (err) {
