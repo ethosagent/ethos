@@ -300,8 +300,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/network.ts, line: 368, contains: "export function bindMissionFetch" }
 
   G-MSN-BREAKER:
-    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 303, contains: "export function isClassPaused" }
-    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 406, contains: "#autoResume(mission: Mission" }
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 295, contains: "export function isClassPaused" }
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 398, contains: "#autoResume(mission: Mission" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 290, contains: "class_paused_by_breaker" }
 
   G-MSN-ACP:

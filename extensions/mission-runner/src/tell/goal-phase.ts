@@ -1,5 +1,6 @@
 import type { BacklogItem, Goal, GoalEvent, GoalEventType, MissionEvent } from '@ethosagent/types';
 import { diagnosesOf } from '../act/diagnose';
+import { clipLine, payloadOf, str } from '../event-payload';
 import { ETHOS_BUG_PARK, retryCounts, skippedByMission } from '../retry-item';
 import { isVersionVerifyItem } from '../think/version-plan';
 
@@ -84,23 +85,7 @@ export type PhaseGoalEvent = Pick<GoalEvent, 'eventType' | 'payload'>;
 
 const REASON_MAX = 160;
 
-const clip = (text: string): string => {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1)}…` : line;
-};
-
-function payloadOf(e: MissionEvent): Record<string, unknown> {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return typeof p === 'object' && p !== null && !Array.isArray(p)
-      ? (p as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+const clip = (text: string): string => clipLine(text, REASON_MAX);
 
 /** The item's role: the verify item by its id (`isVersionVerifyItem`), a fix item by its `backlog_item` event (`role: version_fix`). */
 export function itemRoleOf(item: PhaseItem, events: readonly MissionEvent[]): ItemRole {

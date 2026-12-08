@@ -8,6 +8,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { isOwnerActor } from '../actor';
+import { payloadOf } from '../event-payload';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
@@ -162,15 +163,6 @@ export interface UnpauseDeps {
   now?: () => number;
 }
 
-const parse = (e: MissionEvent): Record<string, unknown> => {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return p !== null && typeof p === 'object' ? (p as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
-
 /**
  * What a mission's events say about the breaker: the classes paused now (with the failure count
  * that paused each) and, per class, when an owner last resumed it (ms). A `breaker` event with
@@ -206,7 +198,7 @@ function scan(events: readonly MissionEvent[]): {
     if (!auto) diagnosed.set(cls, 0);
   };
   for (const e of events) {
-    const p = parse(e);
+    const p = payloadOf(e);
     const at = Date.parse(e.at);
     if (
       e.kind === 'decision' &&
@@ -265,7 +257,7 @@ export function breakerEthosBug(
   const seen = new Set<string>();
   for (const e of [...events].reverse()) {
     if (e.kind !== 'decision' || e.actor !== 'mission:auto') continue;
-    const p = parse(e);
+    const p = payloadOf(e);
     if (p.code !== 'breaker_held' || typeof p.class !== 'string' || !paused.has(p.class)) continue;
     if (seen.has(p.class)) continue;
     seen.add(p.class);
@@ -381,7 +373,7 @@ export class MissionCircuitBreaker {
     if (yolo) this.#autoResume(mission, scanned);
     const counted = new Set<string>();
     for (const e of events) {
-      const list = e.kind === 'breaker' ? parse(e).action_ids : undefined;
+      const list = e.kind === 'breaker' ? payloadOf(e).action_ids : undefined;
       if (Array.isArray(list)) for (const id of list) if (typeof id === 'string') counted.add(id);
     }
     const byOwner = new Set(events.filter((e) => isOwnerActor({ id: e.actor })).map((e) => e.id));

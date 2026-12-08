@@ -1,4 +1,5 @@
 import type { MissionEvent, MissionState } from '@ethosagent/types';
+import { clipLine, payloadOf, str } from '../event-payload';
 import { ACTIVE_PHASES, GOAL_PHASE_WORDS, type GoalPhase } from './goal-phase';
 
 // The mission-level feed and the "now" line (plan B1): what the mission page and `ethos missions
@@ -46,23 +47,8 @@ export const BUDGET_MILESTONES = [50, 80, 100] as const;
 
 const SENTENCE_MAX = 240;
 
-const clip = (text: string, max = SENTENCE_MAX): string => {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-};
+const clip = (text: string, max = SENTENCE_MAX): string => clipLine(text, max);
 
-function payloadOf(e: MissionEvent): Record<string, unknown> {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return typeof p === 'object' && p !== null && !Array.isArray(p)
-      ? (p as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 

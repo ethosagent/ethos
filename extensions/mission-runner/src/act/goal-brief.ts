@@ -1,4 +1,5 @@
 import type { BacklogItem, MissionEvent } from '@ethosagent/types';
+import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
 import { diagnosesOf } from './diagnose';
@@ -37,15 +38,6 @@ export const REDRAFT_NOTES: Readonly<Record<string, string>> = {
     'The last goal drafted no checks: draft checks, with at least one executable test check.',
   lock_mismatch:
     'The last checks named a file the workspace does not have, so they could not be locked: draft checks only against files that exist, with at least one executable test check.',
-};
-
-const payloadOf = (e: MissionEvent): Record<string, unknown> => {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
 };
 
 /**

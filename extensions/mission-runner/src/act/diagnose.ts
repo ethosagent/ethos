@@ -1,4 +1,5 @@
 import type { MissionEvent } from '@ethosagent/types';
+import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import type { EvidenceSignal } from './diagnose-evidence';
 
@@ -358,15 +359,6 @@ function splitOf(v: unknown): SplitPart[] | undefined {
   return parts.length > 0 ? parts : undefined;
 }
 
-const parse = (e: MissionEvent): Record<string, unknown> => {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
-
 /** The `refId` of the diagnosis of `itemId`'s goal `goalId`: one per goal. */
 export const diagnosisRef = (itemId: string, goalId: string): string =>
   `diagnose:${itemId}:${goalId}`;
@@ -376,7 +368,7 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
   const out: StoredDiagnosis[] = [];
   for (const e of events) {
     if (e.kind !== 'item_diagnosed') continue;
-    const p = parse(e);
+    const p = payloadOf(e);
     if (p.item_id !== itemId || typeof p.goal_id !== 'string' || typeof p.rule !== 'string') {
       continue;
     }
@@ -415,6 +407,6 @@ export function ownerPausedIn(events: readonly MissionEvent[], from: number, to:
   return events.some((e) => {
     if (e.kind !== 'state_changed') return false;
     const at = Date.parse(e.at);
-    return at >= from && at <= to + 60_000 && parse(e).reason_code === 'owner_paused';
+    return at >= from && at <= to + 60_000 && payloadOf(e).reason_code === 'owner_paused';
   });
 }

@@ -2,6 +2,7 @@ import { wrapUntrusted } from '@ethosagent/safety-injection';
 import { redactString } from '@ethosagent/safety-redact';
 import type { MissionEvent, MissionState, MissionStoreNoUpdate } from '@ethosagent/types';
 import { z } from 'zod';
+import { payloadOf } from '../event-payload';
 import { sha256 } from '../sha256';
 import { BLOCKED_CODES, type BlockedCode, blockedCopy, openBlockedAll } from './blocked';
 
@@ -452,17 +453,6 @@ function spentIn(
     .filter((a) => a.finishedAt !== null && a.finishedAt > since && a.finishedAt <= until)
     .reduce((sum, a) => sum + a.costUsd, 0);
   return settled + unheld;
-}
-
-function payloadOf(event: MissionEvent): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(event.payloadJson);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 const clip = (raw: string): string => {

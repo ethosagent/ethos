@@ -1,6 +1,7 @@
 import { redactString } from '@ethosagent/safety-redact';
 import type { BacklogItem, Mission, MissionEvent, MissionStoreNoUpdate } from '@ethosagent/types';
 import { missionActor } from '../actor';
+import { payloadOf } from '../event-payload';
 import { sha256 } from '../sha256';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
@@ -66,15 +67,6 @@ export function failingChecks(
     },
   ];
 }
-
-const payloadOf = (e: MissionEvent): Record<string, unknown> => {
-  try {
-    const p: unknown = JSON.parse(e.payloadJson);
-    return typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
 
 /** The verify goals of `versionId` that already produced fix items: one per fix round (`role: 'version_fix'`). */
 export function fixRoundsOf(events: readonly MissionEvent[], versionId: string): Set<string> {
