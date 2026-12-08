@@ -694,7 +694,8 @@
                   "discovery",
                   "premortem",
                   "event",
-                  "owner"
+                  "owner",
+                  "plan"
                 ],
                 "type": "string"
               },
