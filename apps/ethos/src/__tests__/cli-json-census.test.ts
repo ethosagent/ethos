@@ -42,6 +42,8 @@ const JSON_EXEMPT: Record<string, string> = {
   zero: 'has its own `--format json`',
   'missions-event':
     'internal helper of `ethos missions` (event), split out of missions.ts; --json is handled in missions.ts',
+  'missions-preflight':
+    'internal helper of `ethos missions` (preflight), split out of missions.ts; --json is handled in missions.ts',
   'missions-questions':
     'internal helper of `ethos missions`, split out of missions.ts; --json is handled in missions.ts',
   'missions-undo':
