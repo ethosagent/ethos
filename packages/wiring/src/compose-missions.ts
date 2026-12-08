@@ -335,7 +335,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         briefs,
         goals,
         estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
-        verifiedShaOf: (goalId) => deps.goalStore.get(goalId)?.verifiedSha,
+        goalWorkOf: (goalId) => deps.goalStore.get(goalId),
         onStale: scheduleRevalidate,
         tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
         gitExec: deps.gitExec,

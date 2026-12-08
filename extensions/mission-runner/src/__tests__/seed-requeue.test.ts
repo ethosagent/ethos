@@ -22,9 +22,10 @@ const SEED_ERROR = 'mission_seed_failed: seed_folder_diverged: notes.txt, src/a.
 function hostWithCodeItems(
   items: Array<{ id: string; rank: number; state: 'adopted' | 'done'; goalId?: string }>,
   over: Parameters<typeof hostSetup>[0]['over'] = {},
+  level: 0 | 1 | 2 = 2,
 ) {
   const goals = goalPort();
-  const h = hostSetup({ briefs: briefPort([]).port, goals: goals.port, over });
+  const h = hostSetup({ briefs: briefPort([]).port, goals: goals.port, over, level });
   hosts.push(h);
   for (const it of items) {
     h.store.insertBacklogItem({
@@ -126,15 +127,27 @@ describe('the bridge waits 10 minutes after a seed block', () => {
   });
 });
 
+// Review finding 1: `waiting_earlier_item` waits only for work a PERSON or the verifier is still deciding.
+// A goal that ended done at `verified_host` or `unverified` never gets a checked commit, so waiting for one
+// would stall every later item forever. Enforcer: `ActBridge.#startWait`.
 describe('the bridge never starts a code goal on top of unaccepted earlier work', () => {
-  it('waits while an earlier done item has no checked commit, and says which', async () => {
-    const { h, goals } = hostWithCodeItems(
-      [
-        { id: 'i1', rank: 1, state: 'done', goalId: 'g-old' },
-        { id: 'i2', rank: 2, state: 'adopted' },
-      ],
-      { verifiedShaOf: () => null },
+  const earlierThenNext = [
+    { id: 'i1', rank: 1, state: 'done' as const, goalId: 'g-old' },
+    { id: 'i2', rank: 2, state: 'adopted' as const },
+  ];
+  type Work = { status?: string; verificationLevel?: string | null; verifiedSha?: string | null };
+  const withWork = (work: Work | undefined, over: Record<string, unknown> = {}, level: 0 | 1 | 2 = 2) =>
+    hostWithCodeItems(
+      earlierThenNext,
+      { goalWorkOf: () => work, hasBox: async () => true, ...over } as never,
+      level,
     );
+
+  it.each([
+    ['needs_review', 'review'],
+    ['awaiting_approval', 'approval'],
+  ])('waits while the earlier goal is %s, and says why (%s)', async (status, why) => {
+    const { h, goals } = withWork({ status, verificationLevel: 'unverified', verifiedSha: null });
     const out = await run(h);
     expect(out.goals).toEqual([]);
     expect(goals.calls).toEqual([]);
@@ -143,19 +156,53 @@ describe('the bridge never starts a code goal on top of unaccepted earlier work'
       itemId: 'i2',
       title: 'Title i2',
       earlierTitle: 'Title i1',
+      earlierWhy: why,
     });
   });
 
+  it('waits while a verified goal has no recorded commit yet', async () => {
+    const { h } = withWork({ status: 'completed', verificationLevel: 'verified', verifiedSha: null });
+    expect((await run(h)).startBlocked).toMatchObject({
+      code: 'waiting_earlier_item',
+      earlierWhy: 'recording',
+    });
+  });
+
+  it.each(['verified_host', 'unverified'])(
+    'does not wait for a goal that ended done at %s with no commit',
+    async (verificationLevel) => {
+      const { h, goals } = withWork({ status: 'completed', verificationLevel, verifiedSha: null });
+      const out = await run(h);
+      expect(out.startBlocked).toBeUndefined();
+      expect(out.goals).toHaveLength(1);
+      expect(goals.calls).toHaveLength(1);
+    },
+  );
+
   it('starts once the earlier work has a checked commit', async () => {
-    const { h, goals } = hostWithCodeItems(
-      [
-        { id: 'i1', rank: 1, state: 'done', goalId: 'g-old' },
-        { id: 'i2', rank: 2, state: 'adopted' },
-      ],
-      { verifiedShaOf: () => 'a'.repeat(40) },
-    );
+    const { h, goals } = withWork({
+      status: 'completed',
+      verificationLevel: 'verified',
+      verifiedSha: 'a'.repeat(40),
+    });
     expect((await run(h)).goals).toHaveLength(1);
     expect(goals.calls).toHaveLength(1);
+  });
+
+  it('does not wait at level 1: nothing lands below level 2', async () => {
+    const { h } = withWork({ status: 'needs_review', verificationLevel: 'unverified' }, {}, 1);
+    const out = await run(h);
+    expect(out.startBlocked).toBeUndefined();
+    expect(out.goals).toHaveLength(1);
+  });
+
+  it('does not wait for a mission with no box (the host provider)', async () => {
+    const { h } = withWork({ status: 'needs_review', verificationLevel: 'unverified' }, {
+      hasBox: async () => false,
+    });
+    const out = await run(h);
+    expect(out.startBlocked).toBeUndefined();
+    expect(out.goals).toHaveLength(1);
   });
 });
 
@@ -187,6 +234,17 @@ describe('blocked copy for the new codes', () => {
     expect(c.sentence).toBe('Add tests waits for Add login, whose work has not been accepted yet.');
     expect(c.fix).toBe("Accept or retry Add login's goal on the Goals page.");
   });
+
+  it('waiting_earlier_item gives each state the fix that works for it', () => {
+    const approval = blockedCopy('waiting_earlier_item', 'm1', undefined, 'B\nA\napproval');
+    expect(approval.sentence).toBe('B waits for A, whose checks have not been approved yet.');
+    expect(approval.fix).toBe("Approve A's checks on the Goals page.");
+    const recording = blockedCopy('waiting_earlier_item', 'm1', undefined, 'B\nA\nrecording');
+    expect(recording.sentence).toBe('B waits for A, whose finished work is still being saved.');
+    expect(recording.fix).toBe(
+      "This clears on its own; if it does not, retry A's goal on the Goals page.",
+    );
+  });
 });
 
 describe('BlockedTracker shows the new codes and clears them', () => {
@@ -199,8 +257,21 @@ describe('BlockedTracker shows the new codes and clears them', () => {
         .filter((e) => e.kind === 'blocked')
         .map((e) => JSON.parse(e.payloadJson) as { code: string; cleared: boolean });
     tracker.observe(h.mission(), CHARTER, {
-      start: { code: 'waiting_earlier_item', itemId: 'i1', title: 'B', earlierTitle: 'A' },
+      start: {
+        code: 'waiting_earlier_item',
+        itemId: 'i1',
+        title: 'B',
+        earlierTitle: 'A',
+        earlierWhy: 'approval',
+      },
     });
+    expect(
+      h.store
+        .listEvents('m1')
+        .filter((e) => e.kind === 'blocked')
+        .map((e) => (JSON.parse(e.payloadJson) as { fix?: string }).fix)
+        .at(-1),
+    ).toBe("Approve A's checks on the Goals page.");
     expect(open().at(-1)).toMatchObject({ code: 'waiting_earlier_item', cleared: false });
     tracker.observe(h.mission(), CHARTER, { start: undefined, budget: {} });
     expect(open().at(-1)).toMatchObject({ code: 'waiting_earlier_item', cleared: true });

@@ -165,7 +165,22 @@ export function blockedCopy(
       };
     }
     case 'waiting_earlier_item': {
-      const [title = 'An item', earlier = 'an earlier item'] = (detail ?? '').split('\n');
+      const [title = 'An item', earlier = 'an earlier item', why = 'review'] = (detail ?? '').split(
+        '\n',
+      );
+      // Each wait has the fix that works for ITS state (`ActBridge.#startWait`, pinned by seed-requeue.test.ts).
+      if (why === 'approval') {
+        return {
+          sentence: `${title} waits for ${earlier}, whose checks have not been approved yet.`,
+          fix: `Approve ${earlier}'s checks on the Goals page.`,
+        };
+      }
+      if (why === 'recording') {
+        return {
+          sentence: `${title} waits for ${earlier}, whose finished work is still being saved.`,
+          fix: `This clears on its own; if it does not, retry ${earlier}'s goal on the Goals page.`,
+        };
+      }
       return {
         sentence: `${title} waits for ${earlier}, whose work has not been accepted yet.`,
         fix: `Accept or retry ${earlier}'s goal on the Goals page.`,
@@ -516,7 +531,7 @@ export class BlockedTracker {
             : facts.start?.code === code && code === 'seed_waiting'
               ? facts.start.detail
               : facts.start?.code === code && code === 'waiting_earlier_item'
-                ? `${facts.start.title}\n${facts.start.earlierTitle ?? ''}`
+                ? `${facts.start.title}\n${facts.start.earlierTitle ?? ''}\n${facts.start.earlierWhy ?? 'review'}`
                 : facts.land?.blocked && code === 'land_blocked'
                   ? `${facts.land.blocked.code}\n${facts.land.blocked.goalId}`
                   : facts.goal?.review && code === 'goal_needs_review'

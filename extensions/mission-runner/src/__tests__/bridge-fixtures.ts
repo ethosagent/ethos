@@ -118,7 +118,7 @@ export interface BridgeSetup {
 export function hostSetup(opts: {
   file?: string;
   mode?: 'standard' | 'yolo';
-  level?: 0 | 1;
+  level?: 0 | 1 | 2;
   constitution?: Constitution;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;

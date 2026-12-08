@@ -1,6 +1,7 @@
 import type { AcpGatePolicy } from '@ethosagent/execution-coding-agents';
 import {
   ActBridge,
+  type ActBridgeDeps,
   BUILTIN_CODING_AGENT,
   type CodingAgentRegistry,
   createMissionCanStart,
@@ -93,8 +94,8 @@ export interface ActPartsDeps {
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
-  /** A goal's checked commit; the bridge's `waiting_earlier_item` rule (`ActBridgeDeps.verifiedShaOf`). */
-  verifiedShaOf?: (goalId: string) => string | null | undefined;
+  /** A goal's status, verification level and checked commit; the bridge's `waiting_earlier_item` rule (`ActBridgeDeps.goalWorkOf`). */
+  goalWorkOf?: ActBridgeDeps['goalWorkOf'];
   onStale: (missionId: string, code: string) => void;
   tokens: GitHubTokenPort;
   gitExec: GitExec | undefined;
@@ -209,7 +210,16 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         estimateUsd: d.estimateUsd,
         codingAgents: d.codingAgents,
         ownerUserId: () => OWNER_GOAL_USER_ID,
-        ...(d.verifiedShaOf ? { verifiedShaOf: d.verifiedShaOf } : {}),
+        ...(d.goalWorkOf
+          ? {
+              goalWorkOf: d.goalWorkOf,
+              // Same rule as `providerOf` below: no provider, or `local`, is the host: no box, nothing to wait for.
+              hasBox: async (charter: MissionCharter) => {
+                const provider = charter.workspace?.provider ?? (await d.defaultSandboxProvider());
+                return provider !== undefined && provider !== 'local';
+              },
+            }
+          : {}),
       })
     : undefined;
   return {

@@ -199,10 +199,21 @@ export interface ActBridgeDeps {
   isBug?: (item: Pick<BacklogItem, 'sourceKind'>) => boolean;
   now?: () => number;
   /**
-   * The checked commit (`verifiedSha`) of a goal, or null. Present: a code item does not start while an
-   * earlier done plan code item's goal has none (`waiting_earlier_item`). Absent: the rule is off.
+   * What the lander and the seed need to know about a goal: its status, how it was verified and its checked
+   * commit. Present together with `hasBox`: a code item does not start while an earlier done plan code item's
+   * goal is still in review, or is `verified`/`human` with no commit recorded yet (`waiting_earlier_item`).
+   * A goal that ended at `verified_host` or `unverified` never gets a commit and never waits. Absent: the rule is off.
    */
-  verifiedShaOf?: (goalId: string) => string | null | undefined;
+  goalWorkOf?: (goalId: string) =>
+    | {
+        status?: string | undefined;
+        verificationLevel?: string | null | undefined;
+        verifiedSha?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  /** True when the mission's goals run in a box (not the host provider); with no box nothing seeds from earlier work. */
+  hasBox?: (charter: MissionCharter) => Promise<boolean>;
   /** How long a claim with no goal waits before another run may retry it. Default 5 minutes. */
   reclaimAfterMs?: number;
 }
@@ -233,6 +244,8 @@ export interface ActBridgeResult {
     detail?: string;
     /** `waiting_earlier_item`: the earlier item's title. */
     earlierTitle?: string;
+    /** `waiting_earlier_item`: what the earlier goal waits for, which decides the fix the owner is shown. */
+    earlierWhy?: 'review' | 'approval' | 'recording';
   };
 }
 
@@ -470,15 +483,19 @@ export class ActBridge {
   /**
    * Why `item` must not start now, or undefined. `seed_waiting`: its newest `goal_ended` was a requeue after a
    * seed block less than `SEED_RETRY_MS` ago (derived from events, so it survives a restart).
-   * `waiting_earlier_item`: an earlier-rank done plan code item has no checked commit (`deps.verifiedShaOf`),
-   * so this goal would seed without its work. Pinned by `seed-requeue.test.ts`.
+   * `waiting_earlier_item`: only at level 2+ (nothing lands below it) and only for a boxed mission, an
+   * earlier-rank done plan code item whose goal (`deps.goalWorkOf`) is still in review (`needs_review`,
+   * `awaiting_approval`) or is `verified`/`human` with no commit recorded yet. A goal that ended done at
+   * `verified_host`/`unverified` never gets a commit, so it never waits: the next goal seeds from the remote's main.
+   * Pinned by `seed-requeue.test.ts`.
    */
-  #startWait(
+  async #startWait(
+    mission: Pick<Mission, 'level'>,
     charter: MissionCharter,
     item: BacklogItem,
     events: readonly MissionEvent[],
-  ): ActBridgeResult['startBlocked'] {
-    const { store, verifiedShaOf } = this.#deps;
+  ): Promise<ActBridgeResult['startBlocked']> {
+    const { store, goalWorkOf, hasBox } = this.#deps;
     const nowMs = (this.#deps.now ?? Date.now)();
     for (const e of [...events].reverse()) {
       if (e.kind !== 'goal') continue;
@@ -497,8 +514,9 @@ export class ActBridge {
       }
       break;
     }
-    if (item.kind !== 'code' || verifiedShaOf === undefined) return undefined;
-    const earlier = store
+    if (item.kind !== 'code' || goalWorkOf === undefined || mission.level < 2) return undefined;
+    if (hasBox !== undefined && !(await hasBox(charter))) return undefined;
+    for (const earlier of store
       .listBacklog(item.missionId)
       .filter(
         (i) =>
@@ -506,18 +524,30 @@ export class ActBridge {
           i.kind === 'code' &&
           i.state === 'done' &&
           i.goalId !== null &&
-          i.rank < item.rank &&
-          !verifiedShaOf(i.goalId),
+          i.rank < item.rank,
       )
-      .sort((a, b) => a.rank - b.rank)[0];
-    return earlier === undefined
-      ? undefined
-      : {
-          code: 'waiting_earlier_item',
-          itemId: item.id,
-          title: item.title,
-          earlierTitle: earlier.title,
-        };
+      .sort((a, b) => a.rank - b.rank)) {
+      const work = earlier.goalId === null ? null : goalWorkOf(earlier.goalId);
+      if (work === null || work === undefined) continue;
+      const why =
+        work.status === 'needs_review'
+          ? 'review'
+          : work.status === 'awaiting_approval'
+            ? 'approval'
+            : (work.verificationLevel === 'verified' || work.verificationLevel === 'human') &&
+                !work.verifiedSha
+              ? 'recording'
+              : undefined;
+      if (why === undefined) continue;
+      return {
+        code: 'waiting_earlier_item',
+        itemId: item.id,
+        title: item.title,
+        earlierTitle: earlier.title,
+        earlierWhy: why,
+      };
+    }
+    return undefined;
   }
 
   async #startGoals(
@@ -537,7 +567,7 @@ export class ActBridge {
     const events = store.listEvents(mission.id);
     for (const listed of todo) {
       // A requeued seed block waits 10 minutes; a code goal never builds on earlier work nobody accepted.
-      const waits = this.#startWait(charter, listed, events);
+      const waits = await this.#startWait(mission, charter, listed, events);
       if (waits !== undefined) {
         out.startBlocked ??= waits;
         continue;
