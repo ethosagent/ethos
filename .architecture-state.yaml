@@ -330,7 +330,7 @@ register_anchors:
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 99, contains: "export function landableAt" }
     - { path: packages/wiring/src/mission-review-facts.ts, line: 39, contains: "export function reviewFactsOf" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 72, contains: "export function autoLandable" }
-    - { path: packages/wiring/src/goal-verification.ts, line: 249, contains: "export const workerSandboxed" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 251, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
     - { path: extensions/mission-runner/src/act/activation.ts, line: 24, contains: "export function signedActivation" }
@@ -343,7 +343,7 @@ register_anchors:
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 122, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 290, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 297, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 252, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
