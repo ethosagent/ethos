@@ -434,6 +434,10 @@ export class MissionVersions {
     return this.#deps.atomic === undefined ? fn() : this.#deps.atomic(fn);
   }
 
+  #newestPremortemId(missionId: string, versionId: string): string | undefined {
+    return premortemsOf(this.#deps.store.listEvents(missionId), versionId).at(-1)?.eventId;
+  }
+
   #find(missionId: string, versionId: string): MissionVersion | undefined {
     return this.#deps.store.listVersions(missionId).find((v) => v.versionId === versionId);
   }
@@ -477,9 +481,7 @@ export class MissionVersions {
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     if (!this.#isFirst(mission, version)) {
       const stateBefore = this.#deps.store.getMission(mission.id)?.state;
-      const newestBefore = premortemsOf(this.#deps.store.listEvents(mission.id), versionId).at(
-        -1,
-      )?.eventId;
+      const newestBefore = this.#newestPremortemId(mission.id, versionId);
       await ensurePremortem(
         {
           llm: this.#deps.premortem,
@@ -491,11 +493,8 @@ export class MissionVersions {
           stillCurrent: () => {
             if (this.#deps.tickLock?.lost() === true) return false;
             const now = this.#find(mission.id, versionId);
-            const newest = premortemsOf(this.#deps.store.listEvents(mission.id), versionId).at(
-              -1,
-            )?.eventId;
             return (
-              newest === newestBefore &&
+              this.#newestPremortemId(mission.id, versionId) === newestBefore &&
               this.#deps.store.getMission(mission.id)?.state === stateBefore &&
               now !== undefined &&
               lockable(now) &&
