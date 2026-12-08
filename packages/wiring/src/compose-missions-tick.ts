@@ -1,6 +1,7 @@
 import type { MissionRunner, ReportLock, TickResult } from '@ethosagent/mission-runner';
-import type { Constitution, Storage } from '@ethosagent/types';
+import type { Constitution, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
 import type { BreakerSends } from './compose-missions-breaker';
+import { holdPass, type MissionGoalHoldDeps } from './compose-missions-hold';
 import type { MissionsTickReport } from './compose-missions-types';
 import type { WakeRuntime } from './compose-missions-wake';
 import { createMissionTickLock } from './mission-tick-lock';
@@ -15,7 +16,9 @@ export interface MissionTickDeps {
   storage: Pick<Storage, 'exists'>;
   dbPath: string;
   dataDir: string;
-  build(): { runner: MissionRunner };
+  build(): { runner: MissionRunner; view: Pick<MissionStoreNoUpdate, 'getMission'> };
+  /** The goal runner's hold and resume plus the goal list; absent (the CLI, the web API): no goal is held here. */
+  goalHold?: MissionGoalHoldDeps | undefined;
   breakerPass(): Promise<BreakerSends>;
   wake: Pick<WakeRuntime, 'claimDue'>;
   reconcileQuietly(missionId: string, listed: readonly string[]): Promise<void>;
@@ -67,6 +70,8 @@ export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTic
           return { skipped: 'locked', holderPid: null, message: 'missions_busy' };
         }
         // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.
+        // Park the goals of a mission that cannot act, resume those of one that can (`holdPass`).
+        if (d.goalHold) await holdPass(d.goalHold, d.build().view, d.warn);
         sendBreakerCards = await d.breakerPass();
         startWakes = await d.wake.claimDue(); // claims under the lock; the turns start below
         // A mission the tick ended (`stop.ends_on`) holds no initiative, like any ended mission.

@@ -2049,6 +2049,7 @@
       "GoalVerifyResult": "type",
       "GoalWorkspaceHooks": "value",
       "GoalWorkspacePort": "type",
+      "HELD_PREFIX": "value",
       "LLMCheckJudgeOptions": "type",
       "LeasedGoalStore": "type",
       "NO_EXECUTOR_EVIDENCE": "value",

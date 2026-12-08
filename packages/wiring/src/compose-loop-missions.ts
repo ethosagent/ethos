@@ -34,6 +34,7 @@ import {
   type MissionsRuntime,
 } from './compose-missions';
 import { type MissionContained, UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
+import type { MissionGoalHoldPort } from './compose-missions-hold';
 import { scheduleOverWake } from './compose-missions-wake';
 import type { AcpAttemptJobs } from './mission-acp-attempt';
 import type { MissionActBinding } from './mission-act-binding';
@@ -69,6 +70,8 @@ export interface LoopMissionsAct {
   jobs: AcpAttemptJobs | undefined;
   /** `GoalRunner.startGoal`: the goal runner is built before the missions runtime, so it is bound here, not at its construction. */
   startGoal: (goalId: string) => Promise<void>;
+  /** `GoalRunner.hold` and `resume`, bound late like `startGoal`: the mission tick parks and resumes mission goals through them. */
+  goalHold?: MissionGoalHoldPort | undefined;
   /** The goal review service (`LoopGoals.verification.review`); absent when the verifier is off, and a YOLO goal's checks then wait for a person. */
   goalReview?: GoalChecksReview | undefined;
 }
@@ -114,6 +117,7 @@ export function composeLoopMissions(
     | 'landTool'
     | 'defaultSandboxProvider'
     | 'startGoal'
+    | 'goalHold'
   >,
   host: {
     loop: AgentLoop;
@@ -183,6 +187,7 @@ export function composeLoopMissions(
     }),
     codingAgents: binding.codingAgents,
     startGoal: host.act.startGoal,
+    ...(host.act.goalHold ? { goalHold: host.act.goalHold } : {}),
     // A landing's session has no row: its id IS its key, and only that exact shape (`LAND_SESSION`).
     sessionKeyOf: async (sessionId) =>
       LAND_SESSION.test(sessionId)

@@ -188,10 +188,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
 
   /** A detached woken turn: `dispose` waits for it like for an entry point, then closes the store. */
   const trackDetached = (turn: Promise<void>): void => {
-    const settled = turn.then(
-      () => undefined,
-      () => undefined,
-    );
+    const settled = turn.catch(() => undefined);
     inflight.add(settled);
     void settled.then(() => inflight.delete(settled));
   };
@@ -613,6 +610,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       dbPath,
       dataDir,
       build,
+      goalHold: deps.goalHold && { ...deps.goalHold, list: (o) => deps.goalStore.list(o) },
       breakerPass,
       wake,
       reconcileQuietly,

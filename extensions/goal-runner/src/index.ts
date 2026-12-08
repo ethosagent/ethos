@@ -31,6 +31,7 @@ import {
 } from './draft-checks';
 import { judgeScope, stampSpend } from './goal-cost';
 import { GoalHookEmitter } from './goal-hooks';
+import { heldText, RunController, refusedByOwner } from './hold';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
 import { NO_WORK_NUDGE, noWorkVerifier, owesWork } from './no-work';
 import { runPlanningPhase, spent } from './plan-run';
@@ -75,6 +76,7 @@ export type {
   DraftChecksResult,
   DraftChecksStart,
 } from './draft-checks';
+export { HELD_PREFIX } from './hold';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -94,18 +96,6 @@ export * from './workspace-port';
 /** Why `required` mode parks a goal that has no locked checks. */
 const REQUIRED_NO_LOCK =
   'goals.verifier.mode is required and this goal has no locked checks, so it cannot complete on its own';
-
-/**
- * One run's AbortController, carrying the lease that run holds in the store.
- * A lease is per RUN (`<runnerId>:<seq>`), so after cancel → resume on the same
- * runner the cancelled run, still unwinding, fails every lease check the
- * resumed run passes. Pinned by __tests__/cancel-lease.test.ts.
- */
-class RunController extends AbortController {
-  constructor(readonly lease: string) {
-    super();
-  }
-}
 
 export class GoalRunner {
   private store: LeasedGoalStore;
@@ -371,9 +361,14 @@ export class GoalRunner {
     this.runs.add(settled);
   }
 
-  /** True when `controller`'s run was aborted by `shutdown()`. */
+  /** True when `controller`'s run was aborted by `shutdown()` or held by its owner (`hold`). */
   private stoppedByShutdown(controller: RunController): boolean {
-    return this.shuttingDown && controller.signal.aborted;
+    return controller.signal.aborted && (this.shuttingDown || controller.held !== undefined);
+  }
+
+  /** Park this runner's live run of `goalId` as `interrupted` for its owner; `resume` continues it (./hold). */
+  hold(goalId: string, reason: string): boolean {
+    return this.activeRuns.get(goalId)?.hold(reason) ?? false;
   }
 
   /** End a run `shutdown()` aborted as `interrupted` — unless it already left
@@ -391,7 +386,9 @@ export class GoalRunner {
       status === 'retrying'
     ) {
       this.setStatus(controller, goalId, 'interrupted', {
-        errorText: 'Interrupted: the runtime shut down',
+        errorText: controller.held
+          ? heldText(controller.held)
+          : 'Interrupted: the runtime shut down',
         ...(outputPartial ? { outputPartial } : {}),
       });
     }
@@ -905,6 +902,7 @@ export class GoalRunner {
                 durationMs: event.durationMs,
               });
               if (event.ok === false && event.error) lastToolError = event.error;
+              if (refusedByOwner(event.error)) controller.hold(event.error ?? '');
               stopCause = trackToolEnd(consecutiveFailures, event, stopCause);
               break;
             case 'tool_progress':

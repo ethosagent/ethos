@@ -38,6 +38,7 @@ import type {
 } from '@ethosagent/types';
 import type { MissionActRuntime } from './compose-missions-act';
 import type { MissionExportExtras, MissionGoalAudit } from './compose-missions-export';
+import type { MissionGoalHoldPort } from './compose-missions-hold';
 import type { SendQuestionCard, UndoneAction } from './compose-missions-questions';
 import type { WakeTurnPort } from './compose-missions-wake-drain';
 import type { DisposerStack } from './disposer-stack';
@@ -114,6 +115,12 @@ export interface ComposeMissionsDeps {
    * API): the goal is only created, and whichever host owns a runner starts it.
    */
   startGoal?: (goalId: string) => Promise<void>;
+  /**
+   * `GoalRunner.hold` and `resume`, late-bound with `startGoal`: each tick parks the running goals of a
+   * mission that cannot act and resumes the ones it parked (`holdPass`, ./compose-missions-hold). Absent:
+   * no goal is held from this host.
+   */
+  goalHold?: MissionGoalHoldPort;
   /**
    * Runs a woken mission turn (`createMissionWakeTurn`), bound by the loop host. The tick drains the
    * wake queue only with it (`createWakeDrain`); absent (the CLI, the web API), wakes stay queued

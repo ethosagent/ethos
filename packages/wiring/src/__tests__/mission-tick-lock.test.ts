@@ -58,7 +58,7 @@ function tickWith(work: () => Promise<void>, warns: string[] = [], o: { waitMs?:
     storage: { exists: async () => true },
     dbPath: join(dir, 'missions.db'),
     dataDir: dir,
-    build: () => ({ runner }),
+    build: () => ({ runner, view: { getMission: () => null } }),
     breakerPass: async () => {
       touched.push('breaker');
       return async () => {};

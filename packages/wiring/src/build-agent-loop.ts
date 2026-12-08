@@ -1966,6 +1966,10 @@ export async function buildAgentLoop(
         executionSandbox: config.executionSandbox,
         jobs: backgroundDeps,
         startGoal: (id) => goalRunner.startGoal(id),
+        goalHold: {
+          hold: (id, reason) => goalRunner.hold(id, reason),
+          resume: (id) => goalRunner.resume(id),
+        },
         goalReview: goalVerification.verification?.review,
       },
     },
