@@ -111,7 +111,7 @@ const RESOLVE_TRIES = 5;
 const RESOLVE_GAP_MS = 200;
 
 export function createMissionActBinding(deps: {
-  sandbox: Pick<SandboxRuntime, 'managerFor'>;
+  sandbox: Pick<SandboxRuntime, 'managerFor'> & Partial<Pick<SandboxRuntime, 'holderOf'>>;
   /**
    * The loop's hook registry. The grant gate goes on it HERE, at construction, which is why the
    * binding is built right after the registry (`buildInfrastructure`): it is the first
@@ -150,7 +150,19 @@ export function createMissionActBinding(deps: {
   const boxes: MissionBoxes = {
     managerFor: async (missionId) => {
       const provider = await bound().providerOf(missionId);
-      return provider === undefined ? null : deps.sandbox.managerFor(provider);
+      if (provider === undefined) return null;
+      const manager = await deps.sandbox.managerFor(provider);
+      // The seed, the plan guard and the verify reads run in the SAME box as the goal's own terminal,
+      // which execs under the run lease (`holderFor`). Under the process holder they would claim the
+      // row first and the lease's terminal would be refused as superseded. No lease registered
+      // (`holderOf` unset or undefined): the process holder, as before.
+      return {
+        capabilities: manager.capabilities,
+        exec: (key, cmd, o, ctx = {}) => {
+          const holder = ctx.holder ?? deps.sandbox.holderOf?.(key);
+          return manager.exec(key, cmd, o, holder === undefined ? ctx : { ...ctx, holder });
+        },
+      };
     },
   };
   const acp: AcpMissionDeps = {

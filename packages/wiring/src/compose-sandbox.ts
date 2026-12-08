@@ -203,6 +203,8 @@ export interface SandboxRuntime {
   probeOf(name: string): Pick<BuiltSandboxProvider, 'probe' | 'probeFailure'> | undefined;
   /** The goal run lease that holds a key, when a goal holds it. */
   setHolder(key: string, lease: string | undefined): void;
+  /** The lease `setHolder` recorded for a key (what `holderFor` hands every exec), if any. */
+  holderOf(key: string): string | undefined;
   /** True while any manager has a lifecycle step in flight (the busy source). */
   transitioning(): boolean;
   orphanReaperFor(name: string): Promise<SandboxOrphanReaper>;
@@ -583,6 +585,7 @@ export function composeSandbox(input: ComposeSandboxInput): SandboxRuntime {
       if (lease === undefined) holders.delete(key);
       else holders.set(key, lease);
     },
+    holderOf: (key) => holders.get(key),
     transitioning: () => [...managers.values()].some((m) => m.transitioning()),
     async orphanReaperFor(name) {
       await managerFor(name);
