@@ -43,6 +43,8 @@ export interface CheckResult {
   outcome: CheckOutcome;
   /** Retry feedback for a failing check: description, reason and a redacted output tail. */
   gap?: string;
+  /** The parsed report of a `junit` test check; `verifyLocked` reads it for `locked_tests_unseen`. */
+  junit?: JUnitSummary;
 }
 
 function sanitizeSecretLabel(name: string): string {
@@ -189,6 +191,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const clean = (r: CheckResult): CheckResult => ({
       outcome: { ...r.outcome, detail: evidence.redactText(r.outcome.detail, secretValues) },
       ...(r.gap === undefined ? {} : { gap: evidence.redactText(r.gap, secretValues) }),
+      ...(r.junit === undefined ? {} : { junit: r.junit }),
     });
     if (ctx.signal.aborted) return clean(unverifiable(c, abortDetail(ctx)));
     try {
@@ -399,7 +402,8 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
         summary = parsed;
       }
       const j = judgeTestReport(c, summary, r.exitCode ?? -1);
-      return j.pass ? passed(c, j.detail, rows, j.strength) : failed(c, j.detail, rows);
+      const res = j.pass ? passed(c, j.detail, rows, j.strength) : await failed(c, j.detail, rows);
+      return summary === null ? res : { ...res, junit: summary };
     }
 
     if (c.kind === 'sql') {

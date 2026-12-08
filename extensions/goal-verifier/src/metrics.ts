@@ -24,7 +24,8 @@
 //   - review min:  `review_started` -> the next accept/reject/retry `review_decided`, decided in the window.
 //   - approval min: `checks_drafted { awaiting }` -> the next `checks_locked`, locked in the window.
 //   - contested / test-infra rate: attempts finished in the window that carry a lock hash (verified attempts) whose
-//                  verdict has a `contested` criterion / the `test_infra_changed` flag.
+//                  verdict has a `contested` criterion / a `test_infra_changed`, `deps_changed` or
+//                  `runner_config_changed` flag.
 //   - weak spec:   locks approved in the window whose spec has no strong check.
 //   - spend:       `goal_judge` usage rows in the window that name a goal of this store. That kind also meters the
 //                  legacy check judge, so "verify spend" includes it.
@@ -104,6 +105,11 @@ export interface UsageRow {
 }
 
 const ratio = (n: number, d: number): number => (d > 0 ? n / d : 0);
+const TEST_INFRA_COUNTED: ReadonlySet<string> = new Set([
+  'test_infra_changed',
+  'deps_changed',
+  'runner_config_changed',
+]);
 
 /** Nearest-rank percentile of an ascending list. */
 function percentile(sorted: readonly number[], p: number): number | null {
@@ -193,7 +199,8 @@ export async function computeVerifierMetrics(i: {
     if (v.lockSha256 === undefined) continue;
     verifiedAttempts++;
     if (v.perCriterion.some((c) => c.status === 'contested')) contested++;
-    if (v.flags?.includes('test_infra_changed')) testInfra++;
+    // deps_changed and runner_config_changed were split out of test_infra_changed: the count keeps all three.
+    if (v.flags?.some((f) => TEST_INFRA_COUNTED.has(f))) testInfra++;
   }
 
   const rows = (await i.usage(since, until)).filter((r) => r.kind === 'goal_judge');

@@ -255,6 +255,8 @@ describe('defaultVerificationOf accepts a mission:auto accept only under the ful
     ['an accept of another attempt', { reviewAttempt: 2 }],
     ['a test_infra_changed flag', { flags: ['test_infra_changed'] }],
     ['a lock_violation flag', { flags: ['lock_violation'] }],
+    ['a deps_changed flag', { flags: ['deps_changed'] }],
+    ['a runner_config_changed flag', { flags: ['runner_config_changed'] }],
     ['a weak_spec flag', { flags: ['weak_spec'] }],
     ['no strong check', { criteria: [check('pass', 'weak')] }],
     ['a failed check', { criteria: [check('pass'), check('fail')] }],

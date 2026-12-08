@@ -45,11 +45,16 @@
 //       exit is FAIL whatever `CheckRunResult.junitCause` says; only an exit-0 run whose cause is infra|limit (a failed
 //       or over-cap `docker cp`, our own result, P26) stays unverifiable, workspace or no cause fails; pinned by "P25 ...",
 //       "I-C ..." and "R3-1 exit %s with a null report ...".
-//   - worker-added or changed test infrastructure parks the attempt WHEN THE LOCK STAGES A FILE ... `detectTestInfraChanges` ->
-//       flag `test_infra_changed` (a locked file that is not a plain doc, `isPlainDoc`, or a `non-canonical path:` reason) ->
-//       `buildVerdict` review (`TAMPER_FLAGS`); .git paths do not trip it. With no locked file (or only docs) it is the informational
-//       flag `infra_changed`, which is not in `TAMPER_FLAGS` and never parks the attempt. Pinned by "R6 conftest added...",
-//       "R6 locked test edited parks for review", "git noise is not test_infra_changed" and verifier-infra-changed.test.ts.
+//   - worker-added or changed test infrastructure parks the attempt WHEN THE LOCK STAGES A FILE ... `detectTestInfraChanges`
+//       (classed reasons) -> `infraFlags` (infra-flags.ts): a changed locked file (lock not only plain docs, `isPlainDoc`)
+//       or a `non-canonical path:` is tamper `test_infra_changed` (`TAMPER_FLAGS`); a dependency change is `deps_changed`
+//       and a runner/config change `runner_config_changed` (`INFRA_REVIEW_FLAGS`, still a `buildVerdict` review); .git
+//       paths do not trip it. With no locked file (or only docs) it is the informational flag `infra_changed`, which never
+//       parks the attempt. Pinned by "R6 conftest added...", "R6 locked test edited parks for review", "git noise is not
+//       test_infra_changed" and verifier-infra-changed.test.ts.
+//   - a locked test file the junit report attributes no case to raises the informational `locked_tests_unseen`
+//       ........ `lockedTestsUnseen` (infra-flags.ts) over `lockedTestCoverage` (junit.ts); pinned by
+//       verifier-infra-changed.test.ts "locked_tests_unseen".
 //   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
 //       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_MANIFESTS_BASELINE`, read in chunks of
 //       100), `packageReasons` re-reads the ones whose content-hash listing entry changed and compares with
@@ -85,8 +90,8 @@
 //     list), the runner fails it, and a verify without a baseline row is unverifiable. Pinned by "an EMPTY
 //     workspace is refused at capture".
 //   - A worker that changes dependencies, lockfiles, installer or runner config, or any non-metadata package.json key
-//     fails `test_infra_changed` (P27) when the lock stages a file; with no locked file it is `infra_changed` and the
-//     checks decide. LIMITATION: with no locked files, a pass proves only that worker-written code and tooling produce
+//     is sent to review (`deps_changed` / `runner_config_changed`, P27) when the lock stages a file; with no locked
+//     file it is `infra_changed` and the checks decide. LIMITATION: with no locked files, a pass proves only that worker-written code and tooling produce
 //     the locked output.
 //   - Not detected (check authors must lock what `run` executes): scripts called indirectly by `run`, Makefile, justfile,
 //     custom-named setup files, tsconfig paths, other ecosystems (test-infra.ts header).
@@ -117,6 +122,7 @@ import { sha256Hex } from './canonical';
 import { type CheckResult, type Ctx, createCheckRunner, errText } from './check-run';
 import { SandboxInspectionError } from './docker-sandbox';
 import type { EvidenceStore } from './evidence-store';
+import { infraFlags, infraReviewReason, lockedTestsUnseen } from './infra-flags';
 import { LockViolationError, verifyLock } from './lock';
 import { compareListings } from './manifest-listing';
 import { packageReasons } from './package-binding';
@@ -125,7 +131,7 @@ import { evaluateApproval } from './review-service';
 import { createRubricJudge } from './rubric-judge';
 import type { CheckSandbox } from './sandbox';
 import { checkStrength, creatorSkipReason } from './spec';
-import { detectTestInfraChanges, type PackageSnapshot } from './test-infra';
+import { detectTestInfraChanges, type InfraReason, type PackageSnapshot } from './test-infra';
 import { buildVerdict, type RubricOutcome } from './verdict';
 
 // ---- the port, declared structurally (goal-runner's `GoalVerifierPort` is the same shape) ----
@@ -364,7 +370,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const ws = deps.workspaceFor(goal);
     const results = new Map<string, CheckResult>();
     const flags: string[] = [];
-    let infra: string[] = [];
+    let infra: InfraReason[] = [];
 
     const settleAll = (status: 'fail' | 'unverifiable', detail: string) => {
       for (const c of spec.checks) {
@@ -481,15 +487,12 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
               `workspace changed during verification: package.json read does not match the listing (${found.unbound.join(', ').slice(0, 200)})`,
             );
           }
-          if (infra.length > 0) {
-            // Tamper only when the lock stages a non-doc file: with none, there is no locked output a patched runner
-            // could forge against a reviewer's expectation, and a locked README or LICENSE cannot be forged through
-            // test infrastructure. A non-canonical path stays tamper (it hides what changed).
-            // Enforcer: isPlainDoc below; pinned by verifier-infra-changed.test.ts (README.md lock is infra_changed).
-            const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));
-            const tamper = anchored || infra.some((r) => r.startsWith('non-canonical path:'));
-            flags.push(tamper ? 'test_infra_changed' : 'infra_changed');
-          }
+          // Anchored only when the lock stages a non-doc file: with none, there is no locked output a patched runner
+          // could forge against a reviewer's expectation, and a locked README or LICENSE cannot be forged through
+          // test infrastructure. Enforcer: isPlainDoc below and `infraFlags` (infra-flags.ts); pinned by
+          // verifier-infra-changed.test.ts (README.md lock is infra_changed).
+          const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));
+          flags.push(...infraFlags(anchored, infra));
         } catch (err) {
           const cause = causeOf(err);
           demote(
@@ -499,6 +502,10 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
         }
       }
     }
+
+    // 4b. locked test files the junit reports attribute no case to
+    const unseen = lockedTestsUnseen(spec.checks, results);
+    if (unseen.files.length > 0) flags.push('locked_tests_unseen');
 
     // 5. the worker's own words, as a claim
     const claim = i.summary ?? i.output;
@@ -535,10 +542,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       } else if (r.status === 'contested')
         gaps.set(item.id, `${item.description}: judges disagree`);
     }
-    const reviewReason =
-      verdict.reviewReason === 'test_infra_changed'
-        ? `test_infra_changed: ${infra.join('; ').slice(0, 400)}`
-        : verdict.reviewReason;
+    const reviewReason = infraReviewReason(verdict.reviewReason, infra, unseen);
     const redact = (t: string) => evidence.redactText(t, ctx.secrets);
     return {
       ...verdict,
@@ -565,7 +569,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     changedPaths: readonly string[],
     snapshot: PackageSnapshot | null,
     afterListing: string | null,
-  ): Promise<{ reasons: string[]; unbound: string[] }> {
+  ): Promise<{ reasons: InfraReason[]; unbound: string[] }> {
     const pkg = await packageReasons({
       changedPaths,
       snapshot,

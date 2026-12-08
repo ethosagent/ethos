@@ -117,13 +117,14 @@ describe('createGoalVerifier', () => {
     });
 
     describe('inspection', () => {
-      it('R6 conftest added parks for review with test_infra_changed', async () => {
+      it('R6 conftest added parks for review with runner_config_changed', async () => {
         sandbox.diffResult = { text: '', changedPaths: ['src/conftest.py'], truncated: false };
         const goal = await baselined(spec([STRONG]));
         const r = await verifyOnce(goal);
         expect(r.decision).toBe('review');
-        expect(r.flags).toContain('test_infra_changed');
-        expect(r.reviewReason).toContain('test_infra_changed');
+        expect(r.flags).toContain('runner_config_changed');
+        expect(r.flags ?? []).not.toContain('test_infra_changed');
+        expect(r.reviewReason).toContain('runner_config_changed');
         expect(r.reviewReason).toContain('conftest.py');
       });
 

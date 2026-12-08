@@ -231,6 +231,9 @@ function eligibility(
     allStrong &&
     !lockViolation &&
     !flags.has('test_infra_changed') &&
+    // Split out of test_infra_changed (infra-flags.ts): still no training label.
+    !flags.has('deps_changed') &&
+    !flags.has('runner_config_changed') &&
     !contested
   ) {
     out.push('weights');

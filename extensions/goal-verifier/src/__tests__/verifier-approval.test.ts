@@ -6,6 +6,7 @@ import {
   baselinedAnchored as baselined,
   build,
   type FakeSandbox,
+  infraFlagged,
   lockedGoal,
   RUBRIC,
   STRONG,
@@ -136,8 +137,7 @@ describe('createGoalVerifier', () => {
     });
     const pk = (scripts: unknown, extra: Record<string, unknown> = {}) =>
       JSON.stringify({ scripts, ...extra });
-    const isFlagged = (r: { flags?: readonly string[] }) =>
-      (r.flags ?? []).includes('test_infra_changed');
+    const isFlagged = infraFlagged;
     const BASE = pk({ test: 'vitest run' });
 
     // Item 1: every re-read is bound to the digest the after-manifest listing recorded for that path.

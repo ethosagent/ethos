@@ -214,6 +214,12 @@ describe('createGoalChecksApprover review decisions', () => {
         rubricUnsettled: 2,
         rubricUnjudged: 1,
         missingOutcome: false,
+        // r1 contested 0, r3 fail 0, r4 pass 0.9; r2 (no judge) is not judged.
+        scoreJudged: expect.closeTo(0.3, 9),
+        infraFlags: [],
+        lockedTestsUnseen: false,
+        attributionUnknown: false,
+        baselineMismatch: false,
       },
       attemptsUsed: 2,
       maxAttempts: 4,
@@ -245,6 +251,35 @@ describe('createGoalChecksApprover review decisions', () => {
       rubricUnsettled: 4,
       rubricUnjudged: 2,
     });
+  });
+
+  it('scoreJudged covers only judged rubric items; infra facts come from flags and the reason', () => {
+    const { port } = over({
+      reason: 'runner_config_changed (junit attribution unknown): x',
+      flags: ['runner_config_changed', 'deps_changed', 'locked_tests_unseen'],
+      verdict: {
+        score: 0.5,
+        perCriterion: [
+          crit({ method: 'sandbox', pass: true, status: 'pass', strength: 'strong' }),
+          crit({ id: 'r1', method: 'panel', pass: false, status: 'unverifiable', judges: [] }),
+          crit({ id: 'r2', method: 'panel', pass: true, status: 'pass', score: 0.9 }),
+        ],
+      },
+    });
+    expect(port.reviewOf?.('g1')?.verdict).toMatchObject({
+      scoreJudged: 0.9,
+      infraFlags: ['deps_changed', 'runner_config_changed'],
+      lockedTestsUnseen: true,
+      attributionUnknown: true,
+      baselineMismatch: false,
+    });
+    const none = over({
+      verdict: {
+        score: 1,
+        perCriterion: [crit({ method: 'sandbox', pass: true, status: 'pass' })],
+      },
+    });
+    expect(none.port.reviewOf?.('g1')?.verdict?.scoreJudged).toBe(1);
   });
 
   it('an unverifiable or contested check is not a failed check and not a passed one', () => {

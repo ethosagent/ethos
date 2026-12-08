@@ -52,6 +52,13 @@ export class OutcomeCoverageError extends Error {
 export const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
 
 /**
+ * Dependency and runner-config changes under an anchored lock (`infraFlags`, infra-flags.ts). Not tamper: a person
+ * reviews them in standard mode (rule 1b below), and a YOLO mission's policy may accept them with the change
+ * recorded as waived. Pinned by verdict.test.ts "INFRA_REVIEW_FLAGS".
+ */
+export const INFRA_REVIEW_FLAGS = ['deps_changed', 'runner_config_changed'] as const;
+
+/**
  * Only the producer that settles the criterion is proof: the runner for a check, the judge for a
  * rubric item. `worker` and `human` rows are claims or decisions.
  */
@@ -212,6 +219,9 @@ export function buildVerdict(i: {
 
   const tampered = TAMPER_FLAGS.find((f) => flags.includes(f));
   if (tampered) return out('review', tampered);
+  // Rule 1b: same place in the order as the tamper flags, so a standard mission reviews exactly what it did before.
+  const infraChanged = INFRA_REVIEW_FLAGS.find((f) => flags.includes(f));
+  if (infraChanged) return out('review', infraChanged);
 
   const missingCheck = checkMatch.missing[0];
   if (missingCheck !== undefined) return out('review', `missing outcome ${missingCheck}`);

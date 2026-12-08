@@ -91,14 +91,18 @@ export {
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export { terminalGoals } from './terminal-goals';
 export {
+  DEPS_GLOBS,
   detectTestInfraChanges,
+  type InfraClass,
+  type InfraReason,
   packageManifestChanges,
+  RUNNER_GLOBS,
   TEST_INFRA_GLOBS,
   TEST_INFRA_SEGMENTS,
 } from './test-infra';
 export { classifyTier, missionPrivateNetworkRefusal, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
-export { buildVerdict, levelFor, TAMPER_FLAGS } from './verdict';
+export { buildVerdict, INFRA_REVIEW_FLAGS, levelFor, TAMPER_FLAGS } from './verdict';
 export type {
   GoalVerifier,
   GoalVerifierApproval,

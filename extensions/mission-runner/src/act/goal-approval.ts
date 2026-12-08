@@ -55,6 +55,19 @@ export interface GoalReviewVerdictFacts {
   rubricUnjudged: number;
   /** The attempt's review reason names a missing outcome: never waived. */
   missingOutcome: boolean;
+  /**
+   * The rubric score over the items a judge voted on (every rubric item but the `rubricUnjudged` ones), 1 when
+   * none was. Unweighted: the gate's caller (`autoAcceptedAt`) has no lock weights (`reviewFactsOf`).
+   */
+  scoreJudged: number;
+  /** `deps_changed` / `runner_config_changed` among `flags` (`INFRA_REVIEW_FLAGS`, goal-verifier verdict.ts). */
+  infraFlags: string[];
+  /** `locked_tests_unseen` is among `flags`: the run attributed no case to a locked test file. */
+  lockedTestsUnseen: boolean;
+  /** The reason says the runner could not tell locked test files apart (`junit attribution unknown`). */
+  attributionUnknown: boolean;
+  /** The lock violation is the runner's own baseline mismatch (`workspace baseline listing differs from the lock`). */
+  baselineMismatch: boolean;
 }
 
 export interface GoalReviewFacts {
@@ -65,7 +78,8 @@ export interface GoalReviewFacts {
 }
 
 /**
- * The one rule for a YOLO accept that may also LAND (G-MSN-VERIFY): no tamper flag, no `weak_spec` (flag or no
+ * The one rule for a YOLO accept that may also LAND (G-MSN-VERIFY): no tamper flag, no `infraFlags` (a dependency or
+ * runner change was tamper before the split and stays unlandable here), no `weak_spec` (flag or no
  * strong check), at least one check and every check passing, no failed rubric item, no missing outcome, and a
  * score at or over the threshold, and no rubric item that no judge voted on. The only things waived are contested
  * items and items the judges voted on and could not settle. Used by `MissionGoalApprover` (decide) and by
@@ -75,6 +89,7 @@ export interface GoalReviewFacts {
 export function autoLandable(v: GoalReviewVerdictFacts): boolean {
   return (
     !v.tampered &&
+    v.infraFlags.length === 0 &&
     v.rubricUnjudged === 0 &&
     !v.flags.includes('weak_spec') &&
     v.strongChecks > 0 &&
@@ -92,7 +107,8 @@ export function autoLandable(v: GoalReviewVerdictFacts): boolean {
  * Pinned by goal-approval-yolo.test.ts ("neither landable nor retryable", "tamper flag", "no judge").
  */
 export function autoRetryable(v: GoalReviewVerdictFacts): boolean {
-  if (v.tampered || v.flags.includes('weak_spec') || v.missingOutcome) return false;
+  if (v.tampered || v.infraFlags.length > 0 || v.flags.includes('weak_spec') || v.missingOutcome)
+    return false;
   return !(
     v.checksAllPass &&
     v.rubricFail === 0 &&

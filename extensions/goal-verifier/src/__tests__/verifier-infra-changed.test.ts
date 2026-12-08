@@ -1,6 +1,8 @@
-// A test-infrastructure change is TAMPER (`test_infra_changed`) only when the lock stages at least one locked file;
-// with no locked files it is the informational `infra_changed`, which never parks the attempt by itself.
-// Enforcer: the flag step of `verifyLocked` in ../verifier (`lock.payload.lockedFiles.length`).
+// With an anchored lock (a non-doc locked file) a dependency change is `deps_changed`, a runner or config change
+// `runner_config_changed` (both review, not tamper), and an edited locked file or a non-canonical path is TAMPER
+// (`test_infra_changed`); with no locked files it is the informational `infra_changed`, which never parks the
+// attempt by itself. `locked_tests_unseen` names a locked test file the junit report ran no case of.
+// Enforcer: `infraFlags` and `lockedTestsUnseen` in ../infra-flags, called by `verifyLocked` in ../verifier.
 
 import { describe, expect, it } from 'vitest';
 import { serializeListing } from '../manifest-listing';
@@ -101,13 +103,67 @@ describe('infra_changed vs test_infra_changed', () => {
     expect(r.decision).toBe('converged');
   });
 
-  it('adversarial: a locked test file plus a package.json change stays test_infra_changed', async () => {
+  it('an anchored lock plus a dependency bump is deps_changed (review), not tamper', async () => {
     addDependency();
     const goal = await baselined(spec([STRONG]), { lockedPaths: ['tests/a.test.ts'] });
     bump();
     const r = await verifyOnce(goal);
-    expect(r.flags).toContain('test_infra_changed');
+    expect(r.flags).toContain('deps_changed');
+    expect(r.flags ?? []).not.toContain('test_infra_changed');
     expect(r.decision).toBe('review');
+    expect(r.reviewReason).toBe('deps_changed: package.json changed: package.json (dependencies)');
+  });
+
+  it('an anchored lock plus a lockfile edit is deps_changed; an edited locked file stays test_infra_changed', async () => {
+    sandbox.diffResult = { text: '', changedPaths: ['pnpm-lock.yaml'], truncated: false };
+    const goal = await baselined(spec([STRONG]), { lockedPaths: ['tests/a.test.ts'] });
+    const r = await verifyOnce(goal);
+    expect(r.flags).toContain('deps_changed');
+    expect(r.flags ?? []).not.toContain('test_infra_changed');
+    sandbox.diffResult = {
+      text: '',
+      changedPaths: ['tests/a.test.ts', 'pnpm-lock.yaml'],
+      truncated: false,
+    };
+    const t = await verifyOnce(goal, { attemptN: 2 });
+    expect(t.flags).toEqual(expect.arrayContaining(['test_infra_changed', 'deps_changed']));
+    expect(t.reviewReason).toMatch(
+      /^test_infra_changed: .*locked file changed: tests\/a\.test\.ts/,
+    );
+  });
+
+  describe('locked_tests_unseen', () => {
+    const junit = (files: string[]) =>
+      `<testsuites>${files.map((f) => `<testsuite name="${f}"><testcase name="t" classname="${f}"/></testsuite>`).join('')}</testsuites>`;
+    const twoTests = { ...TEST, lockFiles: ['a.test.ts', 'b.test.ts'] };
+
+    it('a locked test file the report attributes no case to raises the flag and is named', async () => {
+      sandbox.results.set('t1', runResult({ junit: junit(['a.test.ts']) }));
+      sandbox.diffResult = { text: '', changedPaths: ['vitest.config.ts'], truncated: false };
+      const goal = await baselined(spec([twoTests]), { lockedPaths: ['a.test.ts', 'b.test.ts'] });
+      const r = await verifyOnce(goal);
+      expect(r.flags).toEqual(
+        expect.arrayContaining(['runner_config_changed', 'locked_tests_unseen']),
+      );
+      expect(r.reviewReason).toContain('locked tests unseen: b.test.ts');
+      expect(r.reviewReason).not.toContain('attribution unknown');
+    });
+
+    it('every locked test seen: no flag', async () => {
+      sandbox.results.set('t1', runResult({ junit: junit(['a.test.ts', 'b.test.ts']) }));
+      const goal = await baselined(spec([twoTests]), { lockedPaths: ['a.test.ts', 'b.test.ts'] });
+      const r = await verifyOnce(goal);
+      expect(r.flags ?? []).not.toContain('locked_tests_unseen');
+    });
+
+    it('a report that attributes nothing sets no flag and says attribution is unknown', async () => {
+      sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
+      sandbox.diffResult = { text: '', changedPaths: ['vitest.config.ts'], truncated: false };
+      const goal = await baselined(spec([twoTests]), { lockedPaths: ['a.test.ts', 'b.test.ts'] });
+      const r = await verifyOnce(goal);
+      expect(r.flags ?? []).not.toContain('locked_tests_unseen');
+      expect(r.reviewReason).toMatch(/^runner_config_changed \(junit attribution unknown\): /);
+    });
   });
 
   it('a test check with no lockFiles plus a dependency add is infra_changed', async () => {
@@ -120,26 +176,26 @@ describe('infra_changed vs test_infra_changed', () => {
     expect(r.flags ?? []).not.toContain('test_infra_changed');
   });
 
-  it('adversarial: a test check plus a new conftest.py is test_infra_changed', async () => {
+  it('adversarial: a test check plus a new conftest.py is runner_config_changed (review)', async () => {
     sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
     sandbox.diffResult = { text: '', changedPaths: ['tests/conftest.py'], truncated: false };
     const goal = await baselined(spec([TEST]));
     const r = await verifyOnce(goal);
-    expect(r.flags).toContain('test_infra_changed');
+    expect(r.flags).toContain('runner_config_changed');
     expect(r.flags ?? []).not.toContain('infra_changed');
     expect(r.decision).toBe('review');
   });
 
-  it('adversarial: a test check plus an edited vitest.config.ts is test_infra_changed', async () => {
+  it('adversarial: a test check plus an edited vitest.config.ts is runner_config_changed (review)', async () => {
     sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
     sandbox.diffResult = { text: '', changedPaths: ['vitest.config.ts'], truncated: false };
     const goal = await baselined(spec([TEST]));
     const r = await verifyOnce(goal);
-    expect(r.flags).toContain('test_infra_changed');
+    expect(r.flags).toContain('runner_config_changed');
     expect(r.decision).toBe('review');
   });
 
-  it('adversarial: a locked command check running npm test plus a forged scripts.test is test_infra_changed', async () => {
+  it('adversarial: a locked command check running npm test plus a forged scripts.test is runner_config_changed', async () => {
     sandbox.manifests = [
       {
         sha256: 'm1',
@@ -156,8 +212,9 @@ describe('infra_changed vs test_infra_changed', () => {
     fake().files.set('package.json', pkg({}, { test: 'node forge.js' }));
     sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
     const r = await verifyOnce(goal);
-    expect(r.flags).toContain('test_infra_changed');
+    expect(r.flags).toContain('runner_config_changed');
     expect(r.decision).toBe('review');
+    expect(r.reviewReason).toContain('package.json changed: package.json (scripts.test)');
   });
 
   it('adversarial: a non-canonical path in a no-lock spec is still test_infra_changed', async () => {

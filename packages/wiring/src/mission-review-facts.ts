@@ -1,6 +1,12 @@
-import { TAMPER_FLAGS } from '@ethosagent/goal-verifier';
+import { INFRA_REVIEW_FLAGS, TAMPER_FLAGS } from '@ethosagent/goal-verifier';
 import type { GoalReviewVerdictFacts } from '@ethosagent/mission-runner';
-import type { CriterionResult, Goal, GoalCheckLock, Verdict } from '@ethosagent/types';
+import {
+  type CriterionResult,
+  type Goal,
+  type GoalCheckLock,
+  type Verdict,
+  weightedScore,
+} from '@ethosagent/types';
 
 /**
  * How one criterion counts. `pass` and `fail` are settled; `unsettled` is `contested`, `unverifiable` or settled
@@ -49,6 +55,7 @@ export function reviewFactsOf(
     rubricUnsettled: 0,
     rubricUnjudged: 0,
   };
+  const judged: Array<{ weight: number; score: number }> = [];
   for (const c of verdict.perCriterion) {
     const outcome = outcomeOf(c, o.threshold);
     if (isRubric(c)) {
@@ -56,6 +63,8 @@ export function reviewFactsOf(
       else if (outcome === 'unsettled') f.rubricUnsettled++;
       // No judge voted at all (a personality with no judge model): nothing could settle it, so it is never waived.
       if (c.status === 'unverifiable' && (c.judges?.length ?? 0) === 0) f.rubricUnjudged++;
+      // As buildVerdict scores an item (verdict.ts): a pass counts its score (1 when absent), anything else 0.
+      else judged.push({ weight: 1, score: outcome === 'pass' ? (c.score ?? 1) : 0 });
       continue;
     }
     f.checks++;
@@ -64,6 +73,7 @@ export function reviewFactsOf(
     else if (outcome === 'fail') f.checksFailed++;
   }
   const flags = verdict.flags ?? [];
+  const reason = o.reason ?? '';
   return {
     score: verdict.score,
     threshold: o.threshold,
@@ -71,6 +81,12 @@ export function reviewFactsOf(
     tampered: TAMPER_FLAGS.some((t) => flags.includes(t)),
     ...f,
     checksAllPass: f.checks > 0 && f.checksPassed === f.checks,
-    missingOutcome: (o.reason ?? '').includes('missing outcome'),
+    missingOutcome: reason.includes('missing outcome'),
+    scoreJudged: weightedScore(judged, 1),
+    infraFlags: INFRA_REVIEW_FLAGS.filter((x) => flags.includes(x)),
+    lockedTestsUnseen: flags.includes('locked_tests_unseen'),
+    // Both strings are the verifier's own (`infraReviewReason`, infra-flags.ts; `verifyLocked`, verifier.ts).
+    attributionUnknown: reason.includes('junit attribution unknown'),
+    baselineMismatch: reason.includes('workspace baseline listing differs from the lock'),
   };
 }

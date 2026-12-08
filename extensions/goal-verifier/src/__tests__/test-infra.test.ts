@@ -1,18 +1,83 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEPS_GLOBS,
   detectTestInfraChanges,
   globMatches,
+  type InfraReason,
   isPackageJsonPath,
   type PackageManifest,
   packageManifestChanges,
   parsePackageManifest,
+  RUNNER_GLOBS,
   resolveLinkTarget,
   TEST_INFRA_GLOBS,
   TEST_INFRA_SEGMENTS,
 } from '../test-infra';
 
+const detectAll = (
+  changedPaths: string[],
+  lockFiles: string[] = [],
+  packageReasons: InfraReason[] = [],
+) => detectTestInfraChanges({ changedPaths, lockFiles, packageReasons });
 const detect = (changedPaths: string[], lockFiles: string[] = [], packageReasons: string[] = []) =>
-  detectTestInfraChanges({ changedPaths, lockFiles, packageReasons });
+  detectAll(
+    changedPaths,
+    lockFiles,
+    packageReasons.map((text) => ({ class: 'runner', text })),
+  ).map((r) => r.text);
+
+describe('reason classes', () => {
+  it('locked, non-canonical, deps and runner', () => {
+    expect(
+      detectAll(['pkg/a_test.go', '../x', 'pnpm-lock.yaml', 'vitest.config.ts'], ['pkg/a_test.go']),
+    ).toEqual([
+      { class: 'locked', text: 'locked file changed: pkg/a_test.go' },
+      { class: 'noncanonical', text: 'non-canonical path: ../x' },
+      { class: 'deps', text: 'test infra changed: pnpm-lock.yaml (**/pnpm-lock.yaml)' },
+      { class: 'runner', text: 'test infra changed: vitest.config.ts (**/vitest.config.*)' },
+    ]);
+  });
+  it('DEPS_GLOBS and RUNNER_GLOBS split TEST_INFRA_GLOBS', () => {
+    expect([...DEPS_GLOBS, ...RUNNER_GLOBS].sort()).toEqual([...TEST_INFRA_GLOBS].sort());
+    for (const p of ['go.mod', 'requirements.txt', 'Pipfile', 'Cargo.lock', 'yarn.lock']) {
+      expect(detectAll([p])[0]?.class, p).toBe('deps');
+    }
+    for (const p of ['.npmrc', 'conftest.py', 'node_modules/x/a.js', 'go.work', 'x/evil.pth']) {
+      expect(detectAll([p])[0]?.class, p).toBe('runner');
+    }
+  });
+  const base = (o: Record<string, unknown>) => ({
+    v: 2 as const,
+    packages: { 'package.json': parsePackageManifest(JSON.stringify(o)) },
+  });
+  const change = (before: Record<string, unknown>, after: Record<string, unknown>) =>
+    packageManifestChanges({
+      baseline: base(before),
+      current: new Map([['package.json', JSON.stringify(after)]]),
+    });
+  it('a dependency-only package.json change is deps and names its keys', () => {
+    expect(
+      change({ dependencies: { a: '1' } }, { dependencies: { a: '2' }, engines: { node: '24' } }),
+    ).toEqual([
+      { class: 'deps', text: 'package.json changed: package.json (dependencies, engines)' },
+    ]);
+  });
+  it('scripts.test is runner and is named per script', () => {
+    expect(
+      change(
+        { scripts: { test: 'vitest run', build: 'tsc' }, dependencies: { a: '1' } },
+        { scripts: { test: 'node forge.js', build: 'tsc' }, dependencies: { a: '2' } },
+      ),
+    ).toEqual([
+      { class: 'runner', text: 'package.json changed: package.json (dependencies, scripts.test)' },
+    ]);
+  });
+  it('a null value differs from an absent key', () => {
+    expect(change({}, { jest: null })).toEqual([
+      { class: 'runner', text: 'package.json changed: package.json (jest)' },
+    ]);
+  });
+});
 
 describe('globMatches', () => {
   it('**/conftest.py matches at the root and nested', () => {
@@ -227,7 +292,10 @@ describe('package.json whole manifest (P22, P27: parsed baseline vs parsed curre
   const changes = (
     base: Record<string, Record<string, unknown> | 'unparsable'>,
     cur: Record<string, string | null>,
-  ) => packageManifestChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) });
+  ) =>
+    packageManifestChanges({ baseline: snap(base), current: new Map(Object.entries(cur)) }).map(
+      (r) => r.text,
+    );
 
   it('parsePackageManifest drops exactly the metadata allowlist', () => {
     const meta = {
@@ -283,29 +351,45 @@ describe('package.json whole manifest (P22, P27: parsed baseline vs parsed curre
       'a changed test script',
       { scripts: { test: 'vitest run' } },
       { scripts: { test: 'node forge.js' } },
+      'scripts.test',
     ],
-    ['an added script', { scripts: { test: 'a' } }, { scripts: { test: 'a', pretest: 'x' } }],
-    ['a removed script', { scripts: { test: 'a' } }, {}],
-    ['a jest key', {}, { jest: { reporters: ['x'] } }],
-    ['a dependency version', { dependencies: { a: '1' } }, { dependencies: { a: 'file:./x' } }],
-    ['a nested value', { pnpm: { overrides: { a: '1' } } }, { pnpm: { overrides: { a: '2' } } }],
-    ['an array element', { workspaces: ['a'] }, { workspaces: ['a', 'b'] }],
-    ['a type change', { main: 'a' }, { main: 'b' }],
-  ])('%s is reported', (_n, before, after) => {
+    [
+      'an added script',
+      { scripts: { test: 'a' } },
+      { scripts: { test: 'a', pretest: 'x' } },
+      'scripts.pretest',
+    ],
+    ['a removed script', { scripts: { test: 'a' } }, {}, 'scripts'],
+    ['a jest key', {}, { jest: { reporters: ['x'] } }, 'jest'],
+    [
+      'a dependency version',
+      { dependencies: { a: '1' } },
+      { dependencies: { a: 'file:./x' } },
+      'dependencies',
+    ],
+    [
+      'a nested value',
+      { pnpm: { overrides: { a: '1' } } },
+      { pnpm: { overrides: { a: '2' } } },
+      'pnpm',
+    ],
+    ['an array element', { workspaces: ['a'] }, { workspaces: ['a', 'b'] }, 'workspaces'],
+    ['a type change', { main: 'a' }, { main: 'b' }, 'main'],
+  ])('%s is reported', (_n, before, after, keys) => {
     expect(
       changes(
         { 'package.json': before },
         { 'package.json': JSON.stringify({ name: 'x', ...after }) },
       ),
-    ).toEqual(['package.json changed: package.json']);
+    ).toEqual([`package.json changed: package.json (${keys})`]);
   });
   it('a new package.json with non-metadata keys, or a deleted one that had them, is a change', () => {
     expect(changes({}, { 'web/package.json': pkg({ test: 'x' }) })).toEqual([
-      'package.json changed: web/package.json',
+      'package.json changed: web/package.json (scripts)',
     ]);
     expect(
       changes({ 'web/package.json': { scripts: { test: 'x' } } }, { 'web/package.json': null }),
-    ).toEqual(['package.json changed: web/package.json']);
+    ).toEqual(['package.json changed: web/package.json (scripts)']);
     expect(changes({}, { 'web/package.json': '{"name":"w","version":"1"}' })).toEqual([]);
   });
   it('only the paths in `current` are compared: a baseline path nobody re-read is unchanged', () => {
@@ -318,6 +402,17 @@ describe('package.json whole manifest (P22, P27: parsed baseline vs parsed curre
     expect(
       changes({ 'package.json': 'unparsable' }, { 'package.json': pkg({ test: 'a' }) }),
     ).toEqual(['package.json unparsable: package.json']);
+  });
+  it('a changed __proto__ key is named like any other key', () => {
+    expect(
+      packageManifestChanges({
+        baseline: {
+          v: 2,
+          packages: { 'package.json': parsePackageManifest('{"__proto__":{"a":1}}') },
+        },
+        current: new Map([['package.json', '{"__proto__": {"a": 2}}']]),
+      }),
+    ).toEqual([{ class: 'runner', text: 'package.json changed: package.json (__proto__)' }]);
   });
   it('a __proto__ key in an unchanged manifest is not a change', () => {
     expect(

@@ -18,6 +18,7 @@ import { sha256Hex } from './canonical';
 import { type ManifestEntry, parseListing } from './manifest-listing';
 import type { CheckSandbox } from './sandbox';
 import {
+  type InfraReason,
   isPackageJsonPath,
   type PackageSnapshot,
   packageManifestChanges,
@@ -106,13 +107,17 @@ export async function packageReasons(i: {
   snapshot: PackageSnapshot | null;
   afterListing: string | null;
   read: (paths: readonly string[]) => ReturnType<CheckSandbox['readFiles']>;
-}): Promise<{ reasons: string[]; unbound: string[] }> {
+}): Promise<{ reasons: InfraReason[]; unbound: string[] }> {
   const { snapshot } = i;
+  // A manifest nobody can compare is class `runner`: it may hide a changed script (fail closed to a review).
   if (snapshot === null) {
-    return { reasons: ['package.json manifests baseline is missing'], unbound: [] };
+    return {
+      reasons: [{ class: 'runner', text: 'package.json manifests baseline is missing' }],
+      unbound: [],
+    };
   }
   const paths = [...new Set(i.changedPaths.filter(isPackageJsonPath))];
-  const reasons: string[] = [];
+  const reasons: InfraReason[] = [];
   // Symlinked package.json: an edit of the target changes the manifest the link stands for.
   const changedKeys = new Set(
     i.changedPaths.map((p) => resolveLinkTarget('package.json', p)?.toLowerCase()),
@@ -120,7 +125,10 @@ export async function packageReasons(i: {
   const viaLink = new Map<string, string>();
   for (const [link, target] of Object.entries(snapshot.links ?? {})) {
     if (target === null) {
-      reasons.push(`package.json symlink target cannot be followed: ${link}`);
+      reasons.push({
+        class: 'runner',
+        text: `package.json symlink target cannot be followed: ${link}`,
+      });
     } else if (!paths.includes(link) && changedKeys.has(target.toLowerCase())) {
       viaLink.set(link, target);
     }
@@ -138,7 +146,7 @@ export async function packageReasons(i: {
       } else if (f !== undefined && f.error === 'missing') {
         current.set(name, null);
         reads.set(name, { from, content: null });
-      } else reasons.push(`package.json could not be read: ${name}`);
+      } else reasons.push({ class: 'runner', text: `package.json could not be read: ${name}` });
     };
     for (const p of paths) note(p, p);
     for (const [link, target] of viaLink) note(link, target);

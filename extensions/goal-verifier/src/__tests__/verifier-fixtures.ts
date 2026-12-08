@@ -326,10 +326,17 @@ export async function baselined(s: VerifierSpec, opts: Parameters<typeof lockedG
 }
 
 /**
- * `baselined` for a spec whose lock stages a file, as a test check does. A test-infra change is tamper
- * (`test_infra_changed`) only then; without a locked file it is `infra_changed` (verifier.ts flag step).
+ * `baselined` for a spec whose lock stages a file, as a test check does. A test-infra change raises
+ * `test_infra_changed`, `deps_changed` or `runner_config_changed` only then; without a locked file it is
+ * `infra_changed` (`infraFlags`, infra-flags.ts).
  */
 export const baselinedAnchored = (s: VerifierSpec) => baselined(s, { lockedPaths: ['a.test.ts'] });
+
+/** A test-infra flag that sends an anchored verdict to review: tamper or one of `INFRA_REVIEW_FLAGS`. */
+export const infraFlagged = (r: { flags?: readonly string[] }): boolean =>
+  (r.flags ?? []).some((f) =>
+    ['test_infra_changed', 'deps_changed', 'runner_config_changed'].includes(f),
+  );
 
 export const setSandboxed = (v: boolean): void => {
   sandboxed = v;
