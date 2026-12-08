@@ -117,6 +117,33 @@ describe('blocked events: one case per code', () => {
     ]);
   });
 
+  it('goal_checks_unlockable: replaces the approve-them reason and says to reject the checks so the goal drafts them again', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true, unlockable: true } });
+    const open = r.opened();
+    expect(open.map((x) => x.p.code)).toEqual(['goal_checks_unlockable']);
+    expect(open[0]?.p.sentence).toMatch(/cannot be locked/i);
+    expect(open[0]?.p.fix).toContain('ethos goals reject <goal id>');
+    expect(open[0]?.p.fix).toMatch(/draft/i);
+    expect(open[0]?.p.fix).not.toContain('ethos goals approve');
+    r.observe({ goal: { awaiting: false } });
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['goal_checks_unlockable', false],
+      ['goal_checks_unlockable', true],
+    ]);
+  });
+
+  it('an unlockable goal beside one awaiting for another reason opens both codes', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true, unlockable: true, others: true } });
+    expect(r.opened().map((x) => x.p.code)).toEqual([
+      'goal_awaiting_approval',
+      'goal_checks_unlockable',
+    ]);
+  });
+
   it('goal_needs_review: opens on the first tick, names the goal, quotes the reason and the real command', () => {
     const r = rig();
     withItem(r);

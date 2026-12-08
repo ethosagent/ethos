@@ -8,7 +8,6 @@ import {
   SessionManager,
 } from '@ethosagent/core';
 import { inspectDockerImage, probeDockerInfo, pullDockerImage } from '@ethosagent/execution-docker';
-import type { GoalRunner } from '@ethosagent/goal-runner';
 import { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import { autonomyTier, KanbanStore } from '@ethosagent/kanban-store';
 import type { RouteFactFn } from '@ethosagent/memory-capture';
@@ -118,7 +117,7 @@ import { createAmendmentIntake } from './amendments';
 import { registerRiskClassifiers } from './approval-seams';
 import type { InfrastructureResult } from './build-infrastructure';
 import { composeDesktop } from './compose-desktop';
-import { registerGoalTools } from './compose-goal-tools';
+import { type GoalRunnerRef, registerGoalTools } from './compose-goal-tools';
 import { composeInitiativeChat } from './compose-initiatives';
 import { hasHostApprovalGate, TERMINAL_CHECKED_TOOLS } from './danger-predicate';
 import type { DisposerStack } from './disposer-stack';
@@ -628,11 +627,6 @@ export function createToolReachGetter(
 /** Mutable ref for the gateway send function. Allows post-construction injection. */
 export interface GatewaySendRef {
   fn: MessagingSendFn;
-}
-
-/** Late-binding ref for the loop-bearing GoalRunner, assigned in build-agent-loop. */
-export interface GoalRunnerRef {
-  runner?: GoalRunner;
 }
 
 export interface ComposeToolsResult {

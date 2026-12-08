@@ -14,6 +14,7 @@ import {
 } from '@ethosagent/goal-verifier';
 import type {
   AcceptanceSpec,
+  ExecutableCheck,
   Goal,
   GoalOrigin,
   GoalStore,
@@ -100,7 +101,9 @@ const CHECKS_DESC =
   'Executable checks. Each has id (lowercase slug), description, kind ' +
   "(test | command | http | sql | file) and the kind's fields, e.g. " +
   '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
-  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }.';
+  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }. ' +
+  'lockFiles lists only files that already exist and that the goal must not change (existing tests or fixtures); ' +
+  'never lock a file the goal will create, such as a lockfile in a new project.';
 const RUBRIC_DESC =
   'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
   '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.';
@@ -462,6 +465,35 @@ export interface ProposeChecksDeps {
   verifies?: (personalityId: string) => boolean;
   /** The skip rule a goal with these limits would hit (wiring `GoalVerification.creatorSkipReason`); a spec on it is refused. */
   skipReason?: (g: CreatorGoalLimits) => CreatorSkipReason | null;
+  /**
+   * Which of `paths` exist in the goal's workspace now (wiring `GoalVerification.existingFiles`); null when the
+   * workspace cannot be read. Absent or null leaves `lockFiles` as drafted (the lock build still refuses a missing one).
+   */
+  existingFiles?: (goal: Goal, paths: readonly string[]) => Promise<ReadonlySet<string> | null>;
+}
+
+/**
+ * A lock is built from files read out of the workspace when the checks are approved, so a `lockFiles` path the
+ * goal will create (a lockfile in a new project) can never be locked. Removes each path that is not in `present`
+ * from its test or command check; one note per path. Pure.
+ */
+function dropMissingLockFiles(
+  spec: VerifierSpec,
+  present: ReadonlySet<string>,
+): { spec: VerifierSpec; notes: string[] } {
+  const notes: string[] = [];
+  const checks = spec.checks.map((c): ExecutableCheck => {
+    if ((c.kind !== 'test' && c.kind !== 'command') || !c.lockFiles) return c;
+    const keep = c.lockFiles.filter((p) => present.has(p));
+    for (const p of c.lockFiles) {
+      if (present.has(p)) continue;
+      notes.push(
+        `check ${c.id} listed ${p} in lockFiles, but it does not exist yet, so it is not locked; only files that exist now can be locked`,
+      );
+    }
+    return keep.length === c.lockFiles.length ? c : { ...c, lockFiles: keep };
+  });
+  return { spec: notes.length === 0 ? spec : { ...spec, checks }, notes };
 }
 
 /** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */
@@ -565,17 +597,48 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           ? missionPrivateNetworkRefusal(checked.spec)
           : null;
         if (noPrivate !== null) return errorResult(noPrivate, 'input_invalid');
+        let lockNotes: string[] = [];
+        let drafted = checked.spec;
+        const lockPaths = [
+          ...new Set(
+            drafted.checks.flatMap((c) =>
+              c.kind === 'test' || c.kind === 'command' ? (c.lockFiles ?? []) : [],
+            ),
+          ),
+        ];
+        if (deps.existingFiles && lockPaths.length > 0) {
+          // Fail safe: a workspace that cannot be read leaves lockFiles as drafted.
+          const present = await deps.existingFiles(goal, lockPaths).catch(() => null);
+          if (present !== null) {
+            const dropped = dropMissingLockFiles(drafted, present);
+            if (dropped.notes.length > 0) {
+              const again = validateCheckSpec(dropped.spec, {
+                configuredDrivers: deps.configuredDrivers,
+              });
+              if (!again.ok) {
+                return errorResult(
+                  `${dropped.notes.join('\n')}\nchecks are invalid:\n${formatIssues(again.issues)}`,
+                  'input_invalid',
+                );
+              }
+              drafted = again.spec;
+              lockNotes = dropped.notes;
+            }
+          }
+        }
         // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
-        const { spec, note: networkNote } = grantInstallNetwork(checked.spec);
+        const { spec, note: networkNote } = grantInstallNetwork(drafted);
+        const extraNotes = [...lockNotes, ...(networkNote === null ? [] : [networkNote])];
         const saved = deps.verification.saveDraft({
           goalId,
           spec,
           draftSha256: sha256Hex(canonicalJson(spec)),
           draftedBy: 'agent',
-          notes: [args.notes, networkNote].filter((n) => n != null && n !== '').join('\n') || null,
+          notes:
+            [args.notes, ...extraNotes].filter((n) => n != null && n !== '').join('\n') || null,
         });
         const tier = classifyTier(spec);
-        const warnings: string[] = networkNote === null ? [] : [networkNote];
+        const warnings: string[] = [...extraNotes];
         if (spec.checks.length === 0) {
           warnings.push(
             deps.mode() === 'required'

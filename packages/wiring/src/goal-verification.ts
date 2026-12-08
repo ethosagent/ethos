@@ -181,6 +181,8 @@ export interface GoalVerification {
   creatorSkipReason(g: CreatorGoalLimits): CreatorSkipReason | null;
   /** Docker reachable now. */
   dockerAvailable(): Promise<boolean>;
+  /** Which of `paths` exist in the goal's workspace now; null when it cannot be read (`goal_propose_checks`' `existingFiles`). */
+  existingFiles(goal: Goal, paths: readonly string[]): Promise<ReadonlySet<string> | null>;
   /** Set when the daemon cannot enforce a disk cap; surfaces show it beside the checks. */
   diskCapNote(): Promise<string | null>;
   /** SQL drivers the deployment has an image for (`validateCheckSpec`). */
@@ -488,6 +490,12 @@ export async function createGoalVerification(
       const read = await sandbox.readFiles(ws, chunk, signal);
       for (const p of chunk) {
         const f = read.find((r) => r.path === p);
+        if (f && 'error' in f && f.error === 'missing') {
+          throw new ReviewServiceError(
+            'lock_mismatch',
+            `locked file ${p} does not exist in the workspace, so these checks cannot be locked; reject the checks so the goal drafts them again without it`,
+          );
+        }
         if (!f || 'error' in f) {
           throw new ReviewServiceError(
             'lock_mismatch',
@@ -512,6 +520,34 @@ export async function createGoalVerification(
       judge: { panel: panel.slots.map((s) => ({ alias: s.alias, family: s.family })) },
     });
     return { ...built, files };
+  };
+
+  // The draft-time twin of `buildLockIn`'s read (goal_propose_checks drops what does not exist yet). Only a path the
+  // sandbox reports `missing` is absent; any other failure keeps the path, and an unusable sandbox answers null.
+  const existingFiles = async (
+    goal: Goal,
+    paths: readonly string[],
+  ): Promise<ReadonlySet<string> | null> => {
+    let release: (() => void) | undefined;
+    try {
+      release = await i.prepareWorkspace?.(goal);
+      const signal = AbortSignal.timeout(LOCK_BUILD_MS);
+      const ws = i.workdirFor(goal);
+      const present = new Set<string>();
+      for (let at = 0; at < paths.length; at += 100) {
+        const chunk = paths.slice(at, at + 100);
+        const read = await sandbox.readFiles(ws, chunk, signal);
+        for (const p of chunk) {
+          const f = read.find((r) => r.path === p);
+          if (!(f && 'error' in f && f.error === 'missing')) present.add(p);
+        }
+      }
+      return present;
+    } catch {
+      return null;
+    } finally {
+      release?.();
+    }
   };
 
   const review = new GoalReviewService({
@@ -560,6 +596,7 @@ export async function createGoalVerification(
     settings,
     ...creatorFace(settings),
     dockerAvailable: () => sandbox.isAvailable(),
+    existingFiles,
     diskCapNote: async () => (lazy ? lazy.diskCapNote() : null),
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),
     channelApprovers,

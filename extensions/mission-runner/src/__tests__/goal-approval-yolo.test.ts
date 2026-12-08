@@ -171,6 +171,24 @@ describe('MissionGoalApprover.approveParked', () => {
     expect(r.events).toEqual([]);
   });
 
+  it('a lock the workspace cannot supply (lock_mismatch) is unlockable, not "other", and writes the fyi once', async () => {
+    const r = rig({ results: { g1: { ok: false, code: 'lock_mismatch' } } });
+    expect(await r.run()).toEqual({
+      awaiting: true,
+      noChecks: false,
+      others: false,
+      unlockable: true,
+    });
+    await r.run();
+    const fyis = r.events.filter((e) => e.kind === 'fyi');
+    expect(fyis).toHaveLength(1);
+    expect(fyis[0]?.payload).toMatchObject({
+      code: 'goal_awaiting_approval',
+      reason_code: 'lock_mismatch',
+      goal_id: 'g1',
+    });
+  });
+
   it('a weak spec is awaiting but not "no checks"', async () => {
     const r = rig({ results: { g1: { ok: false, code: 'weak_spec' } } });
     expect(await r.run()).toEqual({ awaiting: true, noChecks: false, others: true });

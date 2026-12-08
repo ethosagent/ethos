@@ -29,6 +29,7 @@ export const BLOCKED_CODES = [
   'verifier_unverifiable',
   'goal_awaiting_approval',
   'goal_no_checks',
+  'goal_checks_unlockable',
   'goal_needs_review',
   'no_progress',
   'tick_failed',
@@ -161,6 +162,12 @@ export function blockedCopy(
         sentence:
           'A goal finished planning with no checks drafted, so there is nothing to approve.',
         fix: 'Draft the checks yourself with `ethos goals checks draft <goal id>`, read them with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id> --rev <n> --sha <prefix>`.',
+      };
+    case 'goal_checks_unlockable':
+      return {
+        sentence:
+          'A goal drafted checks that cannot be locked, because a file they lock does not exist in the workspace.',
+        fix: 'Reject the checks with `ethos goals reject <goal id> --reason "do not lock files the goal will create"`, so the goal drafts them again without that file. Approving them cannot work.',
       };
     case 'goal_needs_review': {
       // `detail` is `<goal id>\n<reason>` (`BlockedTracker`).
@@ -353,6 +360,8 @@ export interface BlockedFacts {
     awaiting: boolean;
     noChecks?: boolean;
     others?: boolean;
+    /** One is parked with checks that lock a file the workspace lacks (`lock_mismatch`): approving cannot work (`goal_checks_unlockable`). */
+    unlockable?: boolean;
     /** A goal in `needs_review` and why (`goal_needs_review`); absent: none is. */
     review?: { goalId: string; reason: string };
   };
@@ -446,11 +455,13 @@ export class BlockedTracker {
     checks.push(['item_failed', stuck !== undefined]);
     if (facts.goal !== undefined) {
       const none = facts.goal.awaiting && facts.goal.noChecks === true;
+      const unlockable = facts.goal.awaiting && facts.goal.unlockable === true;
       checks.push([
         'goal_awaiting_approval',
-        facts.goal.awaiting && (!none || facts.goal.others === true),
+        facts.goal.awaiting && (!(none || unlockable) || facts.goal.others === true),
       ]);
       checks.push(['goal_no_checks', none]);
+      checks.push(['goal_checks_unlockable', unlockable]);
       checks.push(['goal_needs_review', facts.goal.review !== undefined]);
     }
     const refused = facts.budget?.refused;

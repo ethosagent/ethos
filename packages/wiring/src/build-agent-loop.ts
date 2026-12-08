@@ -1669,6 +1669,11 @@ export async function buildAgentLoop(
     secrets: config.secretsResolver ?? NOOP_SECRETS,
     runner: () => goalRunner,
   });
+  // `goal_propose_checks` drops a lockFile that does not exist yet (extensions/tools-goals `dropMissingLockFiles`).
+  const composedVerification = goalVerification.verification;
+  if (composedVerification) {
+    goalRunnerRef.existingFiles = (goal, paths) => composedVerification.existingFiles(goal, paths);
+  }
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,

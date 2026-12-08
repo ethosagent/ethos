@@ -133,13 +133,19 @@ export class MissionGoalApprover {
    * that drafts them instead of asking for an approval that cannot happen. `others` is true when a goal
    * is parked for any other reason, so a tick with both kinds opens both blocked codes.
    */
-  async approveParked(
-    mission: Pick<Mission, 'id' | 'mode'>,
-  ): Promise<{ awaiting: boolean; noChecks: boolean; others: boolean; review?: GoalReview }> {
+  async approveParked(mission: Pick<Mission, 'id' | 'mode'>): Promise<{
+    awaiting: boolean;
+    noChecks: boolean;
+    others: boolean;
+    /** A goal's checks lock a file its workspace lacks (`lock_mismatch`): rejecting them is the fix (`goal_checks_unlockable`). */
+    unlockable?: true;
+    review?: GoalReview;
+  }> {
     const { view, audit, port } = this.#deps;
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     let awaiting = false;
     let noChecks = false;
+    let unlockable = false;
     let others = false;
     let review: GoalReview | undefined;
     for (const item of view.listBacklog(mission.id)) {
@@ -183,6 +189,7 @@ export class MissionGoalApprover {
       }
       awaiting = true;
       if (result.code === 'no_draft') noChecks = true;
+      else if (result.code === 'lock_mismatch') unlockable = true;
       else others = true;
       const refId = `goal-approval:${goalId}:${result.code}`;
       if (view.hasEvent(mission.id, 'fyi', refId)) continue;
@@ -201,7 +208,13 @@ export class MissionGoalApprover {
         },
       });
     }
-    return { awaiting, noChecks, others, ...(review === undefined ? {} : { review }) };
+    return {
+      awaiting,
+      noChecks,
+      others,
+      ...(unlockable ? { unlockable: true as const } : {}),
+      ...(review === undefined ? {} : { review }),
+    };
   }
 
   /** One `fyi` `goal_needs_review` per goal and reason; returns the review the tracker shows. */
