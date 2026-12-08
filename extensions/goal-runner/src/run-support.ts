@@ -1,7 +1,7 @@
 // Small pure helpers of the attempt loop: transient-error classification, the stop cause, the steer queue.
 //
 // Split out of index.ts to hold the source-size gate; the code is unchanged.
-import type { SteerSink } from '@ethosagent/types';
+import type { SteerSink, Verdict } from '@ethosagent/types';
 import { type GoalVerifyResult, SHA } from './verifier-port';
 
 /** Consecutive same-tool failures before the run is treated as a compounding
@@ -155,6 +155,30 @@ export function recoveryExhaustedText(stop: StopCause, recoveryCount: number): s
 }
 
 /**
+ * Splits a verifier result into what the run acts on (`decision`, `reviewReason`, `level`, `verifiedSha`) and the
+ * `verdict` the attempt stores. The stamps (`checkedSha`) and the sandbox flag (`checkedSandboxed`) go to
+ * `verify_done` (`verifyDonePayload`), never into the stored verdict (pinned by review-accept-sha.test.ts).
+ */
+export function splitResult(r: GoalVerifyResult): {
+  decision: GoalVerifyResult['decision'];
+  reviewReason: GoalVerifyResult['reviewReason'];
+  level: GoalVerifyResult['level'];
+  verifiedSha: GoalVerifyResult['verifiedSha'];
+  verdict: Verdict;
+} {
+  const {
+    decision,
+    reviewReason,
+    level,
+    verifiedSha,
+    checkedSha: _checked,
+    checkedSandboxed: _sandboxed,
+    ...verdict
+  } = r;
+  return { decision, reviewReason, level, verifiedSha, verdict };
+}
+
+/**
  * The `verify_done` event payload. `sha` is the checked commit (`checkedSha`) when it is well formed, for every
  * decision, so a later person's accept of the attempt can stamp it (`finishReview`). Pinned by
  * review-accept-sha.test.ts ("verify_done carries the checked sha ...").
@@ -172,5 +196,6 @@ export function verifyDonePayload(
     ...(r.level === undefined ? {} : { level: r.level }),
     ...(r.reviewReason === undefined ? {} : { reason: r.reviewReason }),
     ...(r.checkedSha !== undefined && SHA.test(r.checkedSha) ? { sha: r.checkedSha } : {}),
+    ...(r.checkedSandboxed === undefined ? {} : { sandboxed: r.checkedSandboxed }),
   };
 }

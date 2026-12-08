@@ -48,8 +48,8 @@ export class OutcomeCoverageError extends Error {
   }
 }
 
-/** Flags that always send the verdict to a human (rule 1). */
-const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
+/** Flags that always send the verdict to a human (rule 1); a YOLO accept never waives them (`reviewFactsOf`, packages/wiring). */
+export const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
 
 /**
  * Only the producer that settles the criterion is proof: the runner for a check, the judge for a

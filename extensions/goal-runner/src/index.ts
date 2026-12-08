@@ -61,6 +61,7 @@ import {
   recoveryJourneyText,
   recoveryReflection,
   type StopCause,
+  splitResult,
   TRANSIENT_RETRY_DELAYS_MS,
   trackToolEnd,
   verifyDonePayload,
@@ -1510,7 +1511,7 @@ export class GoalRunner {
 
     if (!this.setStatus(run, goalId, 'judging')) return false;
 
-    const { decision, reviewReason, level, verifiedSha, checkedSha, ...verdict } = result;
+    const { decision, reviewReason, level, verifiedSha, verdict } = splitResult(result);
     this.store.updateAttempt(goalId, attemptN, {
       verdict,
       outputMd: output,

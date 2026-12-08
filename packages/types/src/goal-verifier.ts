@@ -233,6 +233,13 @@ export type GoalReviewKind =
 
 export type GoalReviewVia = 'web' | 'cli' | 'channel' | 'creator' | 'auto_t0';
 
+/**
+ * The `via` of a review ROW. `mission_yolo`: a review the mission decided itself while YOLO held
+ * (`createGoalChecksApprover`, packages/wiring). It is a review-row `via` only: a check lock keeps
+ * `GoalReviewVia` (`goal_check_locks.approved_via` has its own CHECK).
+ */
+export type GoalReviewRowVia = GoalReviewVia | 'mission_yolo';
+
 /** What a person submits on a `needs_review` goal. */
 export type GoalReviewDecision = {
   kind: 'accept' | 'reject' | 'retry';
@@ -245,7 +252,7 @@ export interface GoalReviewRecord {
   kind: GoalReviewKind;
   note: string;
   decidedBy: string;
-  via: GoalReviewVia;
+  via: GoalReviewRowVia;
 }
 
 /** Implemented by `SQLiteGoalStore`; kept off `GoalStore` so other implementers keep compiling (D14). */

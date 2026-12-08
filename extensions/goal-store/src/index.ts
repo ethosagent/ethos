@@ -13,7 +13,7 @@ import type {
   GoalEventType,
   GoalReviewKind,
   GoalReviewRecord,
-  GoalReviewVia,
+  GoalReviewRowVia,
   GoalStatus,
   GoalStore,
   GoalVerificationStore,
@@ -782,7 +782,7 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       kind: r.kind as GoalReviewKind,
       note: r.note,
       decidedBy: r.decided_by,
-      via: r.via as GoalReviewVia,
+      via: r.via as GoalReviewRowVia,
       attemptN: r.attempt_n,
       at: r.decided_at,
     }));

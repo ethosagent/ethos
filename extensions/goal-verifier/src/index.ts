@@ -98,7 +98,7 @@ export {
 } from './test-infra';
 export { classifyTier, missionPrivateNetworkRefusal, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
-export { buildVerdict, levelFor } from './verdict';
+export { buildVerdict, levelFor, TAMPER_FLAGS } from './verdict';
 export type {
   GoalVerifier,
   GoalVerifierApproval,

@@ -44,6 +44,11 @@ export type GoalVerifyResult = Verdict & {
    * (`verifyDonePayload`); it is never a status field.
    */
   checkedSha?: string;
+  /**
+   * True when that attempt's checks ran in the sandbox on the materialized commit (wiring: `workerSandboxed`,
+   * `withMissionWorkspace`). `GoalRunner` only records it in `verify_done` (`verifyDonePayload`) as `sandboxed`.
+   */
+  checkedSandboxed?: boolean;
 };
 
 export const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

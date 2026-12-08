@@ -125,6 +125,7 @@ describe('GoalReviewService.decideReview', () => {
       kind: 'accept',
       note: 'verified by hand',
       actor: 'me',
+      via: 'web',
     });
     expect(out.status).toBe('completed');
     expect(store.get(goal.id)?.verificationLevel).toBe('human');
@@ -167,6 +168,7 @@ describe('GoalReviewService.decideReview', () => {
       kind: 'exhaust',
       note: 'once more',
       actor: 'me',
+      via: 'web',
     });
     expect(out.status).toBe('exhausted');
     expect(store.listReviews(goal.id)[0]).toMatchObject({ kind: 'retry' });

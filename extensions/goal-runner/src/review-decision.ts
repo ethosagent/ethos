@@ -12,10 +12,11 @@ import { checkedShaOf } from './verifier-port';
 //       in review changes nothing".
 //   - accept is stamped `human` and keeps the attempt's output; reject fails the goal with the note;
 //       exhaust is never verified .... `finishReview`; pinned by review-decision.test.ts.
-//   - a mission goal's accept by a PERSON (an actor not starting with `mission:`) also stamps the commit that
-//       attempt's checks ran against (`verify_done.sha`, `checkedShaOf`); the mission's own accept, a
-//       non-mission goal, or no recorded sha for that attempt stamps nothing ... `isPerson` and
-//       `finishReview`; pinned by review-accept-sha.test.ts.
+//   - a mission goal's accept by a PERSON (an actor not starting with `mission:`) or by the mission's YOLO
+//       decision (`mission:auto` via `mission_yolo`) also stamps the commit that attempt's checks ran against
+//       (`verify_done.sha`, `checkedShaOf`); any other `mission:*` accept, a non-mission goal, or no recorded
+//       sha for that attempt stamps nothing ... `isPerson`, `isMissionYolo` and `finishReview`; pinned by
+//       review-accept-sha.test.ts. The stamp grants nothing: `landableAt` decides.
 //   - a retry is only ever recorded by surfaces, and started by the host sweep (P28) ... `pendingRetry`
 //       reads the `review_decided` event; pinned by "the sweep starts a recorded retry".
 //   - a recorded retry belongs to one attempt ... `pendingRetry` requires the event's `attemptN` to be the
@@ -35,6 +36,8 @@ export interface ReviewDecisionInput {
   note: string;
   /** Who decided (`GoalReviewService.decideReview`: a web or CLI person, or `mission:*` for the mission itself). */
   actor?: string;
+  /** Which surface decided; `mission_yolo` with actor `mission:auto` is the mission's own decision while YOLO held. */
+  via?: 'web' | 'cli' | 'mission_yolo';
 }
 
 type LeaveStatus = Extract<GoalStatus, 'completed' | 'failed' | 'exhausted'>;
@@ -87,6 +90,13 @@ const DEFAULT_REJECT = 'Rejected in review';
 const isPerson = (actor: string | undefined): actor is string =>
   actor !== undefined && actor !== '' && !actor.startsWith('mission:');
 
+/**
+ * The mission's own YOLO accept: actor `mission:auto` AND via `mission_yolo`. It stamps the checked commit too, but
+ * the stamp grants nothing by itself: landing is decided by `landableAt` (packages/wiring mission-verified-sha.ts).
+ */
+const isMissionYolo = (d: ReviewDecisionInput): boolean =>
+  d.actor === 'mission:auto' && d.via === 'mission_yolo';
+
 /** The new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review at all. */
 export type ReviewFinish = LeaveStatus | null | 'unsupported';
 
@@ -107,9 +117,10 @@ export function finishReview(
   const verdict = last?.verdict ?? null;
 
   if (d.kind === 'accept') {
-    // A PERSON's accept of a mission goal's attempt stamps the commit that attempt's checks ran against.
+    // A PERSON's accept (or the mission's YOLO accept) of a mission goal's attempt stamps the commit that
+    // attempt's checks ran against. The stamp is not authority; the merge gate re-checks (`landableAt`).
     const sha =
-      isPerson(d.actor) && goal.origin.startsWith('mission:')
+      (isPerson(d.actor) || isMissionYolo(d)) && goal.origin.startsWith('mission:')
         ? checkedShaOf(store.getEvents(goalId), last?.n)
         : undefined;
     if (

@@ -142,6 +142,40 @@ describe('the checked commit is recorded, and a person accept stamps it', () => 
     expect(store.get(goal.id)).toMatchObject({ verificationLevel: 'human', verifiedSha: SHA });
   });
 
+  it('the mission:auto YOLO accept (via mission_yolo) stamps the sha; nothing else of the mission does', async () => {
+    const r = runner();
+    const goal = await inReview(r, review(SHA));
+    expect(
+      r.finishReview(goal.id, {
+        kind: 'accept',
+        note: '',
+        actor: 'mission:auto',
+        via: 'mission_yolo',
+      }),
+    ).toBe('completed');
+    expect(store.get(goal.id)).toMatchObject({ verificationLevel: 'human', verifiedSha: SHA });
+    for (const who of [
+      { actor: 'mission:other', via: 'mission_yolo' as const },
+      { actor: 'mission:auto', via: 'cli' as const },
+    ]) {
+      const g = await inReview(r, review(SHA));
+      r.finishReview(g.id, { kind: 'accept', note: '', ...who });
+      expect(store.get(g.id)?.verifiedSha ?? null).toBeNull();
+    }
+  });
+
+  it('verify_done records whether the checked attempt ran sandboxed', async () => {
+    const r = runner();
+    verdicts.push({ ...review(SHA), checkedSandboxed: true });
+    const goal = make('mission:m1');
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'needs_review', 'needs_review');
+    expect(verifyDone(goal.id)[0]?.payload).toMatchObject({ sha: SHA, sandboxed: true });
+    expect(store.getAttempts(goal.id).at(-1)?.verdict).not.toHaveProperty('checkedSandboxed');
+    const plain = await inReview(r, review(SHA));
+    expect(verifyDone(plain.id)[0]?.payload).not.toHaveProperty('sandboxed');
+  });
+
   it.each([
     ['the mission itself', { actor: 'mission:auto' }, review(SHA), 'mission:m1'],
     ['no actor', {}, review(SHA), 'mission:m1'],
