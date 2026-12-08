@@ -38,9 +38,26 @@ export type GoalVerifyResult = Verdict & {
   level?: VerificationLevel;
   /** The workspace commit this result was verified at; wiring adds it for a mission goal (`verified` only). */
   verifiedSha?: string;
+  /**
+   * The workspace commit the checks of THIS attempt ran against, for every decision (retry, review, converged);
+   * wiring sets it for a mission goal (`withMissionWorkspace`). `GoalRunner` only records it in `verify_done`
+   * (`verifyDonePayload`); it is never a status field.
+   */
+  checkedSha?: string;
 };
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+export const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** The checked sha `verify_done` recorded for attempt `attemptN` (the latest such event), else `undefined`. */
+export function checkedShaOf(
+  events: ReadonlyArray<{ eventType: string; payload: Record<string, unknown> }>,
+  attemptN: number | undefined,
+): string | undefined {
+  const sha = events
+    .filter((e) => e.eventType === 'verify_done' && e.payload.attemptN === attemptN)
+    .at(-1)?.payload.sha;
+  return typeof sha === 'string' && SHA.test(sha) ? sha : undefined;
+}
 
 /**
  * The terminal-status fields for a converged result: the level (`unverified` when the verifier gave

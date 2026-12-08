@@ -113,7 +113,7 @@ export interface ReviewRunner {
   /** `GoalRunner.finishReview`: the new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review. */
   finishReview(
     id: string,
-    d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+    d: { kind: 'accept' | 'reject' | 'exhaust'; note: string; actor?: string },
   ): GoalStatus | null | 'unsupported';
 }
 

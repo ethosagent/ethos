@@ -63,6 +63,7 @@ import {
   type StopCause,
   TRANSIENT_RETRY_DELAYS_MS,
   trackToolEnd,
+  verifyDonePayload,
 } from './run-support';
 import { type GoalVerifierPort, type GoalVerifyResult, verifiedStamp } from './verifier-port';
 import { GoalWorkspaceHooks } from './workspace-port';
@@ -1509,20 +1510,17 @@ export class GoalRunner {
 
     if (!this.setStatus(run, goalId, 'judging')) return false;
 
-    const { decision, reviewReason, level, verifiedSha, ...verdict } = result;
+    const { decision, reviewReason, level, verifiedSha, checkedSha, ...verdict } = result;
     this.store.updateAttempt(goalId, attemptN, {
       verdict,
       outputMd: output,
       completedAt: Date.now(),
     });
-    this.store.appendEvent(goalId, 'verify_done', {
-      attemptN,
-      decision,
-      score: verdict.score,
-      lockSha256: lock.payloadSha256,
-      ...(level === undefined ? {} : { level }),
-      ...(reviewReason === undefined ? {} : { reason: reviewReason }),
-    });
+    this.store.appendEvent(
+      goalId,
+      'verify_done',
+      verifyDonePayload(attemptN, lock.payloadSha256, result),
+    );
 
     if (decision === 'converged') {
       if (

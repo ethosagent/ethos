@@ -138,7 +138,7 @@ export interface GoalReviewServiceDeps {
     /** `GoalRunner.finishReview`: the one write that ends a `needs_review` goal; null when it was not in review, 'unsupported' when the store cannot decide a review at all. */
     finishReview(
       id: string,
-      d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+      d: { kind: 'accept' | 'reject' | 'exhaust'; note: string; actor?: string },
     ): ReviewFinishResult;
   };
   evidence: EvidenceStore;

@@ -1,6 +1,6 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
 import type { PrMergeDeps } from '@ethosagent/tools-missions';
-import type { Goal, MissionAction } from '@ethosagent/types';
+import type { Goal, GoalStore, GoalVerificationStore, MissionAction } from '@ethosagent/types';
 import type { MaterializeResult } from './mission-verify-workspace';
 
 type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
@@ -23,6 +23,33 @@ function undoneMergeOf(a: LedgerRow): string | null {
 }
 
 /**
+ * True when a person accepted (not `mission:*`) an attempt of `goalId` whose `verify_done` recorded `sha`.
+ * Both reads are required; a store without them answers false (fail closed).
+ */
+function humanAcceptedAt(
+  s: { listReviews?: GoalVerificationStore['listReviews']; getEvents?: GoalStore['getEvents'] },
+  goalId: string,
+  sha: string,
+): boolean {
+  if (s.listReviews === undefined || s.getEvents === undefined) return false;
+  const attempts = new Set(
+    s
+      .getEvents(goalId)
+      .filter((e) => e.eventType === 'verify_done' && e.payload.sha === sha)
+      .map((e) => e.payload.attemptN),
+  );
+  return s
+    .listReviews(goalId)
+    .some(
+      (r) =>
+        r.kind === 'accept' &&
+        !r.decidedBy.startsWith('mission:') &&
+        r.attemptN !== null &&
+        attempts.has(r.attemptN),
+    );
+}
+
+/**
  * The default `verificationOf` of `pr_merge` / `git_merge`, keyed by COMMIT (G-MSN-VERIFY): the
  * answer is `verified` at `sha` only when some completed goal of the SAME mission (`origin`
  * `mission:<id>`) has `verificationLevel` exactly `verified` and `verifiedSha === sha`. The caller
@@ -32,13 +59,20 @@ function undoneMergeOf(a: LedgerRow): string | null {
  * `null` too: the undo says the owner took that merge back, so the old verification does not
  * authorize landing it again (L3). Limitation: that check lists the mission's ledger rows and scans
  * them on every merge call, O(rows of the mission). Pinned by `mission-git-merge-loop.test.ts`.
+ *
+ * Also `verified` at `sha`: a completed goal of the mission at level `human` with `verifiedSha === sha`, that a
+ * PERSON accepted (a `goal_reviews` accept row whose `decided_by` does not start with `mission:`) for an attempt
+ * whose `verify_done` event recorded exactly `sha` (`humanAcceptedAt`). A store that cannot list reviews or
+ * events never satisfies it. Pinned by `mission-human-accept-gate.test.ts`.
  */
 export function defaultVerificationOf(
   goals: {
     get(id: string): Pick<Goal, 'origin'> | null;
     list(opts?: {
       status?: Goal['status'];
-    }): Array<Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha'>>;
+    }): Array<Pick<Goal, 'id' | 'origin' | 'verificationLevel' | 'verifiedSha'>>;
+    listReviews?: GoalVerificationStore['listReviews'];
+    getEvents?: GoalStore['getEvents'];
   },
   actionsOf: (missionId: string) => readonly LedgerRow[] | Promise<readonly LedgerRow[]> = () => [],
 ): PrMergeDeps['verificationOf'] {
@@ -49,7 +83,11 @@ export function defaultVerificationOf(
     const hit = goals
       .list({ status: 'completed' })
       .some(
-        (g) => g.origin === origin && g.verificationLevel === 'verified' && g.verifiedSha === sha,
+        (g) =>
+          g.origin === origin &&
+          g.verifiedSha === sha &&
+          (g.verificationLevel === 'verified' ||
+            (g.verificationLevel === 'human' && humanAcceptedAt(goals, g.id, sha))),
       );
     return hit ? { level: 'verified', sha } : null;
   };
@@ -198,10 +236,13 @@ export function withMissionWorkspace(
           return notCommittedResult(r.code);
         }
         const result = await verifier.verify(i);
-        if (r === null || result.decision !== 'converged' || result.level !== 'verified') {
-          return result;
-        }
-        return { ...result, verifiedSha: r.sha };
+        if (r === null) return result;
+        // Every decision records the commit its checks ran on (`verify_done.sha`); only a converged
+        // `verified` result is also stamped as the goal's verifiedSha.
+        const checked = { ...result, checkedSha: r.sha };
+        return result.decision === 'converged' && result.level === 'verified'
+          ? { ...checked, verifiedSha: r.sha }
+          : checked;
       }),
   };
 }

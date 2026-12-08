@@ -2,6 +2,7 @@
 //
 // Split out of index.ts to hold the source-size gate; the code is unchanged.
 import type { SteerSink } from '@ethosagent/types';
+import { type GoalVerifyResult, SHA } from './verifier-port';
 
 /** Consecutive same-tool failures before the run is treated as a compounding
  *  failure. Mirrors `compoundingErrorRule`'s default threshold in
@@ -151,4 +152,25 @@ export function recoveryExhaustedText(stop: StopCause, recoveryCount: number): s
   return stop.kind === 'budget'
     ? `Stuck: couldn't recover after ${recoveryCount} recovery attempts — kept hitting tool-call budgets (${stop.reason})`
     : `Stuck: couldn't recover after ${recoveryCount} recovery attempts — ${stop.tool} kept failing`;
+}
+
+/**
+ * The `verify_done` event payload. `sha` is the checked commit (`checkedSha`) when it is well formed, for every
+ * decision, so a later person's accept of the attempt can stamp it (`finishReview`). Pinned by
+ * review-accept-sha.test.ts ("verify_done carries the checked sha ...").
+ */
+export function verifyDonePayload(
+  attemptN: number,
+  lockSha256: string,
+  r: GoalVerifyResult,
+): Record<string, unknown> {
+  return {
+    attemptN,
+    decision: r.decision,
+    score: r.score,
+    lockSha256,
+    ...(r.level === undefined ? {} : { level: r.level }),
+    ...(r.reviewReason === undefined ? {} : { reason: r.reviewReason }),
+    ...(r.checkedSha !== undefined && SHA.test(r.checkedSha) ? { sha: r.checkedSha } : {}),
+  };
 }
