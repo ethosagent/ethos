@@ -3,6 +3,8 @@ import type {
   DecideInput,
   DecideResult,
   FyiSummary,
+  GoalApprovalPort,
+  LandPort,
   MissionBriefAdoptPort,
   MissionChange,
   MissionGoalPort,
@@ -25,6 +27,7 @@ import type {
   CreateGoalInput,
   Goal,
   GoalStore,
+  GoalVerificationStore,
   Logger,
   Mission,
   MissionActor,
@@ -57,8 +60,17 @@ export interface ComposeMissionsDeps {
     create(input: CreateGoalInput): { id: string };
     list: GoalStore['list'];
     findBySourceSession?: GoalStore['findBySourceSession'];
-    get(id: string): Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha'> | null;
+    get(id: string): Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha' | 'status'> | null;
+    /** The verifier-first draft read (`GoalVerificationStore`); the YOLO checks approver needs it. */
+    latestDraft?: GoalVerificationStore['latestDraft'];
   };
+  /**
+   * Runs `git_push` or `git_merge` for a goal's synthetic `goal:<id>:land` session through the grant
+   * gate and the tool (`composeLoopMissions`). Absent, nothing lands (`MissionLander` is not built).
+   */
+  landTool?: LandPort['call'];
+  /** Locks a YOLO mission goal's drafted checks (`createGoalChecksApprover`). Absent, such a goal waits for a person. */
+  goalApproval?: GoalApprovalPort;
   /** The loop the Think turns (pre-mortem, version plan) run on; absent, a version never plans or locks past v0. */
   thinkLoop?: Pick<MissionThinkTurnDeps, 'loop' | 'registeredTools'>;
   /**

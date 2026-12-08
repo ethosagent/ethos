@@ -1663,8 +1663,7 @@ export async function buildAgentLoop(
   // Goal runner — loop-bearing, constructed after the loop exists (mirrors
   // createDelegationTools handing the loop to tools post-construction). Shares
   // the single goalStore from tool composition via goalRunnerRef late-binding.
-  // Always built so web-created goals execute for any personality, regardless of
-  // whether the personality exposes goal_* tools.
+  // Always built so web-created goals execute for any personality.
   // Verifier-first goals, composed ONCE (./goal-verification-loop.ts); `null` verification leaves the runner as before.
   const goalVerification = await composeLoopGoalVerification({
     ...{ wiringCtx, config, deps, goalStore, activePerson },
@@ -1977,6 +1976,7 @@ export async function buildAgentLoop(
         executionSandbox: config.executionSandbox,
         jobs: backgroundDeps,
         startGoal: (id) => goalRunner.startGoal(id),
+        goalReview: goalVerification.verification?.review,
       },
     },
   );

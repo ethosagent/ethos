@@ -359,6 +359,33 @@ export class MissionVersions {
     });
   }
 
+  /**
+   * The tick's achieve step: the CURRENT version, when it is locked or in progress and has plan
+   * items, is achieved once every one of them is `done` and `achieve` (the aggregate verifier) says
+   * so. An item still moving (`proposed`, `adopted`, `in_goal`) waits and returns `{}`; one that
+   * ended `failed`, `parked` or `rejected` returns `{ blocked: 'item_not_done' }` and the verifier is
+   * never asked, so a version never passes over a dead item. A version with no plan item (brief
+   * items only) is not achieved here. Enforcer of "achieved only when verified and merged" with
+   * `createVersionVerifier`; pinned by `version-achieve-tick.test.ts`.
+   */
+  async achieveIfDone(mission: Mission): Promise<{ achieved?: string; blocked?: string }> {
+    const { store } = this.#deps;
+    const current = [...store.listVersions(mission.id)]
+      .sort((a, b) => a.ordinal - b.ordinal)
+      .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+    if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress'))
+      return {};
+    const items = store
+      .listBacklog(mission.id)
+      .filter((i) => i.sourceKind === 'plan' && i.versionId === current.versionId);
+    if (items.length === 0) return {};
+    const DEAD = ['failed', 'parked', 'rejected'];
+    if (items.some((i) => DEAD.includes(i.state))) return { blocked: 'item_not_done' };
+    if (items.some((i) => i.state !== 'done')) return {};
+    const result = await this.achieve(mission, current.versionId);
+    return result.ok ? { achieved: current.versionId } : { blocked: result.code };
+  }
+
   /** A locked version whose first item now has a goal becomes `in_progress`. */
   markStarted(mission: Mission, result: Pick<ActBridgeResult, 'goals'>): void {
     if (result.goals.length === 0) return;

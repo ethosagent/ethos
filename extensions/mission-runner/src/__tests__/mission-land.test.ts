@@ -1,0 +1,145 @@
+// P4: the tick lands what the verifier verified: push the coder's branch, then merge it through the
+// composed git_merge gate. Enforcer: `MissionLander.landVerified` (level 2+ only, skips what is on
+// the default branch, pushes before merging, one block event per goal and code, silent on CI
+// pending); the merge gates themselves are git_merge's (`tools-missions` merge.ts).
+
+import { describe, expect, it } from 'vitest';
+import { type LandPort, MissionLander } from '../act/land';
+import type { MissionAudit } from '../tell/audit';
+
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+
+interface Item {
+  id: string;
+  state: string;
+  goalId: string | null;
+  rank: number;
+  versionId?: string;
+  sourceKind?: string;
+}
+
+function rig(
+  items: Item[],
+  o: {
+    level?: number;
+    landed?: string[];
+    branch?: string | undefined;
+    remote?: string | undefined;
+    calls?: Record<string, { ok: true } | { ok: false; code: string; message?: string }>;
+    goals?: Record<string, { verificationLevel: string; verifiedSha: string | null }>;
+  } = {},
+) {
+  const log: string[] = [];
+  const events: Array<{ kind: string; refId: string; payload: Record<string, unknown> }> = [];
+  const port: LandPort = {
+    remoteOf: async () => ('remote' in o ? o.remote : '/srv/app.git'),
+    onDefault: async (_m, _r, sha) => (o.landed ?? []).includes(sha),
+    branchOf: async () => ('branch' in o ? o.branch : 'goal/g1'),
+    call: async (_m, goalId, tool, args) => {
+      log.push(`${tool}:${goalId}:${JSON.stringify(args)}`);
+      return o.calls?.[tool] ?? { ok: true };
+    },
+  };
+  const lander = new MissionLander({
+    view: {
+      getMission: () => ({ id: 'm1', level: o.level ?? 2 }) as never,
+      listBacklog: () => items.map((i) => ({ sourceKind: 'plan', versionId: 'v0', ...i })) as never,
+      hasEvent: (_m, kind, refId) => events.some((e) => e.kind === kind && e.refId === refId),
+    },
+    goals: {
+      get: (id) =>
+        (o.goals ?? {
+          g1: { verificationLevel: 'verified', verifiedSha: SHA_A },
+          g2: { verificationLevel: 'verified', verifiedSha: SHA_B },
+        })[id] as never,
+    },
+    audit: {
+      append: (e: { kind: string; refId: string; payload: Record<string, unknown> }) => {
+        events.push(e);
+        return {} as never;
+      },
+    } as unknown as Pick<MissionAudit, 'append'>,
+    port,
+  });
+  return {
+    lander,
+    log,
+    events,
+    land: () => lander.landVerified({ id: 'm1', level: o.level ?? 2 } as never),
+  };
+}
+
+const done = (id: string, goalId: string, rank = 1): Item => ({ id, state: 'done', goalId, rank });
+
+describe('MissionLander.landVerified', () => {
+  it('pushes the branch, then merges it, in that order', async () => {
+    const r = rig([done('p1', 'g1')]);
+    await r.land();
+    expect(r.log).toEqual([
+      'git_push:g1:{"remote":"/srv/app.git","branch":"goal/g1"}',
+      'git_merge:g1:{"remote":"/srv/app.git","branch":"goal/g1"}',
+    ]);
+  });
+
+  it('does nothing below level 2', async () => {
+    const r = rig([done('p1', 'g1')], { level: 1 });
+    await r.land();
+    expect(r.log).toEqual([]);
+  });
+
+  it('skips a commit that is already on the default branch', async () => {
+    const r = rig([done('p1', 'g1')], { landed: [SHA_A] });
+    await r.land();
+    expect(r.log).toEqual([]);
+  });
+
+  it('skips a goal that is not verified or has no sha, and an item that is not done', async () => {
+    const r = rig([done('p1', 'g1'), { id: 'p2', state: 'in_goal', goalId: 'g2', rank: 2 }], {
+      goals: { g1: { verificationLevel: 'verified_host', verifiedSha: SHA_A } } as never,
+    });
+    await r.land();
+    expect(r.log).toEqual([]);
+  });
+
+  it('lands one goal per tick, in rank order', async () => {
+    const r = rig([done('p2', 'g2', 2), done('p1', 'g1', 1)]);
+    await r.land();
+    expect(r.log.map((l) => l.split(':')[1])).toEqual(['g1', 'g1']);
+  });
+
+  it('a push that fails stops the merge and records one block event per code', async () => {
+    const r = rig([done('p1', 'g1')], {
+      calls: { git_push: { ok: false, code: 'branch_exists' } },
+    });
+    await r.land();
+    await r.land();
+    expect(r.log.filter((l) => l.startsWith('git_merge'))).toEqual([]);
+    expect(r.events.filter((e) => e.kind === 'fyi')).toHaveLength(1);
+    expect(r.events[0]?.payload).toMatchObject({
+      code: 'land_blocked',
+      reason_code: 'branch_exists',
+    });
+  });
+
+  it('a merge refused for CI that is not green writes nothing and is retried', async () => {
+    const r = rig([done('p1', 'g1')], {
+      calls: { git_merge: { ok: false, code: 'ci_not_green' } },
+    });
+    await r.land();
+    await r.land();
+    expect(r.events).toEqual([]);
+    expect(r.log.filter((l) => l.startsWith('git_merge'))).toHaveLength(2);
+  });
+
+  it('no granted remote or no branch for the commit is a block event, not a call', async () => {
+    const noRemote = rig([done('p1', 'g1')], { remote: undefined });
+    await noRemote.land();
+    expect(noRemote.log).toEqual([]);
+    expect(noRemote.events).toHaveLength(1);
+    const noBranch = rig([done('p1', 'g1')], { branch: undefined });
+    await noBranch.land();
+    expect(noBranch.log).toEqual([]);
+    expect(noBranch.events).toHaveLength(1);
+  });
+});

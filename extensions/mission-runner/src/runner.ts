@@ -6,6 +6,8 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { type ActBridge, type MissionGoalPort, ShadowBridge } from './act/bridge';
+import type { MissionGoalApprover } from './act/goal-approval';
+import type { MissionLander } from './act/land';
 import {
   type CodingAgentRegistry,
   type PostureResult,
@@ -91,13 +93,24 @@ export interface MissionRunnerDeps {
    * YOLO the next version is locked at once, in standard mode the owner is asked once. Absent: no
    * version moves. Pinned by `mission-yolo-never-waits.test.ts`.
    */
-  versions?: Pick<MissionVersions, 'advance' | 'markStarted'>;
+  versions?: Pick<MissionVersions, 'advance' | 'markStarted'> &
+    Partial<Pick<MissionVersions, 'achieveIfDone'>>;
   /**
    * The version planner (`MissionPlanner`), run after `advance` and before the bridge: a locked or
    * in-progress current version with no plan item gets its items (`think/version-plan.ts`). Absent: no
    * plan is written, so only owner and brief items run. Pinned by `plan-adopt.test.ts`.
    */
   planner?: Pick<MissionPlanner, 'ensure'>;
+  /**
+   * Lands verified plan work (`act/land.ts`), level 2+, after the bridge and before the achieve step.
+   * Absent: nothing lands, so no level 2 version is ever achieved. Pinned by `mission-land.test.ts`.
+   */
+  lander?: Pick<MissionLander, 'landVerified'>;
+  /**
+   * Locks the checks a YOLO mission's goal drafted (`act/goal-approval.ts`, owner decision 4), after
+   * the bridge started the goals. Absent: a goal that parks in `awaiting_approval` waits for a person.
+   */
+  goalApprover?: Pick<MissionGoalApprover, 'approveParked'>;
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -465,6 +478,16 @@ export class MissionRunner {
         const ran = await this.#deps.act.run(current, checked.charter);
         if (signal.aborted) return null;
         this.#deps.versions?.markStarted(current, ran);
+        // Verified commits land (level 2+), then a finished version is achieved. Neither failure
+        // stops the tick: both are retried on the next one.
+        try {
+          await this.#deps.goalApprover?.approveParked(current);
+          await this.#deps.lander?.landVerified(current);
+          if (signal.aborted) return null;
+          await this.#deps.versions?.achieveIfDone?.(current);
+        } catch (err) {
+          this.#report(mission.id, err);
+        }
         outcome = 'acted';
       } catch (err) {
         // The mission stays active: the next tick retries, and the bridge's claims are idempotent.

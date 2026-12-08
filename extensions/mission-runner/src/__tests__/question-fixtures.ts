@@ -11,7 +11,7 @@ import type {
 } from '@ethosagent/types';
 import { STATIC_TOOL_META } from '../act/tool-meta';
 import { MissionVersions, type MissionVersionsDeps } from '../act/versions';
-import { MissionRunner } from '../runner';
+import { MissionRunner, type MissionRunnerDeps } from '../runner';
 import { type MissionDecisionDeps, MissionDecisionService } from '../tell/questions';
 import type { PremortemPort } from '../think/premortem';
 import { MissionPlanner, type VersionPlanPort } from '../think/version-plan';
@@ -70,6 +70,8 @@ export interface WorldOptions {
   planLlm?: VersionPlanPort;
   /** Who activated the draft mission (default `web:admin`). */
   activator?: MissionActor;
+  /** Extra `MissionRunner` deps (the lander of P4). */
+  runnerDeps?: Partial<MissionRunnerDeps>;
 }
 
 const MAPPED_PREMORTEM: PremortemPort = {
@@ -154,6 +156,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
           }),
         }
       : {}),
+    ...o.runnerDeps,
     onError: (_id, err) => {
       throw err;
     },

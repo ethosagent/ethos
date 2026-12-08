@@ -1,14 +1,18 @@
 import {
   type MissionAudit,
   type MissionCharterService,
+  MissionGoalApprover,
+  MissionLander,
   MissionPlanner,
   type PremortemPort,
   type VersionPlanPort,
 } from '@ethosagent/mission-runner';
+import { type GitExec, isPlainBranchName } from '@ethosagent/tools-missions';
 import type { MissionStoreNoUpdate } from '@ethosagent/types';
 import type { ActParts } from './compose-missions-act';
 import type { QuestionPartsDeps } from './compose-missions-questions';
 import type { ComposeMissionsDeps } from './compose-missions-types';
+import { onDefaultBranch } from './mission-default-branch';
 import { planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionThinkTurn } from './mission-think-turn';
 import { createVersionVerifier } from './mission-version-verifier';
@@ -23,16 +27,47 @@ export interface ThinkPartsDeps {
   audit: MissionAudit;
   /** The store handle the audit appends to; `atomic` is one write transaction on it. */
   store: { atomic<T>(fn: () => T): T };
-  act: Pick<ActParts, 'budget'>;
+  act: Pick<ActParts, 'budget' | 'constitution'>;
   charters: Pick<MissionCharterService, 'load'>;
-  deps: Pick<ComposeMissionsDeps, 'goalStore' | 'thinkLoop' | 'gitExec'>;
+  deps: Pick<
+    ComposeMissionsDeps,
+    'goalStore' | 'thinkLoop' | 'gitExec' | 'landTool' | 'goalApproval'
+  >;
 }
 
 export interface ThinkParts {
   /** For `buildQuestionParts`: the pre-mortem and the verifier behind `MissionVersions`. */
   questions: Pick<QuestionPartsDeps, 'premortem' | 'verifier'>;
   /** For `MissionRunner`: the planner that turns a locked version into backlog items. */
-  runner: { planner: MissionPlanner };
+  runner: {
+    planner: MissionPlanner;
+    lander?: MissionLander;
+    goalApprover?: MissionGoalApprover;
+  };
+}
+
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+
+/**
+ * The goal's own branch at `sha`, read in the goal's box (`for-each-ref --points-at`). The first
+ * plain branch name that is not `main` or `master` wins; none (a detached commit, only `main`) is
+ * `undefined` and the lander reports `no_branch` instead of guessing.
+ */
+async function branchOfCommit(
+  exec: GitExec,
+  missionId: string,
+  goalId: string,
+  sha: string,
+): Promise<string | undefined> {
+  const out = await exec(
+    ['for-each-ref', `--points-at=${sha}`, '--format=%(refname:short)', 'refs/heads/'],
+    { cwd: '', missionId, where: 'worktree', workspaceKey: `goal:${goalId}` },
+  );
+  if (out.code !== 0) return undefined;
+  return out.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .find((b) => isPlainBranchName(b) && !PROTECTED_BRANCHES.has(b));
 }
 
 export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
@@ -67,15 +102,46 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
         text: planPrompt(input),
       }),
   };
+  const remoteOf = async (missionId: string) =>
+    (await d.charters.load(missionId))?.grant.git?.remote;
   const verifier = createVersionVerifier({
     view,
     goals: deps.goalStore,
     gitExec: deps.gitExec,
-    remoteOf: async (missionId) => (await d.charters.load(missionId))?.grant.git?.remote,
+    remoteOf,
   });
+  const { gitExec, landTool } = deps;
+  // The lander needs the box (to find the coder's branch), the host git and a tool caller; without
+  // all three nothing lands, and a level 2 version is never achieved (the verifier wants the merge).
+  const lander =
+    gitExec === undefined || landTool === undefined
+      ? undefined
+      : new MissionLander({
+          view,
+          goals: deps.goalStore,
+          audit: d.audit,
+          port: {
+            remoteOf,
+            onDefault: (missionId, remote, sha) => onDefaultBranch(gitExec, missionId, remote, sha),
+            branchOf: (missionId, goalId, sha) => branchOfCommit(gitExec, missionId, goalId, sha),
+            call: landTool,
+          },
+        });
   return {
     questions: { ...(premortem ? { premortem } : {}), verifier },
     runner: {
+      ...(lander ? { lander } : {}),
+      // YOLO locks the checks its own goal drafted (owner decision 4); absent a port, goals wait for a person.
+      ...(deps.goalApproval
+        ? {
+            goalApprover: new MissionGoalApprover({
+              view,
+              constitution: d.act.constitution,
+              audit: d.audit,
+              port: deps.goalApproval,
+            }),
+          }
+        : {}),
       planner: new MissionPlanner({
         llm: plan,
         store: view,

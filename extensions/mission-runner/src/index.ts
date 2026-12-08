@@ -84,6 +84,11 @@ export {
   reviewDemo,
 } from './act/demo';
 export {
+  type GoalApprovalPort,
+  MissionGoalApprover,
+  type MissionGoalApproverDeps,
+} from './act/goal-approval';
+export {
   createOnGoalEnded,
   type GoalEndedDeps,
   type MissionGoalEndStatus,
@@ -108,6 +113,7 @@ export {
   type MissionActGuardDeps,
   type PostureResult,
 } from './act/guard';
+export { type LandPort, MissionLander, type MissionLanderDeps } from './act/land';
 export { buildMilestoneMessage, renderFindings } from './act/milestone-context';
 export {
   judgeRecordingChecks,

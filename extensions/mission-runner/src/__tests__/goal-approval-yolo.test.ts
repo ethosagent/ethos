@@ -1,0 +1,119 @@
+// P4 (owner decision 4): under YOLO a mission goal's agent-drafted checks are locked by the mission
+// itself, at every tier, as a `decision` event by `mission:auto`; a standard-mode mission never does
+// it (the owner approves). Enforcer: `MissionGoalApprover.approveParked`; the lock itself is the
+// goal review service's (`GoalReviewService.approveDraft`).
+
+import type { Constitution } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import { type GoalApprovalPort, MissionGoalApprover } from '../act/goal-approval';
+import type { MissionAudit } from '../tell/audit';
+
+const OPEN = { missions: { allowYolo: true } } as unknown as Constitution;
+const CLOSED = { missions: { allowYolo: false } } as unknown as Constitution;
+
+type Result = Awaited<ReturnType<GoalApprovalPort['approveParked']>>;
+
+function rig(
+  o: {
+    mode?: 'yolo' | 'standard';
+    constitution?: Constitution;
+    results?: Record<string, Result>;
+    items?: Array<{ id: string; state: string; goalId: string | null }>;
+  } = {},
+) {
+  const approved: string[] = [];
+  const decisions: Array<Record<string, unknown>> = [];
+  const events: Array<{ kind: string; refId?: string; payload: Record<string, unknown> }> = [];
+  const approver = new MissionGoalApprover({
+    view: {
+      listBacklog: () =>
+        (o.items ?? [{ id: 'p1', state: 'in_goal', goalId: 'g1' }]).map((i) => ({
+          sourceKind: 'plan',
+          ...i,
+        })) as never,
+      hasEvent: (_m, kind, refId) => events.some((e) => e.kind === kind && e.refId === refId),
+    },
+    constitution: async () => o.constitution ?? OPEN,
+    audit: {
+      append: (e: {
+        kind: string;
+        actor: string;
+        refId?: string;
+        payload: Record<string, unknown>;
+      }) => {
+        if (e.kind === 'decision') decisions.push({ actor: e.actor, ...e.payload });
+        else events.push(e);
+        return {} as never;
+      },
+    } as unknown as Pick<MissionAudit, 'append'>,
+    port: {
+      approveParked: async (goalId) => {
+        approved.push(goalId);
+        return o.results?.[goalId] ?? { ok: true, tier: 'T2' };
+      },
+    },
+  });
+  const run = () => approver.approveParked({ id: 'm1', mode: o.mode ?? 'yolo' } as never);
+  return { run, approved, decisions, events };
+}
+
+describe('MissionGoalApprover.approveParked', () => {
+  it('YOLO approves a parked goal at any tier and records it as mission:auto', async () => {
+    const r = rig();
+    await r.run();
+    expect(r.approved).toEqual(['g1']);
+    expect(r.decisions).toHaveLength(1);
+    expect(r.decisions[0]).toMatchObject({
+      actor: 'mission:auto',
+      tool: 'goal_checks',
+      verdict: 'allow',
+      mode: 'yolo',
+    });
+    expect(String(r.decisions[0]?.reasoning)).toContain('T2');
+  });
+
+  it('a standard mission never approves its own goal checks', async () => {
+    const r = rig({ mode: 'standard' });
+    await r.run();
+    expect(r.approved).toEqual([]);
+    expect(r.decisions).toEqual([]);
+  });
+
+  it('YOLO with allowYolo off never approves', async () => {
+    const r = rig({ constitution: CLOSED });
+    await r.run();
+    expect(r.approved).toEqual([]);
+  });
+
+  it('a goal that is not parked is skipped without a record', async () => {
+    const r = rig({ results: { g1: { ok: false, code: 'not_parked' } } });
+    await r.run();
+    expect(r.decisions).toEqual([]);
+    expect(r.events).toEqual([]);
+  });
+
+  it('a refusal (a weak spec) leaves the goal parked and writes one fyi, once', async () => {
+    const r = rig({ results: { g1: { ok: false, code: 'weak_spec' } } });
+    await r.run();
+    await r.run();
+    expect(r.decisions).toEqual([]);
+    const fyis = r.events.filter((e) => e.kind === 'fyi');
+    expect(fyis).toHaveLength(1);
+    expect(fyis[0]?.payload).toMatchObject({
+      code: 'goal_awaiting_approval',
+      reason_code: 'weak_spec',
+    });
+  });
+
+  it('only in-goal items with a goal are asked about', async () => {
+    const r = rig({
+      items: [
+        { id: 'a', state: 'done', goalId: 'g0' },
+        { id: 'b', state: 'adopted', goalId: null },
+        { id: 'c', state: 'in_goal', goalId: 'g2' },
+      ],
+    });
+    await r.run();
+    expect(r.approved).toEqual(['g2']);
+  });
+});

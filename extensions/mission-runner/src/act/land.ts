@@ -1,0 +1,108 @@
+import type { BacklogItem, Goal, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { MissionAudit } from '../tell/audit';
+
+/** What the lander needs from the host: the granted remote, the branch test, the box and the tools. */
+export interface LandPort {
+  /** The mission's granted bare repo (`grant.git.remote`); undefined when none is granted. */
+  remoteOf(missionId: string): Promise<string | undefined>;
+  /** True when `sha` is an ancestor of the remote's default branch (`onDefaultBranch`). */
+  onDefault(missionId: string, remote: string, sha: string): Promise<boolean>;
+  /** The local branch of the goal's box that points at `sha`, or undefined when there is none. */
+  branchOf(missionId: string, goalId: string, sha: string): Promise<string | undefined>;
+  /**
+   * Runs `git_push` or `git_merge` for the goal's session through the grant gate and the tool
+   * itself. A refusal or a failure is `{ ok: false, code }`; nothing here retries.
+   */
+  call(
+    missionId: string,
+    goalId: string,
+    tool: 'git_push' | 'git_merge',
+    args: { remote: string; branch: string },
+  ): Promise<{ ok: true } | { ok: false; code: string }>;
+}
+
+export interface MissionLanderDeps {
+  view: Pick<MissionStoreNoUpdate, 'getMission' | 'listBacklog' | 'hasEvent'>;
+  goals: { get(id: string): Pick<Goal, 'verificationLevel' | 'verifiedSha'> | null };
+  audit: Pick<MissionAudit, 'append'>;
+  port: LandPort;
+}
+
+/**
+ * Lands verified work (owner decision 4, level 2+): for the first `done` plan item, in rank order,
+ * whose goal is `verified` at a commit that is not yet on the default branch, push the coder's
+ * branch (`git_push`) and fast-forward the default branch to it (`git_merge`). The lander decides
+ * nothing about WHETHER a commit may merge: `git_merge` refuses unless the mission is level 2+, the
+ * goal is verified at exactly that commit and CI is green (`merge.ts`), and the grant gate runs
+ * first on both calls. One goal per tick, so a later item never merges ahead of an earlier one.
+ *
+ * A refusal other than `ci_not_green` writes ONE `fyi` per goal and code (`hasEvent` on the refId),
+ * so a stuck merge is visible without a card every tick. `ci_not_green` writes nothing: it is the
+ * normal wait for the check to turn green, and the next tick asks again. Enforcers of "only
+ * verified commits land": `MissionLander` (selection) and the `git_merge` gates (refusal); pinned by
+ * `mission-land.test.ts` and, end to end, `mission-think-act-e2e.test.ts`.
+ */
+export class MissionLander {
+  readonly #deps: MissionLanderDeps;
+
+  constructor(deps: MissionLanderDeps) {
+    this.#deps = deps;
+  }
+
+  async landVerified(mission: Pick<Mission, 'id' | 'level'>): Promise<void> {
+    const { view, goals, port } = this.#deps;
+    if (mission.level < 2) return;
+    const items = view
+      .listBacklog(mission.id)
+      .filter((i) => i.sourceKind === 'plan' && i.state === 'done' && i.goalId !== null)
+      .sort((a, b) => a.rank - b.rank);
+    if (items.length === 0) return;
+    const remote = await port.remoteOf(mission.id);
+    for (const item of items) {
+      const goalId = item.goalId;
+      const goal = goalId === null ? null : goals.get(goalId);
+      if (goalId === null || goal?.verificationLevel !== 'verified' || !goal.verifiedSha) continue;
+      if (remote === undefined) {
+        this.#block(mission.id, item, goalId, 'no_git_grant');
+        return;
+      }
+      if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
+      const branch = await port.branchOf(mission.id, goalId, goal.verifiedSha);
+      if (branch === undefined) {
+        this.#block(mission.id, item, goalId, 'no_branch');
+        return;
+      }
+      const args = { remote, branch };
+      const pushed = await port.call(mission.id, goalId, 'git_push', args);
+      if (!pushed.ok) {
+        this.#block(mission.id, item, goalId, pushed.code);
+        return;
+      }
+      const merged = await port.call(mission.id, goalId, 'git_merge', args);
+      if (!merged.ok && merged.code !== 'ci_not_green') {
+        this.#block(mission.id, item, goalId, merged.code);
+      }
+      return;
+    }
+  }
+
+  /** One `fyi` per goal and reason code: the refId carries both, `hasEvent` is the dedupe. */
+  #block(missionId: string, item: BacklogItem, goalId: string, code: string): void {
+    const refId = `land:${goalId}:${code}`;
+    if (this.#deps.view.hasEvent(missionId, 'fyi', refId)) return;
+    this.#deps.audit.append({
+      missionId,
+      kind: 'fyi',
+      actor: 'system',
+      refStore: 'missions',
+      refId,
+      payload: {
+        code: 'land_blocked',
+        title: `Could not land ${item.title}`,
+        reason_code: code,
+        goal_id: goalId,
+        backlog_item_id: item.id,
+      },
+    });
+  }
+}

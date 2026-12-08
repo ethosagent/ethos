@@ -1,0 +1,88 @@
+import type { Constitution, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { MissionAudit } from '../tell/audit';
+import { yoloActive } from '../yolo-active';
+
+/** The goal review service, as the approver sees it (`createGoalChecksApprover`, packages/wiring). */
+export interface GoalApprovalPort {
+  /**
+   * Locks the latest drafted checks of a goal parked in `awaiting_approval`, as the mission, at any
+   * tier. `not_parked` (the goal is not waiting) is the normal quiet answer; any other refusal
+   * (`weak_spec`, a changed draft) leaves the goal parked.
+   */
+  approveParked(goalId: string): Promise<{ ok: true; tier: string } | { ok: false; code: string }>;
+}
+
+export interface MissionGoalApproverDeps {
+  view: Pick<MissionStoreNoUpdate, 'listBacklog' | 'hasEvent'>;
+  constitution: () => Promise<Constitution>;
+  audit: Pick<MissionAudit, 'append'>;
+  port: GoalApprovalPort;
+}
+
+/**
+ * Owner decision 4: a YOLO mission never waits for a person to approve the checks its own goal drafted.
+ * Each tick, for a mission whose YOLO is active (`yoloActive`: mode `yolo` AND `missions.allowYolo`),
+ * every `in_goal` backlog item's goal that is parked in `awaiting_approval` has its drafted checks
+ * locked through the review service, at any tier (T2 included: the lock is not the judge, the
+ * cross-family judge rule still applies to its rubric), and one `decision` event by `mission:auto`
+ * records it with the tier (the same event shape as `MissionAutoDecider.decide`). A standard-mode mission never does this: the owner approves. A refusal
+ * (a weak spec needs a person's acknowledgement) leaves the goal parked and writes ONE `fyi`
+ * (`goal_awaiting_approval`) per goal and code. LIMITATION: the lock is not a review of the checks,
+ * so a YOLO mission trusts what its own coder drafted; the verified commit still has to pass them
+ * in the sandbox. Enforcer of "YOLO only": `approveParked`; pinned by `goal-approval-yolo.test.ts`.
+ */
+export class MissionGoalApprover {
+  readonly #deps: MissionGoalApproverDeps;
+
+  constructor(deps: MissionGoalApproverDeps) {
+    this.#deps = deps;
+  }
+
+  async approveParked(mission: Pick<Mission, 'id' | 'mode'>): Promise<void> {
+    const { view, audit, port } = this.#deps;
+    if (!yoloActive(mission.mode, await this.#deps.constitution())) return;
+    for (const item of view.listBacklog(mission.id)) {
+      if (item.state !== 'in_goal' || item.goalId === null) continue;
+      const goalId = item.goalId;
+      const result = await port.approveParked(goalId);
+      if (result.ok) {
+        // The same `decision` event `MissionAutoDecider.decide` writes (yolo.ts), by `mission:auto`.
+        audit.append({
+          missionId: mission.id,
+          kind: 'decision',
+          actor: 'mission:auto',
+          refStore: 'goals',
+          refId: goalId,
+          payload: {
+            verdict: 'allow',
+            mode: 'yolo',
+            tool: 'goal_checks',
+            class: null,
+            target: goalId,
+            reasoning: `locked the drafted checks of goal ${goalId} (tier ${result.tier}) because the mission is YOLO`,
+            alternatives: ['leave the goal parked for the owner'],
+            gate: 'approval',
+          },
+        });
+        continue;
+      }
+      if (result.code === 'not_parked') continue;
+      const refId = `goal-approval:${goalId}:${result.code}`;
+      if (view.hasEvent(mission.id, 'fyi', refId)) continue;
+      audit.append({
+        missionId: mission.id,
+        kind: 'fyi',
+        actor: 'system',
+        refStore: 'goals',
+        refId,
+        payload: {
+          code: 'goal_awaiting_approval',
+          title: `Goal ${goalId} is waiting for its checks to be approved`,
+          reason_code: result.code,
+          goal_id: goalId,
+          backlog_item_id: item.id,
+        },
+      });
+    }
+  }
+}

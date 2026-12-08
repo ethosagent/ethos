@@ -40,7 +40,8 @@ export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifie
         if (goal?.verificationLevel !== 'verified' || !goal.verifiedSha) return no;
         if (mission.level >= 2) {
           if (deps.gitExec === undefined || remote === undefined) return no;
-          if (!(await onDefaultBranch(deps.gitExec, missionId, remote, goal.verifiedSha))) return no;
+          if (!(await onDefaultBranch(deps.gitExec, missionId, remote, goal.verifiedSha)))
+            return no;
         } else {
           const goalId = item.goalId;
           const opened = deps.view

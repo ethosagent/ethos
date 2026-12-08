@@ -33,7 +33,7 @@ import {
   composeMissions,
   type MissionsRuntime,
 } from './compose-missions';
-import { UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
+import { type MissionContained, UNBOUND_GITHUB_TOKENS } from './compose-missions-act';
 import { scheduleOverWake } from './compose-missions-wake';
 import type { AcpAttemptJobs } from './mission-acp-attempt';
 import type { MissionActBinding } from './mission-act-binding';
@@ -46,6 +46,8 @@ import {
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { bindLocalDeployPorts, boxEgressBlockedOf } from './mission-docker-host';
+import { createGoalChecksApprover, type GoalChecksReview } from './mission-goal-approval';
+import { createLandCaller, LAND_SESSION } from './mission-land-caller';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
 import { defaultVerificationOf } from './mission-verified-sha';
@@ -67,6 +69,8 @@ export interface LoopMissionsAct {
   jobs: AcpAttemptJobs | undefined;
   /** `GoalRunner.startGoal`: the goal runner is built before the missions runtime, so it is bound here, not at its construction. */
   startGoal: (goalId: string) => Promise<void>;
+  /** The goal review service (`LoopGoals.verification.review`); absent when the verifier is off, and a YOLO goal's checks then wait for a person. */
+  goalReview?: GoalChecksReview | undefined;
 }
 
 /**
@@ -107,6 +111,7 @@ export function composeLoopMissions(
     | 'sessionKeyOf'
     | 'gitExec'
     | 'thinkLoop'
+    | 'landTool'
     | 'defaultSandboxProvider'
     | 'startGoal'
   >,
@@ -144,9 +149,23 @@ export function composeLoopMissions(
     ...base.ports,
     ...(localDeploy !== null ? { deploy: localDeploy } : {}),
   };
+  // Late bound: the landing caller needs `runtime` (the gate) and the tools built over it.
+  let landCall: NonNullable<ComposeMissionsDeps['landTool']> = async () => ({
+    ok: false,
+    code: 'not_available',
+  });
   const runtime = composeMissions({
     ...base,
     ports,
+    landTool: (...a) => landCall(...a),
+    ...(host.act.goalReview && base.goalStore.latestDraft
+      ? {
+          goalApproval: createGoalChecksApprover({
+            store: { get: (id) => base.goalStore.get(id), latestDraft: base.goalStore.latestDraft },
+            review: host.act.goalReview,
+          }),
+        }
+      : {}),
     initiatives: host.initiatives,
     defaultSandboxProvider,
     posture: createMissionPosturePorts({
@@ -158,7 +177,11 @@ export function composeLoopMissions(
     }),
     codingAgents: binding.codingAgents,
     startGoal: host.act.startGoal,
-    sessionKeyOf: async (sessionId) => (await host.act.sessions.getSession(sessionId))?.key ?? null,
+    // A landing's session has no row: its id IS its key, and only that exact shape (`LAND_SESSION`).
+    sessionKeyOf: async (sessionId) =>
+      LAND_SESSION.test(sessionId)
+        ? sessionId
+        : ((await host.act.sessions.getSession(sessionId))?.key ?? null),
     gitExec: binding.gitExec,
     thinkLoop: {
       loop: host.loop,
@@ -174,7 +197,8 @@ export function composeLoopMissions(
       registeredTools: () => host.tools.getAvailable().map((t) => t.name),
     }),
   });
-  for (const tool of missionTools(runtime, { ...base, ports }, host.act)) host.tools.register(tool);
+  const landTools = missionTools(runtime, { ...base, ports }, host.act);
+  for (const tool of landTools) host.tools.register(tool);
   // ADR 0015 (G-MSN-EXEC): the one answer to "does this turn's exec run in the box", asked by the
   // binding's readmit and by the grant gate per call. `goals` unlisted in the workloads means a goal
   // key routes to the normal backend, so nothing is contained (same rule as `containedInSandbox`).
@@ -184,15 +208,24 @@ export function composeLoopMissions(
   );
   // `rootSessionKey` / `jobId` are what the tool's ctx carries for a delegated child, so the gate and
   // the tool derive the same workspace key (`deriveWorkspaceKey`, security review L4).
-  binding.bind(runtime.act, host.act.jobs, (personalityId, sessionKey, ctx) =>
+  const containedFor: MissionContained = (personalityId, sessionKey, ctx) =>
     contained({
       personalityId,
       sessionKey,
       ...(ctx?.rootSessionKey !== undefined ? { rootSessionKey: ctx.rootSessionKey } : {}),
       ...(ctx?.jobId !== undefined ? { jobId: ctx.jobId } : {}),
       toolName: '',
-    }),
-  );
+    });
+  binding.bind(runtime.act, host.act.jobs, containedFor);
+  // The tick's landing calls `git_push` and `git_merge` through the SAME gate (with the same
+  // containment answer) and the same tools a goal's own turn would use.
+  landCall = createLandCaller({
+    tools: () => landTools,
+    gate: (payload) => runtime.act.gate(payload, containedFor),
+    personalityOf: async (missionId) =>
+      (await runtime.open()).view.getMission(missionId)?.personalityId,
+    workingDir: base.dataDir,
+  });
   return runtime;
 }
 
