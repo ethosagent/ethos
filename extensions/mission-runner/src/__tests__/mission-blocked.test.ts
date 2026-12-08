@@ -117,6 +117,27 @@ describe('blocked events: one case per code', () => {
     ]);
   });
 
+  it('goal_needs_review: opens on the first tick, names the goal, quotes the reason and the real command', () => {
+    const r = rig();
+    withItem(r);
+    const reason = `  lock_violation: ${'x'.repeat(400)}  `;
+    r.observe({ goal: { awaiting: false, review: { goalId: 'g_42', reason } } });
+    const open = r.opened();
+    expect(open.map((x) => x.p.code)).toEqual(['goal_needs_review']);
+    const sentence = String(open[0]?.p.sentence);
+    expect(sentence).toContain('g_42');
+    expect(sentence).toContain('"lock_violation: ');
+    expect(sentence.length).toBeLessThan(400);
+    expect(open[0]?.p.fix).toContain('ethos goals review g_42 retry|accept|reject');
+    // Still held: no second event. Gone: cleared.
+    r.observe({ goal: { awaiting: false, review: { goalId: 'g_42', reason } } });
+    r.observe({ goal: { awaiting: false } });
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['goal_needs_review', false],
+      ['goal_needs_review', true],
+    ]);
+  });
+
   it('ci_not_green_repeated: only on the third tick in a row', () => {
     const r = rig();
     withItem(r);

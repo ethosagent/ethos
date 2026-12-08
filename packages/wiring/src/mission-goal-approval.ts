@@ -1,5 +1,5 @@
 import type { GoalApprovalPort } from '@ethosagent/mission-runner';
-import type { Goal, GoalVerificationStore } from '@ethosagent/types';
+import type { Goal, GoalEvent, GoalVerificationStore } from '@ethosagent/types';
 
 /** The two review-service calls the approver makes (`GoalReviewService.approveDraft`, a structural subset). */
 export interface GoalChecksReview {
@@ -23,11 +23,16 @@ export function createGoalChecksApproverOver(
   store: {
     get(id: string): Pick<Goal, 'status'> | null;
     latestDraft: GoalVerificationStore['latestDraft'];
+    getEvents?(id: string): GoalEvent[];
   },
   review: GoalChecksReview,
 ): GoalApprovalPort {
   return createGoalChecksApprover({
-    store: { get: (id) => store.get(id), latestDraft: (id) => store.latestDraft(id) },
+    store: {
+      get: (id) => store.get(id),
+      latestDraft: (id) => store.latestDraft(id),
+      ...(store.getEvents ? { getEvents: (id) => store.getEvents?.(id) ?? [] } : {}),
+    },
     review,
   });
 }
@@ -46,10 +51,21 @@ export function createGoalChecksApprover(d: {
   store: {
     get(id: string): Pick<Goal, 'status'> | null;
     latestDraft: GoalVerificationStore['latestDraft'];
+    getEvents?(id: string): GoalEvent[];
   };
   review: GoalChecksReview;
 }): GoalApprovalPort {
   return {
+    // Read-only: a goal in `needs_review` and the reason its newest `review_requested` gave. No decision
+    // is made here (the owner's `ethos goals review`); pinned by mission-goal-approval.test.ts.
+    reviewOf: (goalId) => {
+      if (d.store.get(goalId)?.status !== 'needs_review') return null;
+      const asked = (d.store.getEvents?.(goalId) ?? []).filter(
+        (e) => e.eventType === 'review_requested',
+      );
+      const reason: unknown = asked.at(-1)?.payload.reason;
+      return { reason: typeof reason === 'string' ? reason : '' };
+    },
     approveParked: async (goalId) => {
       const goal = d.store.get(goalId);
       if (goal?.status !== 'awaiting_approval') return { ok: false, code: 'not_parked' };

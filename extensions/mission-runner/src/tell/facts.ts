@@ -358,6 +358,12 @@ function collectStory(
           : `Goal ${goal} is parked: its checks could not be approved automatically.`,
     );
   }
+  for (const { p } of fyis(events, 'goal_needs_review')) {
+    const why = text(p.reason);
+    observations.push(
+      `Goal ${text(p.goal_id) ?? 'A goal'} needs a review${why ? `: "${clip(why)}"` : ''}.`,
+    );
+  }
   for (const { p } of fyis(events, 'budget_refused')) {
     observations.push(
       `A spend of $${num(p.usd)} was refused (${text(p.refusal) ?? 'over a cap'}).`,

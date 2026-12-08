@@ -66,6 +66,36 @@ describe('createGoalChecksApprover', () => {
   });
 });
 
+describe('createGoalChecksApprover reviewOf (read-only)', () => {
+  const portOver = (status: string, events: Array<{ eventType: string; payload: unknown }>) =>
+    createGoalChecksApprover({
+      store: {
+        get: () => ({ status }) as never,
+        latestDraft: () => null,
+        getEvents: () => events as never,
+      },
+      review: {
+        approveDraft: async () => {
+          throw new Error('reviewOf must not approve');
+        },
+      },
+    });
+
+  it('a goal in needs_review answers the reason of its newest review_requested', () => {
+    const port = portOver('needs_review', [
+      { eventType: 'review_requested', payload: { reason: 'old' } },
+      { eventType: 'tool_start', payload: {} },
+      { eventType: 'review_requested', payload: { reason: 'lock_violation: tests/a.test.ts' } },
+    ]);
+    expect(port.reviewOf?.('g1')).toEqual({ reason: 'lock_violation: tests/a.test.ts' });
+  });
+
+  it('any other status, or no reason on record, answers null or an empty reason', () => {
+    expect(portOver('running', [])?.reviewOf?.('g1')).toBeNull();
+    expect(portOver('needs_review', [])?.reviewOf?.('g1')).toEqual({ reason: '' });
+  });
+});
+
 // A class-backed store reads `this.db`: handing its methods to the approver unbound threw
 // "Cannot read properties of undefined (reading 'prepare')" every tick (live, auth-flow-local).
 describe('createGoalChecksApproverOver', () => {

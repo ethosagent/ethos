@@ -337,9 +337,9 @@ register_anchors:
   G-MSN-LAND:
     - { path: extensions/mission-runner/src/act/land.ts, line: 51, contains: "export class MissionLander" }
   G-MSN-GOALAPPROVE:
-    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 47, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 180, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 194, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 244, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }

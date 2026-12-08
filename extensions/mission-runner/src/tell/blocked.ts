@@ -25,6 +25,7 @@ export const BLOCKED_CODES = [
   'verifier_unverifiable',
   'goal_awaiting_approval',
   'goal_no_checks',
+  'goal_needs_review',
   'no_progress',
   'tick_failed',
 ] as const;
@@ -117,6 +118,19 @@ export function blockedCopy(
           'A goal finished planning with no checks drafted, so there is nothing to approve.',
         fix: 'Draft the checks yourself with `ethos goals checks draft <goal id>`, read them with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id> --rev <n> --sha <prefix>`.',
       };
+    case 'goal_needs_review': {
+      // `detail` is `<goal id>\n<reason>` (`reviewDetail`).
+      const [goal = '<goal id>', ...rest] = (detail ?? '').split('\n');
+      const reason = rest.join(' ').replace(/\s+/g, ' ').trim();
+      const clipped = reason.length > 160 ? `${reason.slice(0, 157)}...` : reason;
+      return {
+        sentence:
+          clipped === ''
+            ? `Goal ${goal} needs a person to review it.`
+            : `Goal ${goal} needs a person to review it: "${clipped}"`,
+        fix: `Read it with \`ethos goals review ${goal}\`, then decide with \`ethos goals review ${goal} retry|accept|reject\`.`,
+      };
+    }
     case 'no_progress':
       return {
         sentence: 'Nothing has changed for several runs.',
@@ -222,7 +236,13 @@ export interface BlockedFacts {
    * Whether a goal's checks are waiting for a person; `noChecks`: one is parked with none drafted at all;
    * `others`: one is parked for another reason (absent: no other goal, when `noChecks` is set).
    */
-  goal?: { awaiting: boolean; noChecks?: boolean; others?: boolean };
+  goal?: {
+    awaiting: boolean;
+    noChecks?: boolean;
+    others?: boolean;
+    /** A goal in `needs_review` and why (`goal_needs_review`); absent: none is. */
+    review?: { goalId: string; reason: string };
+  };
   /** Whether the merge asked CI and CI was not green. */
   land?: { ciNotGreen: boolean };
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
@@ -310,6 +330,7 @@ export class BlockedTracker {
         facts.goal.awaiting && (!none || facts.goal.others === true),
       ]);
       checks.push(['goal_no_checks', none]);
+      checks.push(['goal_needs_review', facts.goal.review !== undefined]);
     }
     if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
     checks.push(['tick_failed', facts.failed !== undefined]);
@@ -321,7 +342,11 @@ export class BlockedTracker {
           mission,
           code,
           code === 'item_failed' ? stuck : undefined,
-          code === 'tick_failed' ? facts.failed : undefined,
+          code === 'tick_failed'
+            ? facts.failed
+            : facts.goal?.review && code === 'goal_needs_review'
+              ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
+              : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }

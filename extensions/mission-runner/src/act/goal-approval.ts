@@ -10,6 +10,17 @@ export interface GoalApprovalPort {
    * (`weak_spec`, a changed draft) leaves the goal parked.
    */
   approveParked(goalId: string): Promise<{ ok: true; tier: string } | { ok: false; code: string }>;
+  /**
+   * READ-ONLY: the reason a goal sits in `needs_review` (the verifier or the runner asked for a person),
+   * or null when it does not. Decides nothing. Absent: needs_review goals are not reported.
+   */
+  reviewOf?(goalId: string): { reason: string } | null;
+}
+
+/** A goal waiting for a person's review, as the tracker shows it (`goal_needs_review`). */
+export interface GoalReview {
+  goalId: string;
+  reason: string;
 }
 
 export interface MissionGoalApproverDeps {
@@ -27,7 +38,9 @@ export interface MissionGoalApproverDeps {
  * cross-family judge rule still applies to its rubric), and one `decision` event by `mission:auto`
  * records it with the tier (the same event shape as `MissionAutoDecider.decide`). A standard-mode mission never does this: the owner approves. A refusal
  * (a weak spec needs a person's acknowledgement) leaves the goal parked and writes ONE `fyi`
- * (`goal_awaiting_approval`) per goal and code. LIMITATION: the lock is not a review of the checks,
+ * (`goal_awaiting_approval`) per goal and code. A goal in `needs_review` is only reported (`port.reviewOf`,
+ * one `fyi` `goal_needs_review` per goal and reason): a YOLO mission does not retry or decide a review
+ * (pinned by "a goal in needs_review is reported" in goal-approval-yolo.test.ts). LIMITATION: the lock is not a review of the checks,
  * so a YOLO mission trusts what its own coder drafted; the verified commit still has to pass them
  * in the sandbox. Enforcer of "YOLO only": `approveParked`; pinned by `goal-approval-yolo.test.ts`.
  */
@@ -47,7 +60,7 @@ export class MissionGoalApprover {
    */
   async approveParked(
     mission: Pick<Mission, 'id' | 'mode'>,
-  ): Promise<{ awaiting: boolean; noChecks: boolean; others: boolean }> {
+  ): Promise<{ awaiting: boolean; noChecks: boolean; others: boolean; review?: GoalReview }> {
     const { view, audit, port } = this.#deps;
     if (!yoloActive(mission.mode, await this.#deps.constitution())) {
       return { awaiting: false, noChecks: false, others: false };
@@ -55,6 +68,7 @@ export class MissionGoalApprover {
     let awaiting = false;
     let noChecks = false;
     let others = false;
+    let review: GoalReview | undefined;
     for (const item of view.listBacklog(mission.id)) {
       if (item.state !== 'in_goal' || item.goalId === null) continue;
       const goalId = item.goalId;
@@ -80,7 +94,31 @@ export class MissionGoalApprover {
         });
         continue;
       }
-      if (result.code === 'not_parked') continue;
+      if (result.code === 'not_parked') {
+        // Not waiting for checks; it may be waiting for a review instead. Reported, never decided here:
+        // no auto-retry (a lock violation would loop).
+        const asked = port.reviewOf?.(goalId);
+        if (asked === undefined || asked === null) continue;
+        const reason = asked.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
+        review ??= { goalId, reason };
+        const seen = `goal-review:${goalId}:${reason}`;
+        if (view.hasEvent(mission.id, 'fyi', seen)) continue;
+        audit.append({
+          missionId: mission.id,
+          kind: 'fyi',
+          actor: 'system',
+          refStore: 'goals',
+          refId: seen,
+          payload: {
+            code: 'goal_needs_review',
+            title: `Goal ${goalId} needs a review`,
+            goal_id: goalId,
+            reason,
+            backlog_item_id: item.id,
+          },
+        });
+        continue;
+      }
       awaiting = true;
       if (result.code === 'no_draft') noChecks = true;
       else others = true;
@@ -101,6 +139,6 @@ export class MissionGoalApprover {
         },
       });
     }
-    return { awaiting, noChecks, others };
+    return { awaiting, noChecks, others, ...(review === undefined ? {} : { review }) };
   }
 }

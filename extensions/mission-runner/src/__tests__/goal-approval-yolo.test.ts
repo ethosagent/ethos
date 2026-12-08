@@ -19,6 +19,7 @@ function rig(
     constitution?: Constitution;
     results?: Record<string, Result>;
     items?: Array<{ id: string; state: string; goalId: string | null }>;
+    reviewOf?: (goalId: string) => { reason: string } | null;
   } = {},
 ) {
   const approved: string[] = [];
@@ -51,6 +52,7 @@ function rig(
         approved.push(goalId);
         return o.results?.[goalId] ?? { ok: true, tier: 'T2' };
       },
+      ...(o.reviewOf ? { reviewOf: o.reviewOf } : {}),
     },
   });
   const run = () => approver.approveParked({ id: 'm1', mode: o.mode ?? 'yolo' } as never);
@@ -116,6 +118,46 @@ describe('MissionGoalApprover.approveParked', () => {
       reason_code: 'no_draft',
       goal_id: 'g1',
     });
+  });
+
+  it('a goal in needs_review is reported with its reason, one fyi per goal and reason, and never retried', async () => {
+    const reviews: Record<string, { reason: string } | null> = {
+      g1: { reason: 'lock_violation: tests/a.test.ts changed' },
+    };
+    const r = rig({
+      results: { g1: { ok: false, code: 'not_parked' } },
+      reviewOf: (id) => reviews[id] ?? null,
+    });
+    const out = await r.run();
+    expect(out).toEqual({
+      awaiting: false,
+      noChecks: false,
+      others: false,
+      review: { goalId: 'g1', reason: 'lock_violation: tests/a.test.ts changed' },
+    });
+    await r.run();
+    const fyis = r.events.filter((e) => e.kind === 'fyi');
+    expect(fyis).toHaveLength(1);
+    expect(fyis[0]?.payload).toMatchObject({
+      code: 'goal_needs_review',
+      goal_id: 'g1',
+      reason: 'lock_violation: tests/a.test.ts changed',
+    });
+    // A new reason on the same goal is a new observation.
+    reviews.g1 = { reason: 'verification failed: timeout' };
+    await r.run();
+    expect(r.events.filter((e) => e.kind === 'fyi')).toHaveLength(2);
+    // Read-only: nothing was approved or decided.
+    expect(r.decisions).toEqual([]);
+  });
+
+  it('a goal that left needs_review reports no review', async () => {
+    const r = rig({
+      results: { g1: { ok: false, code: 'not_parked' } },
+      reviewOf: () => null,
+    });
+    expect(await r.run()).toEqual({ awaiting: false, noChecks: false, others: false });
+    expect(r.events).toEqual([]);
   });
 
   it('a weak spec is awaiting but not "no checks"', async () => {

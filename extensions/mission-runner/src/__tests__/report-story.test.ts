@@ -146,6 +146,20 @@ describe('report facts: blocked, failures and version moves', () => {
     expect(missionReportIsEmpty(f)).toBe(false);
   });
 
+  it('a goal that needs a review is told once with its reason', () => {
+    const f = factsFor([
+      fyi('2026-12-08T05:05:00.000Z', {
+        code: 'goal_needs_review',
+        goal_id: 'g1',
+        reason: 'lock_violation: tests/a.test.ts changed',
+      }),
+    ]);
+    expect(f.observations).toEqual([
+      'Goal g1 needs a review: "lock_violation: tests/a.test.ts changed".',
+    ]);
+    expect(missionReportIsEmpty(f)).toBe(false);
+  });
+
   it('land_blocked, a refused spend and a finished version are told', () => {
     const f = factsFor([
       fyi('2026-12-08T05:05:00.000Z', { code: 'land_blocked', title: 'Could not land Add login' }),
