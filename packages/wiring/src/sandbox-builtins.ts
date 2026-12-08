@@ -127,6 +127,11 @@ export interface BuiltinRegistration {
    * Absent: a docker box never mounts anything. No other provider takes it.
    */
   dockerWorkspaceMount?: DockerBoxDeps['workspaceMount'];
+  /**
+   * G-MSN-WSNET: the docker box provider's `ownerOpenNetwork` (`createMissionWorkspaceMounts().networkOpenFor`).
+   * Absent: a docker box is never opened. No other provider takes it.
+   */
+  dockerOwnerOpenNetwork?: DockerBoxDeps['ownerOpenNetwork'];
 }
 
 /**
@@ -153,10 +158,15 @@ export function registerSandboxBuiltins(
     if (!isOffered(b) && !includeUnoffered) continue;
     if (registry.get(name)) continue;
     const mount = opts.dockerWorkspaceMount;
+    const openNet = opts.dockerOwnerOpenNetwork;
     registry.register(
       name,
-      name === 'docker' && mount !== undefined
-        ? (ctx) => createDockerBoxProvider(ctx, { workspaceMount: mount })
+      name === 'docker' && (mount !== undefined || openNet !== undefined)
+        ? (ctx) =>
+            createDockerBoxProvider(ctx, {
+              ...(mount !== undefined ? { workspaceMount: mount } : {}),
+              ...(openNet !== undefined ? { ownerOpenNetwork: openNet } : {}),
+            })
         : b.factory,
     );
   }

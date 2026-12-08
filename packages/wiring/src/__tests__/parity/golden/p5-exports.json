@@ -1712,12 +1712,14 @@
       "hostMatchesCeiling": "value",
       "isCidr": "value",
       "isGone": "value",
+      "isOwnerOpenEgress": "value",
       "matchesTags": "value",
       "memoizeUntilReject": "value",
       "narrowFor": "value",
       "newRow": "value",
       "openAsV4Allowlist": "value",
       "overlapsMetadataFloor": "value",
+      "ownerOpenEgress": "value",
       "parsePktLines": "value",
       "parseV4": "value",
       "percentile": "value",
@@ -3454,7 +3456,8 @@
       "validateCharter": "value",
       "validateMilestone": "value",
       "watchCanary": "value",
-      "withDemoEmbed": "value"
+      "withDemoEmbed": "value",
+      "workspaceNetworkOf": "value"
     }
   },
   "@ethosagent/mission-store": {

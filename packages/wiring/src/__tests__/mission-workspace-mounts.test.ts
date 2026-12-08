@@ -43,6 +43,7 @@ const bound = () => {
       const folder = folders[missionId];
       return folder === undefined ? undefined : { folder };
     },
+    workspaceNetworkOf: async () => undefined,
   });
   return m;
 };

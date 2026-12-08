@@ -370,6 +370,7 @@ export async function buildInfrastructure(
     storage,
     dataDir,
     dockerWorkspaceMount: workspaceMounts.mountFor,
+    dockerOwnerOpenNetwork: workspaceMounts.networkOpenFor,
   });
   const sandboxRuntime = composeSandbox({
     sandbox: config.executionSandbox,

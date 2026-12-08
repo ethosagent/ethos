@@ -21,6 +21,7 @@ import {
   type MissionStateMachine,
   resolveMissionCodingAgent,
   type UndoPorts,
+  workspaceNetworkOf,
 } from '@ethosagent/mission-runner';
 import {
   createDeployUndoPort,
@@ -338,6 +339,8 @@ export interface MissionActRuntime {
   workspaceFolderOf(
     missionId: string,
   ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
+  /** The mission's current `workspace.network` (`'open'` when the charter says nothing); throws when no charter loads (G-MSN-WSNET). */
+  workspaceNetworkOf(missionId: string): Promise<'none' | 'open'>;
   /**
    * Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item
    * resolves, or the goal's own origin is not `mission:<that item's mission>`.
@@ -458,6 +461,12 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     const folder = charter?.workspace?.folder;
     return folder === undefined ? undefined : { folder, gitRemote: charter?.grant.git?.remote };
   };
+  // The mission's CURRENT charter, read at each box creation (G-MSN-WSNET); a charter that cannot be read throws.
+  const workspaceNetworkOfMission = async (missionId: string) => {
+    const charter = await d.built().charters.load(missionId);
+    if (charter === null) throw new Error(`no charter for mission ${missionId}`);
+    return workspaceNetworkOf(charter);
+  };
   const noAgents: CodingAgentRegistry = { has: () => false };
   const codingAgents = d.codingAgents ?? noAgents;
   return {
@@ -494,6 +503,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     providerOf,
     gitRemoteOf,
     workspaceFolderOf,
+    workspaceNetworkOf: workspaceNetworkOfMission,
     runnerFor: async (goalId) => {
       const { view, charters } = d.built();
       const item = view.findBacklogByGoalId(goalId);

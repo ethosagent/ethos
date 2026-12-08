@@ -315,6 +315,12 @@ export function boxEgressBlockedOf(d: {
   personalityIdOf(missionId: string): Promise<string | undefined>;
   personalities: { get(id: string): PersonalityConfig | undefined };
   ceiling?: readonly string[];
+  /**
+   * G-MSN-WSNET: whether the mission's docker box runs on the owner-open network (`workspace.network`, open by
+   * default). True on a docker box means the box is NOT blocked, whatever the personality policy says. A throw
+   * is `true` (blocked). Pinned by mission-docker-host-egress.test.ts.
+   */
+  ownerOpenOf?: (missionId: string) => Promise<boolean>;
 }): (missionId: string) => Promise<boolean> {
   return async (missionId) => {
     try {
@@ -322,6 +328,9 @@ export function boxEgressBlockedOf(d: {
         d.boxes.managerFor(missionId),
         d.personalityIdOf(missionId),
       ]);
+      if (manager !== null && manager.capabilities.provider === 'docker') {
+        if ((await d.ownerOpenOf?.(missionId)) === true) return false;
+      }
       const personality = id === undefined ? undefined : d.personalities.get(id);
       if (manager === null || personality === undefined) return true;
       return (

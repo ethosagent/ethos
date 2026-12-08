@@ -185,9 +185,17 @@ export interface MissionWorkspaceLookup {
   workspaceFolderOf(
     missionId: string,
   ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
+  /** The mission's CURRENT `workspace.network`; `undefined` when the charter does not say (reads as `open`). */
+  workspaceNetworkOf(missionId: string): Promise<'none' | 'open' | undefined>;
 }
 
 export interface MissionWorkspaceMounts {
+  /**
+   * `DockerBoxDeps.ownerOpenNetwork` (G-MSN-WSNET, ADR 0017): true only for a goal box of a mission whose charter
+   * reads `open` (absent is open) at this moment. False for every other key (chat turns, jobs, goals of no
+   * mission, other providers never ask), before `bind`, and when the charter cannot be read.
+   */
+  networkOpenFor(spec: { workspaceKey: string }): Promise<boolean>;
   /** `DockerBoxDeps.workspaceMount`: vets and claims at box creation; throws on a refusal. */
   mountFor(
     spec: { workspaceKey: string },
@@ -224,6 +232,15 @@ export function createMissionWorkspaceMounts(d: FolderEnvDeps): MissionWorkspace
       );
       if (!r.ok) throw new Error(`${r.code}: ${r.message}. Fix: ${r.fix}`);
       return { hostPath: r.path };
+    },
+    networkOpenFor: async (spec) => {
+      const mission = lookup?.missionOfGoalKey(spec.workspaceKey) ?? null;
+      if (lookup === undefined || mission === null) return false;
+      try {
+        return (await lookup.workspaceNetworkOf(mission.missionId)) !== 'none';
+      } catch {
+        return false;
+      }
     },
   };
 }

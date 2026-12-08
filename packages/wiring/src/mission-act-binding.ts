@@ -80,6 +80,8 @@ export interface MissionActBinding {
    * (`createMaterializer`); `null` for a goal that is not a mission goal. Never throws.
    */
   materialize(goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null>;
+  /** The mission's current `workspace.network` (G-MSN-WSNET); throws before `bind` or when no charter loads. */
+  workspaceNetworkOf(missionId: string): Promise<'none' | 'open'>;
   /** `contained(personalityId, 'goal:<id>')`: false before `bind`. */
   containedGoal(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
   /**
@@ -407,6 +409,10 @@ export function createMissionActBinding(deps: {
     gitExec,
     bundleOf,
     materialize,
+    workspaceNetworkOf: async (missionId) => {
+      if (act === undefined) throw new Error('mission_act_unbound: the mission runtime is not up yet');
+      return act.workspaceNetworkOf(missionId);
+    },
     containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}`),
     httpFetchFor: (goal) => {
       if (!isMissionOrigin(goal.origin)) return null;
@@ -422,6 +428,7 @@ export function createMissionActBinding(deps: {
       deps.workspaceMounts?.bind({
         missionOfGoalKey: (key) => runtime.missionOfGoalKey(key),
         workspaceFolderOf: (missionId) => runtime.workspaceFolderOf(missionId),
+        workspaceNetworkOf: (missionId) => runtime.workspaceNetworkOf(missionId),
       });
       jobs = backgroundJobs;
       contained = containedIn ?? (() => false);

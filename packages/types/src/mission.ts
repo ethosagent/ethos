@@ -194,7 +194,13 @@ export interface MissionCharter {
   north_star?: { metric: string; target: number };
   level: MissionLevel;
   mode: MissionMode;
-  workspace?: { provider?: string; coding_agent?: string; folder?: string };
+  workspace?: {
+    provider?: string;
+    coding_agent?: string;
+    folder?: string;
+    /** The docker box's network (G-MSN-WSNET, ADR 0017); absent reads as `open`. */
+    network?: 'none' | 'open';
+  };
   versions: MissionCharterVersion[];
   initiatives?: string[];
   grant: MissionGrant;

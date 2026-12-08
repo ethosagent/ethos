@@ -96,3 +96,36 @@ describe('bindLocalDeployPorts: workspaceOf carries the box egress', () => {
     expect(await ws(bind(throwing))).toMatchObject({ egressBlocked: true });
   });
 });
+
+describe('boxEgressBlockedOf: an owner-open mission box (G-MSN-WSNET)', () => {
+  const ownerOpen = (o: { open: boolean | 'throws'; provider?: string; pid?: string | undefined }) =>
+    boxEgressBlockedOf({
+      boxes: {
+        managerFor: async () =>
+          ({ capabilities: { provider: o.provider ?? 'docker', egress: 'onoff' } }) as never,
+      },
+      personalityIdOf: async () => ('pid' in o ? o.pid : 'p1'),
+      personalities: personality(undefined),
+      ownerOpenOf: async () => {
+        if (o.open === 'throws') throw new Error('charter store gone');
+        return o.open;
+      },
+    })('m1');
+
+  it('reports an open box (not blocked) whatever the personality policy says', async () => {
+    expect(await ownerOpen({ open: true })).toBe(false);
+    expect(await ownerOpen({ open: true, pid: undefined })).toBe(false);
+  });
+
+  it('a mission that opted out (none) keeps the personality plan: blocked', async () => {
+    expect(await ownerOpen({ open: false })).toBe(true);
+  });
+
+  it('only a docker box can be opened: another provider stays on the plan', async () => {
+    expect(await ownerOpen({ open: true, provider: 'e2b' })).toBe(true);
+  });
+
+  it('fails closed when the charter cannot be read', async () => {
+    expect(await ownerOpen({ open: 'throws' })).toBe(true);
+  });
+});
