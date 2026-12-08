@@ -68,6 +68,15 @@ describe('createLandCaller', () => {
     expect(await ci.call('m1', 'g1', 'git_merge', ARGS)).toEqual({
       ok: false,
       code: 'ci_not_green',
+      detail: 'pending',
+    });
+    const red = rig({
+      result: { ok: false, code: 'execution_failed', error: 'ci_not_green: CI is red for abc' },
+    });
+    expect(await red.call('m1', 'g1', 'git_merge', ARGS)).toEqual({
+      ok: false,
+      code: 'ci_not_green',
+      detail: 'red',
     });
     const plain = rig({
       result: { ok: false, code: 'execution_failed', error: 'Remote Unreadable!' },

@@ -201,10 +201,10 @@ export class MissionVersions {
     if (current === undefined || !lockable(current)) return {};
     if (current === versions[0]) {
       // v0: the owner's activation sha signs it. A row that moved since (a charter saved after
-      // activation) is not signed, so it takes the question path like any other version.
+      // activation) is not signed, so it takes the question path like any other version: standard
+      // asks, YOLO decides itself. Never a silent stall (`version-v0-activation.test.ts`).
       const signed = this.#activation(mission, charter, current);
-      if (signed === 'spec_changed') return {};
-      if (signed !== null) {
+      if (signed !== null && signed !== 'spec_changed') {
         const yolo = yoloActive(mission.mode, await this.#deps.constitution());
         const result = await this.#finish(mission, current, {
           by: 'activation',

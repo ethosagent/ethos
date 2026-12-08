@@ -64,7 +64,7 @@ describe('v0 locks on the activation sha', () => {
     expect(w.questions.open('m1')).toHaveLength(1);
   });
 
-  it('a done_when changed under the activation sha is refused and asks nothing', async () => {
+  it('a done_when changed under the activation sha is not signed: standard asks, never a silent stall (review 3, L1)', async () => {
     const w = world('standard', { versions: [{ id: 'v0', done_when: 'something else' }] });
     w.h.store.insertVersion({
       missionId: 'm1',
@@ -73,9 +73,22 @@ describe('v0 locks on the activation sha', () => {
       title: 'v0',
       doneWhenMd: 'works',
     });
-    expect(await w.versions.advance(w.h.mission(), w.c)).toEqual({});
+    expect(await w.versions.advance(w.h.mission(), w.c)).toEqual({ asked: 'v0' });
     expect(lockedEvent(w)).toBeUndefined();
-    expect(w.questions.open('m1')).toEqual([]);
+    expect(w.questions.open('m1')).toHaveLength(1);
     expect(w.h.store.getVersion('m1', 'v0')?.state).toBe('draft');
+  });
+
+  it('a done_when changed under the activation sha: YOLO decides it itself, by auto, not by the activation', async () => {
+    const w = world('yolo', { versions: [{ id: 'v0', done_when: 'something else' }] });
+    w.h.store.insertVersion({
+      missionId: 'm1',
+      versionId: 'v0',
+      ordinal: 0,
+      title: 'v0',
+      doneWhenMd: 'works',
+    });
+    expect(await w.versions.advance(w.h.mission(), w.c)).toEqual({ locked: 'v0' });
+    expect(w.h.store.getVersion('m1', 'v0')).toMatchObject({ scopeDecidedBy: 'auto' });
   });
 });

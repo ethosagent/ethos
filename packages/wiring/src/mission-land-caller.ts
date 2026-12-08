@@ -57,6 +57,10 @@ export function createLandCaller(deps: LandCallerDeps): LandPort['call'] {
       emit: () => {},
       resultBudgetChars: 4_000,
     });
-    return result.ok ? { ok: true } : { ok: false, code: codeOf(result.error, result.code) };
+    if (result.ok) return { ok: true };
+    const code = codeOf(result.error, result.code);
+    // `git_merge` words its refusal "ci_not_green: CI is <state> for <sha>" (merge.ts): the state tells red from waiting.
+    const ci = code === 'ci_not_green' ? /CI is ([a-z]+)/.exec(result.error)?.[1] : undefined;
+    return { ok: false, code, ...(ci !== undefined ? { detail: ci } : {}) };
   };
 }

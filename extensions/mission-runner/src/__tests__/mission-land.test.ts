@@ -26,7 +26,7 @@ function rig(
     landed?: string[];
     branch?: string | undefined;
     remote?: string | undefined;
-    calls?: Record<string, { ok: true } | { ok: false; code: string; message?: string }>;
+    calls?: Record<string, { ok: true } | { ok: false; code: string; detail?: string }>;
     goals?: Record<string, { verificationLevel: string; verifiedSha: string | null }>;
   } = {},
 ) {
@@ -122,14 +122,46 @@ describe('MissionLander.landVerified', () => {
     });
   });
 
-  it('a merge refused for CI that is not green writes nothing and is retried', async () => {
+  it.each(['pending', 'none', undefined])(
+    'a merge refused while CI is %s writes nothing, is not a failure, and is retried',
+    async (detail) => {
+      const r = rig([done('p1', 'g1')], {
+        calls: {
+          git_merge: { ok: false, code: 'ci_not_green', ...(detail ? { detail } : {}) },
+        },
+      });
+      expect(await r.land()).toEqual({ ciNotGreen: false });
+      await r.land();
+      expect(r.events).toEqual([]);
+      expect(r.log.filter((l) => l.startsWith('git_merge'))).toHaveLength(2);
+    },
+  );
+
+  it('a merge refused because CI is red writes one land_blocked fyi and counts as a CI failure (review 3, L1)', async () => {
     const r = rig([done('p1', 'g1')], {
-      calls: { git_merge: { ok: false, code: 'ci_not_green' } },
+      calls: { git_merge: { ok: false, code: 'ci_not_green', detail: 'red' } },
+    });
+    expect(await r.land()).toEqual({ ciNotGreen: true });
+    expect(await r.land()).toEqual({ ciNotGreen: true });
+    expect(r.events.filter((e) => e.kind === 'fyi')).toHaveLength(1);
+    expect(r.events[0]?.payload).toMatchObject({ code: 'land_blocked', reason_code: 'ci_red' });
+  });
+
+  it('stops at the first done item that has not landed, so a later item never merges ahead of it (review 3, L2)', async () => {
+    const r = rig([done('p1', 'g1', 1), done('p2', 'g2', 2)], {
+      goals: {
+        g1: { verificationLevel: 'unverified', verifiedSha: null },
+        g2: { verificationLevel: 'verified', verifiedSha: SHA_B },
+      },
     });
     await r.land();
+    expect(r.log).toEqual([]);
+  });
+
+  it('an earlier item already on the default branch does not hold a later one back', async () => {
+    const r = rig([done('p1', 'g1', 1), done('p2', 'g2', 2)], { landed: [SHA_A] });
     await r.land();
-    expect(r.events).toEqual([]);
-    expect(r.log.filter((l) => l.startsWith('git_merge'))).toHaveLength(2);
+    expect(r.log.map((l) => l.split(':')[1])).toEqual(['g2', 'g2']);
   });
 
   it('no granted remote or no branch for the commit is a block event, not a call', async () => {

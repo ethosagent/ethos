@@ -11,14 +11,15 @@ export interface LandPort {
   branchOf(missionId: string, goalId: string, sha: string): Promise<string | undefined>;
   /**
    * Runs `git_push` or `git_merge` for the goal's session through the grant gate and the tool
-   * itself. A refusal or a failure is `{ ok: false, code }`; nothing here retries.
+   * itself. A refusal or a failure is `{ ok: false, code }`; nothing here retries. For `ci_not_green`
+   * `detail` is what CI said (`red`, `pending`, `none`); absent counts as waiting.
    */
   call(
     missionId: string,
     goalId: string,
     tool: 'git_push' | 'git_merge',
     args: { remote: string; branch: string },
-  ): Promise<{ ok: true } | { ok: false; code: string }>;
+  ): Promise<{ ok: true } | { ok: false; code: string; detail?: string }>;
 }
 
 export interface MissionLanderDeps {
@@ -36,10 +37,12 @@ export interface MissionLanderDeps {
  * goal is verified at exactly that commit and CI is green (`merge.ts`), and the grant gate runs
  * first on both calls. One goal per tick, so a later item never merges ahead of an earlier one.
  *
- * A refusal other than `ci_not_green` writes ONE `fyi` per goal and code (`hasEvent` on the refId),
- * so a stuck merge is visible without a card every tick. `ci_not_green` writes nothing: it is the
- * normal wait for the check to turn green, and the next tick asks again. Enforcers of "only
- * verified commits land": `MissionLander` (selection) and the `git_merge` gates (refusal); pinned by
+ * A refusal other than a waiting `ci_not_green` writes ONE `fyi` per goal and code (`hasEvent` on the
+ * refId), so a stuck merge is visible without a card every tick. `ci_not_green` while CI is pending
+ * or absent writes nothing: it is the normal wait, and the next tick asks again. While CI is red it
+ * writes the `fyi` (code `ci_red`) and `ciNotGreen` is true, which `BlockedTracker` counts.
+ * Enforcers of "only verified commits land": `MissionLander` (selection, and it stops at the first
+ * done item that has not landed) and the `git_merge` gates (refusal); pinned by
  * `mission-land.test.ts` and, end to end, `mission-think-act-e2e.test.ts`.
  */
 export class MissionLander {
@@ -66,7 +69,11 @@ export class MissionLander {
     for (const item of items) {
       const goalId = item.goalId;
       const goal = goalId === null ? null : goals.get(goalId);
-      if (goalId === null || goal?.verificationLevel !== 'verified' || !goal.verifiedSha) continue;
+      // A done item that is not verified has not landed either: stop here, so a later item never
+      // merges ahead of it (`mission-land.test.ts`, "stops at the first done item that has not landed").
+      if (goalId === null || goal?.verificationLevel !== 'verified' || !goal.verifiedSha) {
+        return false;
+      }
       if (remote === undefined) {
         this.#block(mission.id, item, goalId, 'no_git_grant');
         return false;
@@ -84,10 +91,16 @@ export class MissionLander {
         return false;
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
-      if (!merged.ok && merged.code !== 'ci_not_green') {
+      if (merged.ok) return false;
+      if (merged.code !== 'ci_not_green') {
         this.#block(mission.id, item, goalId, merged.code);
+        return false;
       }
-      return !merged.ok && merged.code === 'ci_not_green';
+      // Pending or no CI yet is the normal wait: quiet, asked again next tick. Red is a failure the
+      // owner can act on: one `fyi`, and it counts toward `ci_not_green_repeated`.
+      if (merged.detail !== 'red') return false;
+      this.#block(mission.id, item, goalId, 'ci_red');
+      return true;
     }
     return false;
   }
