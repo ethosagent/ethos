@@ -155,6 +155,11 @@ export const HOST_FS_TOOLS = [
  * nothing here limits what they send.
  */
 export const STATIC_TOOL_META: MissionToolMetaTable = table({
+  // The goal-internal tools a goal turn is told to call on its OWN goal (goal-runner prompts.ts) are
+  // `none`: `goal_propose_checks` takes no goal id and derives it from the planning session key
+  // (tools-goals `goalIdFromPlanSession`, pinned by propose-checks.test.ts), so it can only draft for
+  // the calling turn's goal; `goal_complete` only signals the runner. `goal_create` stays `shared_state`.
+  // Pinned by packages/wiring/src/__tests__/mission-tool-census.test.ts.
   ...none(`
     run_code
     todo_add todo_clear todo_list todo_set todo_update
@@ -168,6 +173,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
     youtube_search youtube_comments gsc_queries gsc_sites
     render_html
     watcher_list task_status task_logs task_result goal_status kanban_list kanban_show
+    goal_propose_checks goal_complete
     dashboard_list_panels dashboard_export initiative_get initiative_list initiative_search
     initiative_brief world_query world_neighbours world_history
   `),
@@ -221,7 +227,7 @@ export const STATIC_TOOL_META: MissionToolMetaTable = table({
   ),
   ...refused(
     'shared_state',
-    `team_memory_write goal_create goal_complete kanban_archive kanban_assign kanban_block
+    `team_memory_write goal_create kanban_archive kanban_assign kanban_block
      kanban_comment kanban_complete kanban_create kanban_create_goal kanban_create_swarm
      kanban_decompose kanban_heartbeat kanban_link kanban_unblock kanban_update_status
      dashboard_add_panel dashboard_create dashboard_import dashboard_save dashboard_set_params

@@ -70,6 +70,22 @@ function ctx(sessionKey: string): ToolContext {
   return { sessionKey, personalityId: 'eng' } as unknown as ToolContext;
 }
 
+describe('goal_propose_checks scope', () => {
+  it('writes only for the calling session goal; a goalId argument for another goal is ignored', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute({ ...GOOD, goalId: 'g2', goal_id: 'g2' }, ctx('goal:g1:plan'));
+    expect(res.ok).toBe(true);
+    expect(drafts.map((d) => d.goalId)).toEqual(['g1']);
+  });
+
+  it('refuses a session that is not a planning session of a goal', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(GOOD, ctx('goal:g2:attempt-1'));
+    expect(res.ok).toBe(false);
+    expect(drafts).toEqual([]);
+  });
+});
+
 describe('goalIdFromPlanSession', () => {
   it('extracts the goal id from a planning session key only', () => {
     expect(goalIdFromPlanSession('goal:g1:plan')).toBe('g1');

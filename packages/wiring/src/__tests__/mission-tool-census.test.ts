@@ -72,7 +72,14 @@ function buildHostWired(dataDir: string): { tools: Tool[]; close: () => void } {
   const ledger = inert as InitiativeLedgerPort;
   const tools: Tool[] = [
     ...createWatcherTools(inert),
-    ...createGoalTools(goalStore),
+    // With `proposeChecks` deps the goal-internal `goal_propose_checks` is registered too (it is only
+    // offered when goal verification is wired); the census must see it or it stays unclassified.
+    ...createGoalTools(goalStore, undefined, undefined, {
+      verification: inert,
+      goals: goalStore,
+      mode: () => 'optional',
+      configuredDrivers: new Set<string>(),
+    }),
     ...createKanbanTools({ store: kanbanStore }),
     ...createCronTool(inert),
     ...createTeamMemoryTools(memory),
@@ -216,6 +223,18 @@ describe('mission tool census (Task 2.1)', () => {
     const names = [...tools.keys()].filter((n) => n.startsWith('process_'));
     expect(names.length).toBeGreaterThan(0);
     for (const n of names) expect(META[n], n).toEqual({ effect: 'refuse', code: 'host_process' });
+  });
+
+  // The tools a goal turn is told to call on its OWN goal (goal-runner prompts.ts): they take no goal
+  // id (`goal_propose_checks` derives it from the plan session key, tools-goals goalIdFromPlanSession;
+  // `goal_complete` only signals the runner), so a mission goal may call them. `goal_create` makes a
+  // new goal and stays refused.
+  it('the goal-internal tools a goal turn calls are `none`; goal_create stays refused', () => {
+    for (const name of ['goal_propose_checks', 'goal_complete', 'goal_status']) {
+      expect(tools.has(name), name).toBe(true);
+      expect(META[name]?.effect, name).toBe('none');
+    }
+    expect(META.goal_create).toEqual({ effect: 'refuse', code: 'shared_state' });
   });
 
   it('apply_remedy and outbound tools are refused, never classed', () => {
