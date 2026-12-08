@@ -105,6 +105,56 @@ describe('createWebApprovalHook', () => {
     });
   });
 
+  // A goal or mission turn has no person watching its session, so a modal there
+  // would park the turn until the approval timeout. Enforcer: the `sessionKeyOf`
+  // branch of `createWebApprovalHook`.
+  describe('unattended goal and mission sessions', () => {
+    const refusal = (reason: string) =>
+      `refused: this command needs a person's approval (${reason}) and no one is watching this goal. ` +
+      'Rewrite it without $(…) or backticks, or write files with the file-write tool.';
+
+    function hookFor(key: string) {
+      return createWebApprovalHook({
+        approvals,
+        isDangerous: async () => 'terminal requires explicit approval (command substitution)',
+        isHardline: () => false,
+        sessionKeyOf: async () => key,
+      });
+    }
+
+    it.each(['goal:g1:attempt-1', 'goal:g1:plan', 'mission:m1:report:r1:a1'])(
+      '%s is refused at once and requestApproval is never called',
+      async (key) => {
+        let asked = false;
+        approvals.onPending(() => {
+          asked = true;
+        });
+        const result = await hookFor(key)(payload());
+        expect(asked).toBe(false);
+        expect(approvals.pendingCount()).toBe(0);
+        expect(result).toEqual({
+          error: refusal('terminal requires explicit approval (command substitution)'),
+        });
+      },
+    );
+
+    it('a chat session still requests approval', async () => {
+      let approvalId = '';
+      approvals.onPending((_, req) => {
+        approvalId = req.approvalId;
+      });
+      const hookPromise = hookFor('web:chat-1')(payload());
+      await tickUntil(() => approvalId !== '');
+      await approvals.approve(approvalId, 'once', 'tab-A');
+      expect(await hookPromise).toBeNull();
+    });
+
+    it('createWebApi gives the hook the session store lookup', async () => {
+      const src = await readFile(join(import.meta.dirname, '..', '..', 'index.ts'), 'utf-8');
+      expect(src).toMatch(/createWebApprovalHook\(\{[\s\S]*?sessionKeyOf:/);
+    });
+  });
+
   it('createWebApi passes the allowlist check to the hook it registers', async () => {
     const src = await readFile(join(import.meta.dirname, '..', '..', 'index.ts'), 'utf-8');
     expect(src).toMatch(

@@ -1,6 +1,6 @@
 import { formatApprovalDenial } from '@ethosagent/surface-kit';
 import type { BeforeToolCallPayload, BeforeToolCallResult } from '@ethosagent/types';
-import { ALWAYS_HUMAN_TOOLS } from '@ethosagent/wiring';
+import { ALWAYS_HUMAN_TOOLS, isMissionSessionKey } from '@ethosagent/wiring';
 import type { ApprovalsService } from './approvals.service';
 
 // `before_tool_call` hook handler used by the web profile. Replaces the
@@ -45,6 +45,19 @@ export interface CreateApprovalHookOptions {
    * asked to approve a command they cannot read. Pinned by `__tests__/services/approval-hook.test.ts`.
    */
   describeFix?: (id: string) => { summary: string; command: string } | null;
+  /**
+   * The session key for a session id (`createWebApi` reads it from the session store). A goal
+   * (`goal:<id>:…`) or mission (`mission:…`) session has no one watching its SSE stream, so a
+   * flagged call there is refused at once instead of parking the turn on a modal until the
+   * approval timeout. Absent → every session is asked. Pinned by
+   * `__tests__/services/approval-hook.test.ts` ('unattended goal and mission sessions').
+   */
+  sessionKeyOf?: (sessionId: string) => Promise<string | undefined>;
+}
+
+/** True for a session no human watches: a native goal turn or a mission-owned turn. */
+function isUnattendedSessionKey(key: string | undefined): boolean {
+  return key !== undefined && (key.startsWith('goal:') || isMissionSessionKey(key));
 }
 
 export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
@@ -54,6 +67,17 @@ export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
 
     const refused = opts.refusedAnyway?.(payload);
     if (refused) return { error: refused };
+
+    // Never park a goal/mission turn on a modal nobody sees. A normal tool_result error, so the
+    // model can rewrite the call. Wording follows the gateway's unattended gate
+    // (`wireUnattendedApprovalGate`, apps/ethos/src/unattended-approval-gate.ts).
+    if (isUnattendedSessionKey(await opts.sessionKeyOf?.(payload.sessionId))) {
+      return {
+        error:
+          `refused: this command needs a person's approval (${reason}) and no one is watching this goal. ` +
+          'Rewrite it without $(…) or backticks, or write files with the file-write tool.',
+      };
+    }
 
     // `apply_remedy`: the modal shows what runs, read from config by id. The id is the only arg.
     let fix: { summary: string; command: string } | undefined;

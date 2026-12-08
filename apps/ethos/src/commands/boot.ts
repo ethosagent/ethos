@@ -585,7 +585,11 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
   // loop, and `buildServeWebApi` registers the web approval hook on it, so a
   // flagged call posts a modal card a human can answer (denied at the approval
   // timeout) — the same shape as `ethos serve`. The unattended gate would
-  // refuse every flagged web-chat call too. Boot runs no dreams and no SIP.
+  // refuse every flagged web-chat call too. Goal (`goal:<id>:…`) and mission
+  // (`mission:…`) turns are the exception: no one watches their session, so the
+  // web hook refuses a flagged call there at once rather than waiting for the
+  // timeout (`sessionKeyOf` in `createWebApprovalHook`,
+  // apps/web-api/src/services/approval-hook.ts; pinned by its test). Boot runs no dreams and no SIP.
   // That web hook's predicate (`buildServeDangerPredicate`, ./serve) never
   // takes the D12 opt-in, so with no bot configured the idle gateway bot's
   // channel turns (remote senders) on this loop cannot be auto-approved by

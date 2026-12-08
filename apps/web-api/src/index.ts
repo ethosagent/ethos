@@ -1992,6 +1992,8 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
         refusedAnyway: notPermittedRefusal(loop),
         // `apply_remedy`'s modal text, from the same config the fixer runs from.
         describeFix: (id) => describeRemedyFix?.(id) ?? null,
+        // Goal and mission sessions are refused, not asked: no one watches their SSE stream.
+        sessionKeyOf: async (id) => (await opts.sessionStore.getSession(id))?.key,
       }),
     );
     loopReleases.push('web approval hook', off);
