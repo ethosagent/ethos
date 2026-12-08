@@ -12,7 +12,7 @@ import type { MissionStoreNoUpdate } from '@ethosagent/types';
 import type { ActParts } from './compose-missions-act';
 import type { QuestionPartsDeps } from './compose-missions-questions';
 import type { ComposeMissionsDeps } from './compose-missions-types';
-import { onDefaultBranch } from './mission-default-branch';
+import { branchTipOf, onDefaultBranch } from './mission-default-branch';
 import { planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionThinkTurn } from './mission-think-turn';
 import { tickLockState } from './mission-tick-lock';
@@ -109,6 +109,8 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
           port: {
             remoteOf,
             onDefault: (missionId, remote, sha) => onDefaultBranch(gitExec, missionId, remote, sha),
+            branchTip: (missionId, remote, branch) =>
+              branchTipOf(gitExec, missionId, remote, branch),
             call: landTool,
             yoloOf,
           },

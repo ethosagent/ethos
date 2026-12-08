@@ -30,6 +30,8 @@ function rig(
       string,
       { verificationLevel: string; verifiedSha: string | null; status?: string }
     >;
+    /** Present: the port answers `branchTip` from it (branch name to the sha it points at; absent branch: ''). */
+    tips?: Record<string, string>;
     /** Present: the port answers `yoloOf` with it; absent: the port cannot tell. */
     yolo?: boolean;
   } = {},
@@ -43,6 +45,9 @@ function rig(
       log.push(`${tool}:${goalId}:${JSON.stringify(args)}`);
       return o.calls?.[tool] ?? { ok: true };
     },
+    ...(o.tips === undefined
+      ? {}
+      : { branchTip: async (_m: string, _r: string, branch: string) => o.tips?.[branch] ?? '' }),
     ...(o.yolo === undefined ? {} : { yoloOf: async () => o.yolo as boolean }),
   };
   const lander = new MissionLander({
@@ -84,6 +89,50 @@ describe('MissionLander.landVerified', () => {
     await r.land();
     const args = `{"remote":"/srv/app.git","branch":"mission/g1","sha":"${SHA_A}"}`;
     expect(r.log).toEqual([`git_push:g1:${args}`, `git_merge:g1:${args}`]);
+  });
+
+  // Review finding 3: the coder may push `mission/<goalId>` itself mid-work, at a commit that is not the checked
+  // one, and `git_push` would refuse `branch_exists` every tick for ever. Enforcer: `MissionLander.#land`
+  // (`branchTip`); `git_merge` keeps its own `verified_sha_mismatch` refusal.
+  describe('a mission/<goalId> branch that already exists on the remote', () => {
+    const alt = `mission/g1-${SHA_A.slice(0, 12)}`;
+    const args = (branch: string) =>
+      `{"remote":"/srv/app.git","branch":"${branch}","sha":"${SHA_A}"}`;
+
+    it('at the checked sha is already pushed: only the merge runs', async () => {
+      const r = rig([done('p1', 'g1')], { tips: { 'mission/g1': SHA_A } });
+      await r.land();
+      expect(r.log).toEqual([`git_merge:g1:${args('mission/g1')}`]);
+    });
+
+    it('at another sha: the checked commit is pushed as mission/<goalId>-<12 of sha> and that branch is merged', async () => {
+      const r = rig([done('p1', 'g1')], { tips: { 'mission/g1': SHA_B } });
+      await r.land();
+      expect(r.log).toEqual([`git_push:g1:${args(alt)}`, `git_merge:g1:${args(alt)}`]);
+    });
+
+    it('whose suffixed twin already holds the checked sha: only the merge of the twin runs', async () => {
+      const r = rig([done('p1', 'g1')], { tips: { 'mission/g1': SHA_B, [alt]: SHA_A } });
+      await r.land();
+      expect(r.log).toEqual([`git_merge:g1:${args(alt)}`]);
+    });
+
+    it('with both names taken by other commits is a land stall with the fix, shown every tick', async () => {
+      const r = rig([done('p1', 'g1')], { tips: { 'mission/g1': SHA_B, [alt]: SHA_B } });
+      const out = await r.land();
+      expect(r.log).toEqual([]);
+      expect(out.blocked).toEqual({ goalId: 'g1', code: 'branch_exists' });
+      expect(r.events[0]).toMatchObject({ refId: 'land:g1:branch_exists' });
+      expect(String(r.events[0]?.payload.reason)).toContain('delete the branch `mission/g1`');
+    });
+
+    it('a push that still answers branch_exists (a race) is the same stall, not a silent failure', async () => {
+      const r = rig([done('p1', 'g1')], {
+        calls: { git_push: { ok: false, code: 'branch_exists' } },
+      });
+      const out = await r.land();
+      expect(out.blocked).toEqual({ goalId: 'g1', code: 'branch_exists' });
+    });
   });
 
   it('does nothing below level 2', async () => {

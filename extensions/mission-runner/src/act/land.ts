@@ -12,6 +12,11 @@ export interface LandPort {
   /** True when `sha` is an ancestor of the remote's default branch (`onDefaultBranch`). */
   onDefault(missionId: string, remote: string, sha: string): Promise<boolean>;
   /**
+   * The commit the remote's `branch` points at, or '' when there is no such branch. Absent, the lander cannot tell
+   * and pushes `mission/<goalId>` as before. Lets it see a branch the coder pushed itself (`branch_exists`).
+   */
+  branchTip?(missionId: string, remote: string, branch: string): Promise<string>;
+  /**
    * True while YOLO is active for the mission (its mode AND the constitution's `missions.allowYolo`), read now.
    * Absent, the lander cannot tell and never says `yolo_off`.
    */
@@ -33,9 +38,15 @@ export interface LandPort {
 /**
  * Why a done item cannot land and only a person can end it. `needs_person_accept`: its goal is still in review.
  * `yolo_off`: the gate refused the mission's own accept because YOLO is off now. `no_checked_commit`: the goal
- * has no checked, verified commit at all.
+ * has no checked, verified commit at all. `branch_exists`: both names the checked commit could be pushed under
+ * (`mission/<goalId>` and its sha-suffixed twin) already hold other commits on the remote.
  */
-export const LAND_STALLS = ['needs_person_accept', 'yolo_off', 'no_checked_commit'] as const;
+export const LAND_STALLS = [
+  'needs_person_accept',
+  'yolo_off',
+  'no_checked_commit',
+  'branch_exists',
+] as const;
 export type LandStall = (typeof LAND_STALLS)[number];
 
 export interface LandResult {
@@ -121,14 +132,41 @@ export class MissionLander {
       }
       if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
       // The goal's branch is `mission/<goalId>` (the seed's `onGoalBranch`); the commit is the checked
-      // one. Neither is read from the box, so a goal whose box is gone still lands.
-      const args = { remote, branch: `mission/${goalId}`, sha: goal.verifiedSha };
-      const pushed = await port.call(mission.id, goalId, 'git_push', args);
-      if (!pushed.ok) {
-        if (!IN_PROGRESS.has(pushed.code)) {
-          this.#block(mission.id, item, goalId, pushed.code, out);
+      // one. Neither is read from the box, so a goal whose box is gone still lands. The coder may have pushed
+      // that name itself at another commit: then the checked commit goes to `mission/<goalId>-<12 of sha>`
+      // (and a name already at the checked commit needs no push at all).
+      const base = `mission/${goalId}`;
+      const names = [base, `${base}-${goal.verifiedSha.slice(0, 12)}`];
+      let branch = base;
+      let pushedAlready = false;
+      if (port.branchTip !== undefined) {
+        let free: string | undefined;
+        for (const name of names) {
+          const tip = await port.branchTip(mission.id, remote, name);
+          if (tip === goal.verifiedSha) {
+            branch = name;
+            pushedAlready = true;
+            break;
+          }
+          if (tip === '' && free === undefined) free = name;
         }
-        return false;
+        if (!pushedAlready) {
+          if (free === undefined) {
+            this.#block(mission.id, item, goalId, 'branch_exists', out);
+            return false;
+          }
+          branch = free;
+        }
+      }
+      const args = { remote, branch, sha: goal.verifiedSha };
+      if (!pushedAlready) {
+        const pushed = await port.call(mission.id, goalId, 'git_push', args);
+        if (!pushed.ok) {
+          if (!IN_PROGRESS.has(pushed.code)) {
+            this.#block(mission.id, item, goalId, pushed.code, out);
+          }
+          return false;
+        }
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
       if (merged.ok) return false;
@@ -199,6 +237,8 @@ export class MissionLander {
         return `The mission accepted the goal for "${title}" on its own while it was allowed to, but that permission is off now, so the merge was refused and the items after it wait: ${landStallFix(code, goalId)}`;
       case 'no_checked_commit':
         return `The goal for "${title}" ${level === 'human' ? 'was accepted without a checked commit' : 'finished without a checked, verified commit'}, so its work cannot be merged and the items after it wait: ${landStallFix(code, goalId)}`;
+      case 'branch_exists':
+        return `The goal for "${title}" finished, but the branch it must be pushed under already exists on the remote with other work, so its work cannot be merged and the items after it wait: ${landStallFix(code, goalId)}`;
       default:
         return undefined;
     }

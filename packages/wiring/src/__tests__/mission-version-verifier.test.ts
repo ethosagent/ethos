@@ -4,7 +4,7 @@
 
 import type { GitExec } from '@ethosagent/tools-missions';
 import { describe, expect, it } from 'vitest';
-import { onDefaultBranch } from '../mission-default-branch';
+import { branchTipOf, onDefaultBranch } from '../mission-default-branch';
 import { createVersionVerifier } from '../mission-version-verifier';
 
 const A = 'a'.repeat(40);
@@ -194,6 +194,31 @@ describe('createVersionVerifier', () => {
       const all = verifier(items.slice(1), { goals, landed: [B], landable: landable(true) });
       expect(await all.run()).toEqual({ passed: true, level: 'verified' });
     });
+  });
+});
+
+// `LandPort.branchTip` (the lander's check for a `mission/<goalId>` the coder pushed itself): the commit a remote
+// branch points at, '' when it is absent; one allow-listed `rev-parse --verify refs/heads/<b>^{commit}`.
+describe('branchTipOf', () => {
+  it('answers the sha, and an empty string for a missing branch or a branch name that could be an option', async () => {
+    const seen: string[][] = [];
+    const exec: GitExec = async (args) => {
+      seen.push([...args]);
+      return args.includes('refs/heads/mission/g1^{commit}')
+        ? { code: 0, stdout: `${A}\n`, stderr: '' }
+        : { code: 128, stdout: '', stderr: 'fatal' };
+    };
+    expect(await branchTipOf(exec, 'm1', '/r.git', 'mission/g1')).toBe(A);
+    expect(await branchTipOf(exec, 'm1', '/r.git', 'mission/g2')).toBe('');
+    expect(await branchTipOf(exec, 'm1', '/r.git', '--delete')).toBe('');
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toEqual([
+      '--git-dir',
+      '/r.git',
+      'rev-parse',
+      '--verify',
+      'refs/heads/mission/g1^{commit}',
+    ]);
   });
 });
 

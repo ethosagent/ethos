@@ -65,6 +65,8 @@ export function landStallFix(code: LandStall, goalId: string): string {
       return `accept it in the goal's review on the Goals page of the web app, or run \`ethos goals review ${goalId} accept\`.`;
     case 'yolo_off':
       return 'allow it again with `ethos missions settings set allowYolo true` (the mission must still be set to decide for itself) so its own accept counts again.';
+    case 'branch_exists':
+      return `delete the branch \`mission/${goalId}\` and the one named \`mission/${goalId}-<12 characters of the commit>\` from the granted repository (\`git branch -D <name>\` in it), or merge them by hand; the mission then lands the work on its own.`;
     case 'no_checked_commit':
       return `read what happened with \`ethos goals review ${goalId}\`; the mission cannot merge this work, so merge it by hand from the branch \`mission/${goalId}\`.`;
   }

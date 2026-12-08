@@ -27,3 +27,24 @@ export async function onDefaultBranch(
   if (tip.code !== 0 || !SHA.test(tipSha)) return false;
   return (await git('merge-base', '--is-ancestor', sha, tipSha)).code === 0;
 }
+
+/**
+ * The commit `branch` points at on the granted bare repo `remote`, or '' when it is absent, unreadable or not a
+ * plain branch name (one allow-listed `rev-parse --verify refs/heads/<branch>^{commit}`). `LandPort.branchTip`:
+ * the lander uses it to see a `mission/<goalId>` the coder pushed itself. Pinned by `mission-version-verifier.test.ts`.
+ */
+export async function branchTipOf(
+  exec: GitExec,
+  missionId: string,
+  remote: string,
+  branch: string,
+): Promise<string> {
+  if (!isPlainBranchName(branch)) return '';
+  const where = { cwd: remote, missionId, where: 'remote' } as const;
+  const tip = await exec(
+    ['--git-dir', remote, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`],
+    where,
+  );
+  const sha = tip.stdout.trim();
+  return tip.code === 0 && SHA.test(sha) ? sha : '';
+}
