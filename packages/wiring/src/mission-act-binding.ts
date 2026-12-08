@@ -301,6 +301,13 @@ export function createMissionActBinding(deps: {
         yield errorEvent(seeded.error, 'mission_seed_failed');
         return;
       }
+      // Files the default excludes kept out of the repo (`DEFAULT_EXCLUDES`): the owner sees them in the goal's output.
+      if (seeded.excluded !== undefined) {
+        yield {
+          type: 'text_delta',
+          text: `These files were kept out of the repo (secrets and dependency folders): ${seeded.excluded.join(', ')}\n`,
+        };
+      }
     }
     // ADR 0015 (G-MSN-EXEC): the ONE setter of `containedExec` (for an attempt and a plan alike).
     // `runnerFor` proved the goal's origin is mission:<id> and the runner is native; the box must

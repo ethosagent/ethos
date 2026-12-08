@@ -81,8 +81,30 @@ const FOLDER_HAS_CONTENT =
 // `$d` is the git dir (the mounted `GIT_DIR`, else `.git`): the mission's own scratch, never a folder file.
 const FOLDER_REFUSE = `rm -rf "\${d:?}"; exit ${FOLDER_DIVERGED_EXIT}`;
 const FOLDER_DIVERGED = `printf '%s\\n' "$s" | head -n ${MAX_DIVERGED_PATHS} | cut -c4-; ${FOLDER_REFUSE}`;
-const MOUNTED_INIT_HEAD =
-  'set -e; git init -q -b main; d=$(git rev-parse --absolute-git-dir); mkdir -p "$d/info"; printf \'%s\\n\' "$1" >> "$d/info/exclude"; ';
+/**
+ * Secrets and dependency trees the seed never commits: `git add -A` on the owner's folder would otherwise put a
+ * `.env` or a key in history that the first land pushes. Written with the marker to the git dir's `info/exclude`,
+ * which every git command of the mounted repo reads, so (a)'s `git add -A` and (b)/(c)'s `git status` agree. The
+ * files stay in the folder; `EXCLUDED_SCRIPT` lists the ones that exist so the owner sees them. Pinned by
+ * mission-seed.test.ts ("keeps .env, keys and node_modules out of the base commit").
+ */
+const DEFAULT_EXCLUDES = [
+  '.env',
+  '.env.*',
+  '*.pem',
+  '*.key',
+  'id_rsa*',
+  'id_ed25519*',
+  '.npmrc',
+  '.aws/',
+  '.ssh/',
+  'node_modules/',
+];
+const MOUNTED_INIT_HEAD = `set -e; git init -q -b main; d=$(git rev-parse --absolute-git-dir); mkdir -p "$d/info"; printf '%s\\n' "$1" ${DEFAULT_EXCLUDES.map((p) => `'${p}'`).join(' ')} >> "$d/info/exclude"; `;
+/** `$1` marker: the untracked paths the default excludes kept out of the repo (directories collapsed), at most 20. */
+const EXCLUDED_SCRIPT =
+  'd=$(git rev-parse --absolute-git-dir); git -c core.quotePath=false ls-files -o -i --exclude-from="$d/info/exclude" --directory | grep -vxF "$1" | head -n 20; true';
+const MAX_EXCLUDED_PATHS = 20;
 /** (a) The init only: a folder with files is never a refusal, `FOLDER_BASE_SCRIPT` commits it. */
 const MOUNTED_INIT_SCRIPT = MOUNTED_INIT_HEAD;
 /** (a) `$1` marker, `$2` the commit message: stage the folder (`.gitignore` applies) and commit it; exit 9 when nothing was staged. */
@@ -99,7 +121,9 @@ const MOUNTED_CLONE_SCRIPT =
   // empty output as "no change". Pinned by mission-seed.test.ts ("a failing `git status` ... refuses").
   `s=$(git status --porcelain --untracked-files=all) || { ${FOLDER_REFUSE}; }; ` +
   `if [ -n "$s" ]; then ${FOLDER_DIVERGED}; fi; ` +
-  'else git reset -q --hard FETCH_HEAD; fi';
+  // An empty-looking folder is populated with `checkout`, never `reset --hard`: it refuses to overwrite an untracked
+  // file that appeared after the emptiness check. Pinned by mission-seed.test.ts ("never overwrites an untracked file").
+  'else git checkout -q -b main FETCH_HEAD; fi';
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
 const README_SCRIPT = 'printf \'# %s\\n\\nCreated by an Ethos mission.\\n\' "$2" > "$1/README.md"';
@@ -166,7 +190,8 @@ export function createBundleTransfer(d: TransferDeps): GitBundleOf {
   };
 }
 
-export type SeedResult = { ok: true } | { ok: false; error: string };
+/** `excluded`: folder paths the default excludes (`DEFAULT_EXCLUDES`) kept out of the repo; absent when none exist. */
+export type SeedResult = { ok: true; excluded?: string[] } | { ok: false; error: string };
 
 /**
  * Makes `/workspace/repo` in the box `workspaceKey` a git repo for a native mission goal: a clone of
@@ -242,6 +267,21 @@ export async function seedGoalWorkspace(
   // branch" lands on `mission/<goalId>`, the branch the lander pushes (never `main`). Only a fresh seed gets one.
   const onGoalBranch = async (): Promise<boolean> =>
     (await box(['git', '-C', MISSION_REPO_DIR, 'checkout', '-q', '-b', goalBranch])).code === 0;
+  // A fresh seed's result: ok, with the folder files the default excludes kept out of the repo (mounted only;
+  // best effort, a failed listing is just no note), so the owner and the coder can see what was left alone.
+  const seeded = async (): Promise<SeedResult> => {
+    if (!mounted) return { ok: true };
+    const listed = await box(['sh', '-c', EXCLUDED_SCRIPT, 'sh', MISSION_MARKER], undefined, true);
+    const excluded =
+      listed.code === 0
+        ? listed.stdout
+            .split('\n')
+            .map((p) => p.trim())
+            .filter((p) => p !== '')
+            .slice(0, MAX_EXCLUDED_PATHS)
+        : [];
+    return excluded.length === 0 ? { ok: true } : { ok: true, excluded };
+  };
   // Seeded means the git dir AND this goal's branch exist (one box call): a git dir alone may be a half-made
   // seed. Pinned by mission-seed.test.ts ("a git dir without the goal branch is seeded, not skipped").
   const present = await box([
@@ -323,7 +363,7 @@ export async function seedGoalWorkspace(
       undefined,
       true,
     );
-    if (folder.code === 0) return (await onGoalBranch()) ? { ok: true } : undo('branch_failed');
+    if (folder.code === 0) return (await onGoalBranch()) ? seeded() : undo('branch_failed');
     if (folder.code !== NOTHING_STAGED_EXIT) return undo('initial_commit_failed');
     // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
     // (H2), and `captureBaseline` refuses an empty tree, so the first commit holds a README.md. The
@@ -342,7 +382,7 @@ export async function seedGoalWorkspace(
       `mission ${missionId}: start`,
     ]);
     if (born.code !== 0) return undo('initial_commit_failed');
-    return (await onGoalBranch()) ? { ok: true } : undo('branch_failed');
+    return (await onGoalBranch()) ? seeded() : undo('branch_failed');
   }
   if ((earlyBase === undefined && remote === undefined) || manager.capabilities.stdin !== true) {
     return failed('box_stdin');
@@ -393,12 +433,16 @@ export async function seedGoalWorkspace(
       ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
     });
     if (cloned.code === FOLDER_DIVERGED_EXIT) return diverged(cloned.stdout);
-    if (cloned.code !== 0) return failed('clone_failed');
+    if (cloned.code !== 0) {
+      // A mounted failure leaves only the git dir (outside the folder): remove it so a retry starts clean.
+      if (mounted) await abandon('clone');
+      return failed('clone_failed');
+    }
     if (!(await setIdentity())) {
       await abandon('clone');
       return failed('identity_failed');
     }
-    if (await onGoalBranch()) return { ok: true };
+    if (await onGoalBranch()) return seeded();
     await abandon('clone');
     return failed('branch_failed');
   } catch {
