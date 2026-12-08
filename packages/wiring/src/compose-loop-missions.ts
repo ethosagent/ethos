@@ -164,7 +164,7 @@ export function composeLoopMissions(
             {
               get: (id) => base.goalStore.get(id),
               latestDraft: (id) => base.goalStore.latestDraft?.(id) ?? null,
-              getEvents: (id) => base.goalStore.getEvents(id),
+              getEvents: (id) => base.goalStore.getEvents?.(id) ?? [],
             },
             host.act.goalReview,
           ),

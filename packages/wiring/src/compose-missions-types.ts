@@ -63,6 +63,8 @@ export interface ComposeMissionsDeps {
     get(id: string): Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha' | 'status'> | null;
     /** The verifier-first draft read (`GoalVerificationStore`); the YOLO checks approver needs it. */
     latestDraft?: GoalVerificationStore['latestDraft'];
+    /** A goal's events: the needs_review reason the YOLO approver reports (read-only). */
+    getEvents?: GoalStore['getEvents'];
   };
   /**
    * Runs `git_push` or `git_merge` for a goal's synthetic `goal:<id>:land` session through the grant
