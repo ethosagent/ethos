@@ -74,6 +74,8 @@ export function world(mode: 'standard' | 'yolo', opts: WorldOpts = {}) {
     cls: MissionActionClass,
     state: 'done' | 'failed',
     extra: Record<string, unknown> = {},
+    /** The outcome the ledger stores (`resultJson`): what a diagnosis of the failure reads. */
+    result?: Record<string, unknown>,
   ) => {
     n += 1;
     await ledger.run(
@@ -86,11 +88,11 @@ export function world(mode: 'standard' | 'yolo', opts: WorldOpts = {}) {
         idempotencyKey: `m1:b:${cls}:t${n}`,
         ...extra,
       }),
-      async () => ({ state }),
+      async () => ({ state, ...(result !== undefined ? { result } : {}) }),
     );
     return store.listActions('m1').at(-1);
   };
-  const failDeploy = () => act('deploy', 'failed');
+  const failDeploy = (result?: Record<string, unknown>) => act('deploy', 'failed', {}, result);
   const events = (kind: string) => store.listEvents('m1').filter((e) => e.kind === kind);
   const mission = () => store.getMission('m1') as Mission;
   return {

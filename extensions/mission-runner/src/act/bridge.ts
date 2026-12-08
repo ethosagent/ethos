@@ -24,6 +24,7 @@ import {
   scopeOpen,
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
+import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
 import { SEED_RETRY_MS } from './goal-ended';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
@@ -178,6 +179,7 @@ export interface ActBridgeDeps {
     | 'adoptByMission'
     | 'rejectByMission'
     | 'retryByMission'
+    | 'parkByMission'
     | 'claimBacklogForGoal'
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
@@ -185,6 +187,8 @@ export interface ActBridgeDeps {
     Partial<Pick<MissionStateMachine, 'skipByMission'>>;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
+  /** What a failed item's diagnosis reads and alerts through (plan D1, `retryFailedItems`). */
+  diagnose: DiagnoseDeps;
   /** Holds a goal's estimate before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`). */
   budget: Pick<MissionBudget, 'reserve' | 'release'>;
   /** Read per run, so turning `missions.allowYolo` off takes effect on the next one. */
@@ -310,9 +314,9 @@ export class ActBridge {
     await this.#adopt(mission, charter, yolo, out);
     // The planner's items of the current version (`plan-adopt.ts`), before any goal starts.
     out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
-    // A goal that failed gets two more runs under YOLO, before the goals start (standard: the owner retries);
-    // after them, or when the mission's review asked for it, the item is skipped (`retryFailedItems`).
-    if (yolo) retryFailedItems(this.#deps, mission);
+    // A failed item is diagnosed before anything retries it (plan D1); under YOLO the diagnosis decides (two more
+    // runs, a park as an Ethos bug, or a block), in standard mode it is an owner question (`retryFailedItems`).
+    await retryFailedItems(this.#deps, mission, yolo);
     await this.#startGoals(mission, charter, out);
     return out;
   }

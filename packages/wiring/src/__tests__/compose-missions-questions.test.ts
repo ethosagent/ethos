@@ -122,6 +122,37 @@ describe('question methods', () => {
     ).resolves.toBe(undefined);
   });
 
+  it('the owner\'s "Land" on land_yolo_accepted lands now; another answer or question does not', async () => {
+    const payloads: Record<string, string> = {
+      qland: JSON.stringify({ key: 'land_yolo_accepted:g1:2', text: 'Land?' }),
+      qother: JSON.stringify({ key: 'diagnose:p1:g1', text: 'Retry?' }),
+    };
+    const landNow = vi.fn(async () => undefined);
+    const m = questionMethods({
+      guarded: (fn) => fn(),
+      disposed: () => false,
+      inert: async () => false,
+      locked: async (fn) => ({ held: true, value: await fn() }),
+      build: () =>
+        ({
+          questions: { decide: async () => ({ ok: true, kind: 'answered' }) },
+          view: {
+            getEvent: (id: string) =>
+              payloads[id] === undefined
+                ? null
+                : { id, missionId: 'm1', kind: 'question', payloadJson: payloads[id] },
+          },
+        }) as never,
+      refusals,
+      landNow,
+    });
+    await m.answerQuestion({ questionId: 'qland', option: 1, actor: 'cli' });
+    await m.answerQuestion({ questionId: 'qother', option: 0, actor: 'cli' });
+    expect(landNow).not.toHaveBeenCalled();
+    await m.answerQuestion({ questionId: 'qland', option: 0, actor: 'cli' });
+    expect(landNow).toHaveBeenCalledWith('m1');
+  });
+
   it('a disposed runtime refuses writes', async () => {
     await expect(
       methods(false, true).answerQuestion({ questionId: 'q', option: 0, actor: 'cli' }),

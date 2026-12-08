@@ -90,7 +90,9 @@ export type MissionEventKind =
   | 'fyi'
   | 'would_build'
   | 'would_ship'
-  | 'state_changed';
+  | 'state_changed'
+  /** Why a failed item's goal failed, before any retry (plan D1, `act/diagnose.ts`). */
+  | 'item_diagnosed';
 /**
  * Why a mission is paused, as a machine-readable code beside the human message
  * (`Mission.pausedReason`). Written only by `MissionStateMachine` (single owner).

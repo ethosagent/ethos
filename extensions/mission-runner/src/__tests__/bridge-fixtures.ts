@@ -17,6 +17,7 @@ import {
   type MissionGoalPort,
 } from '../act/bridge';
 import { MissionBudget } from '../act/budget';
+import type { DiagnoseDeps } from '../act/diagnose-item';
 import { createMissionStateMachine } from '../state-machine';
 import { createMissionAuditView, createMissionStoreView } from '../store-view';
 import { MissionAudit } from '../tell/audit';
@@ -104,6 +105,25 @@ export function goalPort(delayMs = 0) {
   return { port, calls };
 }
 
+/**
+ * The default diagnosis reads: every goal ended with a failing check, so the rule table says `agent_code`
+ * (`failing_checks`) and the mission retries, as it did before diagnoses existed. Tests of the diagnosis
+ * itself pass their own through `over.diagnose`.
+ */
+export const FAILING_CHECKS_DIAGNOSE: DiagnoseDeps = {
+  reads: {
+    goal: () => ({ status: 'exhausted', errorText: null }),
+    events: () => [
+      {
+        eventType: 'complete_rejected',
+        payload: { score: 0.4, gaps: ['test: expected 2, got 1'] },
+        createdAt: 1,
+      },
+    ],
+  },
+  ask: async () => undefined,
+};
+
 export interface BridgeSetup {
   store: SQLiteMissionStore;
   machine: ReturnType<typeof createMissionStateMachine>['machine'];
@@ -159,6 +179,7 @@ export function hostSetup(opts: {
     machine,
     briefs: opts.briefs,
     goals: opts.goals,
+    diagnose: FAILING_CHECKS_DIAGNOSE,
     constitution: async () => opts.constitution ?? OPEN_CONSTITUTION,
     caps,
     budget,

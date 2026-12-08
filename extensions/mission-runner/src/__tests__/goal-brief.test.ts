@@ -146,3 +146,47 @@ describe('the redraft note (A2: YOLO rejected the last drafted checks)', () => {
     expect(redraftNoteOf(o, [created('gx', 'other'), redraft('gx', 'weak_spec')])).toBeUndefined();
   });
 });
+
+describe('the "Previous attempt" section (plan D1: the newest diagnosis of the item)', () => {
+  const diagnosed = (payload: Record<string, unknown>): MissionEvent => ({
+    id: `d${String(payload.goal_id)}`,
+    missionId: 'm1',
+    traceId: 't',
+    parentId: null,
+    kind: 'item_diagnosed',
+    actor: 'mission:auto',
+    refStore: 'missions',
+    refId: `diagnose:o1:${String(payload.goal_id)}`,
+    payloadJson: JSON.stringify({ item_id: 'o1', ethos_bug: false, counted: true, ...payload }),
+    redacted: false,
+    at: '2026-12-09T00:00:00.000Z',
+  });
+  const o = item({ id: 'o1', rank: 1, sourceKind: 'owner', versionId: null, state: 'in_goal' });
+  const retry = diagnosed({
+    goal_id: 'g1',
+    cause: 'agent_code',
+    rule: 'failing_checks',
+    summary: 'its checks still failed when its attempts ran out',
+    evidence_excerpt: 'streak test: expected 3, got 2',
+    action: 'retry',
+    fix: 'make the failing checks pass: streak test: expected 3, got 2',
+  });
+
+  it('says why the last goal failed, what to do and the evidence, before the item', () => {
+    const text = buildGoalBrief({ ...base, item: o, backlog: [o], events: [retry] });
+    expect(text).toBe(
+      '## Previous attempt\nPrevious attempt failed because its checks still failed when its attempts ran out. Do: make the failing checks pass: streak test: expected 3, got 2. Evidence: streak test: expected 3, got 2\n\n## Item\nBody o1.',
+    );
+  });
+
+  it('only a retry diagnosis writes it, and only for its own item', () => {
+    const block = diagnosed({ goal_id: 'g2', rule: 'none', summary: 'x', action: 'block' });
+    expect(buildGoalBrief({ ...base, item: o, backlog: [o], events: [retry, block] })).toBe(
+      'Body o1.',
+    );
+    const other = item({ id: 'o2', rank: 2, sourceKind: 'owner', versionId: null });
+    expect(buildGoalBrief({ ...base, item: other, backlog: [other], events: [retry] })).toBe(
+      'Body o2.',
+    );
+  });
+});

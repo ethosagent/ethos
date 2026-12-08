@@ -8,6 +8,7 @@ import {
   BLOCKED_CODES,
   type BlockedFacts,
   BlockedTracker,
+  blockedCopy,
   noteBlocked,
   openBlockedOf,
 } from '../tell/blocked';
@@ -388,5 +389,42 @@ describe('blocked copy', () => {
     expect(`${p?.sentence} ${p?.fix}`.replace(/`[^`]*`/g, '')).not.toMatch(INTERNAL);
     // `waiting_earlier_item` names a place (the Goals page), not a command: its fix is the owner's wording.
     expect(p?.fix).toMatch(code === 'waiting_earlier_item' ? /Goals page/ : /`[^`]+`/);
+  });
+});
+
+describe('diagnosis copy (plan D1)', () => {
+  it('ethos_bug_suspected: the loud sentence with the goal link and evidence, and the report-then-retry fix', () => {
+    const copy = blockedCopy(
+      'ethos_bug_suspected',
+      'm1',
+      undefined,
+      'the runner lost its mission\ng_30ef\nthis goal is a mission goal but no mission resolves\np1',
+    );
+    expect(copy.sentence).toBe(
+      'This looks like an Ethos bug: the runner lost its mission. Goal: /goals/g_30ef. Evidence: this goal is a mission goal but no mission resolves. Report it, then Retry.',
+    );
+    expect(copy.fix).toBe(
+      'file the evidence; Retry item when fixed (`ethos missions idea m1 p1 retry`).',
+    );
+  });
+
+  it('diagnosis_blocked names the fix and the retry command', () => {
+    const copy = blockedCopy(
+      'diagnosis_blocked',
+      'm1',
+      undefined,
+      'p1\nStreak counter\nthe goal could not reach the network\ng1\nENOTFOUND registry.npmjs.org\nallow the host, then Retry',
+    );
+    expect(copy.sentence).toBe(
+      'Streak counter stopped because the goal could not reach the network. Goal: /goals/g1. Evidence: ENOTFOUND registry.npmjs.org.',
+    );
+    expect(copy.fix).toBe('Allow the host, then Retry: `ethos missions idea m1 p1 retry`.');
+  });
+
+  it('land_blocked yolo_off points at the Land / Leave question', () => {
+    const copy = blockedCopy('land_blocked', 'm1', undefined, 'yolo_off\ng1');
+    expect(copy.fix).toContain('Answer "Land" to the mission\'s question about this goal');
+    expect(copy.fix).toContain('"Leave"');
+    expect(copy.fix).toContain('`ethos missions questions`');
   });
 });

@@ -14,7 +14,7 @@ import type {
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import { parkItem, settleItemForGoal, settleParkedItem } from './backlog-moves';
-import { retryFailedItem, skipFailedItem } from './retry-item';
+import { parkFailedItem, retryFailedItem, skipFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
@@ -369,11 +369,15 @@ export class MissionStateMachine {
     return skipFailedItem(this.#deps, missionId, itemId, reason);
   }
 
+  /** The mission parks a `failed` item it diagnosed as an Ethos bug (`parkFailedItem`, reason `ethos_bug`). */
+  parkByMission(missionId: string, itemId: string, summary: string): BacklogItem {
+    return parkFailedItem(this.#deps, missionId, itemId, summary);
+  }
+
   /**
-   * The mission adopts a `proposed` item itself (plan D4's auto-adopt, `ActBridge`): the same one
-   * transaction as `decideIdea`, `adopt` only, and only as `mission:auto` or `mission:<missionId>`
-   * (`actor_not_mission`: another mission's id or an owner id is refused). Whether the adoption is
-   * allowed (grant, budget, scope) is the bridge's check; pinned by `act-backlog.test.ts`.
+   * The mission adopts a `proposed` item itself (plan D4's auto-adopt, `ActBridge`): one transaction as
+   * `decideIdea`, `adopt` only, only as `mission:auto` or `mission:<missionId>` (`actor_not_mission`).
+   * Whether the adoption is allowed (grant, budget, scope) is the bridge's check; `act-backlog.test.ts`.
    */
   adoptByMission(
     missionId: string,
@@ -387,11 +391,7 @@ export class MissionStateMachine {
     return this.#decideBacklog(missionId, itemId, 'adopt', actor, reason);
   }
 
-  /**
-   * The mission refuses a `proposed` item itself (YOLO's answer to a plan item outside the grant or
-   * budget, `act/plan-adopt.ts`): the same transaction as `adoptByMission`, `reject` only, mission
-   * actors only (`actor_not_mission`), the reason in the `decision` event. Pinned by `plan-adopt.test.ts`.
-   */
+  /** The mission refuses a `proposed` item itself (YOLO, `act/plan-adopt.ts`), mission actors only; `plan-adopt.test.ts`. */
   rejectByMission(
     missionId: string,
     itemId: string,

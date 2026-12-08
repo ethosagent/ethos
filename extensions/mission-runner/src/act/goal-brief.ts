@@ -1,5 +1,6 @@
 import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { oneLine } from '../think/model-text';
+import { diagnosesOf } from './diagnose';
 
 /** Longest summary line kept per earlier item, and the longest outcome kept for the mission. */
 const SUMMARY_MAX = 200;
@@ -68,6 +69,20 @@ export function redraftNoteOf(
   return REDRAFT_NOTES[code] ?? REDRAFT_NOTES.weak_spec;
 }
 
+/**
+ * The "## Previous attempt" line for `item` (plan D1): from its NEWEST `item_diagnosed` when that one sent the
+ * item back to work (`retry`): "Previous attempt failed because <summary>. Do: <fix>. Evidence: <excerpt>".
+ */
+export function previousAttemptOf(
+  item: Pick<BacklogItem, 'id'>,
+  events: readonly MissionEvent[],
+): string | undefined {
+  const d = diagnosesOf(events, item.id).at(-1);
+  if (d === undefined || d.action !== 'retry') return undefined;
+  const fix = d.fix === undefined ? '' : ` Do: ${oneLine(d.fix, OUTCOME_MAX)}.`;
+  return `Previous attempt failed because ${oneLine(d.summary, OUTCOME_MAX)}.${fix} Evidence: ${d.evidence_excerpt}`;
+}
+
 export interface GoalBriefInput {
   /** The mission's title (the charter's) and, when known, its outcome. */
   missionTitle: string;
@@ -102,7 +117,11 @@ export function buildGoalBrief(input: GoalBriefInput): string {
   done.sort((a, b) => a.rank - b.rank);
   const position = sequence === null ? -1 : sequence.findIndex((i) => i.id === item.id);
   const redraft = input.events === undefined ? undefined : redraftNoteOf(item, input.events);
-  const checks = redraft === undefined ? [] : ['## Checks', redraft, ''];
+  const previous = input.events === undefined ? undefined : previousAttemptOf(item, input.events);
+  const checks = [
+    ...(previous === undefined ? [] : ['## Previous attempt', previous, '']),
+    ...(redraft === undefined ? [] : ['## Checks', redraft, '']),
+  ];
   if (done.length === 0 && position < 0) {
     return checks.length === 0 ? item.bodyMd : [...checks, '## Item', item.bodyMd].join('\n');
   }

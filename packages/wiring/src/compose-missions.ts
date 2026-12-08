@@ -31,6 +31,7 @@ import {
   buildActParts,
   createMissionActRuntime,
   createMissionGoalPort,
+  diagnoseDepsOf,
   UNBOUND_GITHUB_TOKENS,
 } from './compose-missions-act';
 import { createBreakerPass } from './compose-missions-breaker';
@@ -104,13 +105,12 @@ const unwired = (name: string) => async (): Promise<never> => {
  * - Lifecycle: ONE disposer is registered at compose time, before anything can be built. It marks the
  *   runtime disposed, waits for every in-flight tick and write, then closes the store; every entry
  *   point refuses afterwards ("dispose refuses new work ...").
- * - The constitution is read from disk on every tick, never cached ("reads the constitution fresh").
+ * - The constitution is read on every tick ("reads the constitution fresh"); `onError` goes to `log.warn`.
  * - A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
  *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy
  *   lock names the holder"). Limitation: advisory, one machine. The tick (`compose-missions-tick.ts`)
  *   claims due wakes under that lock (`wake.claimDue`) and starts their turns after it, detached
  *   from the tick; `dispose` waits for them (`compose-missions-wake-tick.test.ts`).
- * - `onError` goes to `log.warn` ("binds onError to the logger").
  * - Initiative links follow the charter: `save` reconciles after the charter commits and a passing
  *   `revalidate` (which the tick runs for each ACTIVE mission) reconciles again. A paused mission
  *   keeps the links it had and is reconciled by the first `revalidate` after it resumes. Linking is
@@ -135,10 +135,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
   const disposeController = new AbortController();
   /** Missions with a revalidation already scheduled by the act guard (`onStale`). */
   const staleQueued = new Set<string>();
-  /**
-   * The act guard's `onStale` owner: it never writes, so a refusal that a locked revalidate should
-   * look at (charter changed, posture failed, mission expired) schedules ONE per mission at a time.
-   */
+  /** The act guard's `onStale` owner: never writes; a refusal (charter changed, posture failed, mission
+   * expired) schedules ONE locked revalidate per mission at a time. */
   function scheduleRevalidate(missionId: string): void {
     if (disposed || staleQueued.has(missionId)) return;
     staleQueued.add(missionId);
@@ -342,6 +340,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         goals,
         estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
         goalWorkOf: (goalId) => deps.goalStore.get(goalId),
+        diagnose: diagnoseDepsOf(deps.goalStore, () => built?.questions),
         onStale: scheduleRevalidate,
         tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
         gitExec: deps.gitExec,
@@ -731,6 +730,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       locked: withWriteLock,
       build: () => build(),
       refusals: { disabled: DISABLED, disposed: DISPOSED },
+      landNow: settling.landNow,
     }),
     ports: {
       briefs,

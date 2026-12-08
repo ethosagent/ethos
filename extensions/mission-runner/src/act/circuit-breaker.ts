@@ -12,6 +12,14 @@ import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
 import { yoloActive } from '../yolo-active';
+import {
+  classifyFailure,
+  DIAGNOSIS_CAP,
+  type Diagnosis,
+  ethosBugSentence,
+  ownerPausedIn,
+} from './diagnose';
+import type { EvidenceSignal } from './diagnose-evidence';
 
 /**
  * The circuit breaker (plan missions Task 3.3): repeated failure lowers autonomy (standard) or
@@ -60,6 +68,12 @@ import { yoloActive } from '../yolo-active';
  *   next trip keeps it paused (decision `breaker_held`, policy `yolo.breaker.hold`); the FYI says so
  *   and the paused class shows as the mission's breaker status (`breakerStatusOf`). Never a question.
  *   Pinned by `circuit-breaker-yolo-auto-resume.test.ts`.
+ * - "The trip that would hold is diagnosed first" (plan D1): `#diagnose` classifies the trip's failing calls
+ *   (their stored outcomes) with `classifyFailure`. Outside Ethos (`environment`, `agent_code`) and under
+ *   `DIAGNOSIS_CAP` diagnoses since the owner's last resume, the hold becomes a `breaker_diagnosed` decision
+ *   and the cool-downs start again (`scan` resets the auto-resume count). An Ethos bug, `unknown` or a spent
+ *   cap holds (`breaker_held` carries the diagnosis); an Ethos bug's FYI is the loud alert and `BlockedTracker`
+ *   shows `ethos_bug_suspected` (`breakerEthosBug`). Pinned by `circuit-breaker-diagnose.test.ts`.
  * - "A resume does not re-trip on the failures that piled up while paused": the resume time
  *   (`counted_until` on the `breaker { paused: false }` event, or the override's `at`) is a cutoff
  *   per class; actions finished at or before it do not count. Pinned by
@@ -175,22 +189,39 @@ function scan(events: readonly MissionEvent[]): {
   pausedAt: Map<string, number>;
   /** Per class, YOLO auto-resumes since the owner last resumed it. */
   autoResumes: Map<string, number>;
+  /** Per class, diagnoses that restarted the cool-downs (`breaker_diagnosed`) since the owner last resumed it. */
+  diagnosed: Map<string, number>;
 } {
   const paused = new Map<string, number>();
   const resumedAt = new Map<string, number>();
   const pausedAt = new Map<string, number>();
   const autoResumes = new Map<string, number>();
+  const diagnosed = new Map<string, number>();
   const fyiClass = new Map<string, string>();
   const resume = (cls: string, at: number, auto = false): void => {
     paused.delete(cls);
     pausedAt.delete(cls);
     resumedAt.set(cls, Math.max(resumedAt.get(cls) ?? 0, at));
     autoResumes.set(cls, auto ? (autoResumes.get(cls) ?? 0) + 1 : 0);
+    if (!auto) diagnosed.set(cls, 0);
   };
   for (const e of events) {
     const p = parse(e);
     const at = Date.parse(e.at);
-    if (e.kind === 'breaker' && typeof p.class === 'string' && typeof p.paused === 'boolean') {
+    if (
+      e.kind === 'decision' &&
+      e.actor === 'mission:auto' &&
+      p.code === 'breaker_diagnosed' &&
+      typeof p.class === 'string'
+    ) {
+      // A diagnosis that found the failures outside Ethos restarts the class's cool-downs (count reset).
+      autoResumes.set(p.class, 0);
+      diagnosed.set(p.class, (diagnosed.get(p.class) ?? 0) + 1);
+    } else if (
+      e.kind === 'breaker' &&
+      typeof p.class === 'string' &&
+      typeof p.paused === 'boolean'
+    ) {
       const cutoff = typeof p.counted_until === 'number' ? p.counted_until : at;
       if (p.paused) {
         paused.set(p.class, typeof p.count === 'number' ? p.count : 0);
@@ -220,7 +251,32 @@ function scan(events: readonly MissionEvent[]): {
       if (cls !== undefined && paused.has(cls)) resume(cls, at);
     }
   }
-  return { paused, resumedAt, pausedAt, autoResumes };
+  return { paused, resumedAt, pausedAt, autoResumes, diagnosed };
+}
+
+/**
+ * The Ethos bug a held class is paused for (plan D1): the newest `breaker_held` decision of a class that is
+ * still paused, when its diagnosis says `ethos_bug`. `BlockedTracker` shows it as `ethos_bug_suspected`.
+ */
+export function breakerEthosBug(
+  events: readonly MissionEvent[],
+): { summary: string; goalId: string; excerpt: string } | undefined {
+  const { paused } = scan(events);
+  const seen = new Set<string>();
+  for (const e of [...events].reverse()) {
+    if (e.kind !== 'decision' || e.actor !== 'mission:auto') continue;
+    const p = parse(e);
+    if (p.code !== 'breaker_held' || typeof p.class !== 'string' || !paused.has(p.class)) continue;
+    if (seen.has(p.class)) continue;
+    seen.add(p.class);
+    if (p.ethos_bug !== true) continue;
+    return {
+      summary: typeof p.summary === 'string' ? p.summary : `${labelOf(p.class)} kept failing`,
+      goalId: typeof p.goal_id === 'string' ? p.goal_id : 'none',
+      excerpt: typeof p.evidence_excerpt === 'string' ? p.evidence_excerpt : 'none recorded',
+    };
+  }
+  return undefined;
 }
 
 /** The classes a mission has paused, with the failure count that paused each, oldest first. */
@@ -337,7 +393,7 @@ export class MissionCircuitBreaker {
     });
     if (trips.length === 0) return { tripped: false };
     return yolo
-      ? this.#pause(mission, trips, autoResumes)
+      ? this.#pause(mission, trips, autoResumes, scanned.diagnosed, events)
       : this.#demote(mission, trips, charter?.level);
   }
 
@@ -488,6 +544,35 @@ export class MissionCircuitBreaker {
     return out;
   }
 
+  /**
+   * The diagnosis of a trip's failing calls (plan D1): each action's tool, target and stored outcome (the
+   * ledger's `resultJson`, already redacted) is one signal for `classifyFailure`; an owner pause since the
+   * first of them counts as an interruption. Also the first goal any of them ran under.
+   */
+  #diagnose(
+    missionId: string,
+    actionIds: readonly string[],
+    events: readonly MissionEvent[],
+  ): { diagnosis: Diagnosis; goalId?: string } {
+    const wanted = new Set(actionIds);
+    const actions = this.#d.store.listActions(missionId).filter((a) => wanted.has(a.id));
+    const outcome = (a: (typeof actions)[number]): string =>
+      `${a.toolName} ${a.target} ${a.state}: ${a.resultJson ?? 'no outcome recorded'}`;
+    const signals: EvidenceSignal[] = actions.map((a) => ({
+      kind: 'error',
+      text: outcome(a).slice(0, 1_500),
+      at: Date.parse(a.finishedAt ?? a.createdAt),
+    }));
+    signals.sort((a, b) => a.at - b.at);
+    const from = signals[0]?.at ?? 0;
+    const diagnosis = classifyFailure({
+      signals,
+      interrupted: ownerPausedIn(events, from, this.#d.now?.() ?? Date.now()),
+    });
+    const goalId = actions.find((a) => a.goalId !== null)?.goalId ?? undefined;
+    return goalId === undefined ? { diagnosis } : { diagnosis, goalId };
+  }
+
   #atomic<T>(fn: () => T): T {
     return this.#d.atomic === undefined ? fn() : this.#d.atomic(fn);
   }
@@ -550,11 +635,20 @@ export class MissionCircuitBreaker {
     mission: Mission,
     trips: Trip[],
     autoResumes: ReadonlyMap<string, number>,
+    diagnosed: ReadonlyMap<string, number>,
+    events: readonly MissionEvent[],
   ): Promise<BreakerOutcome> {
     const { audit, questions } = this.#d;
     let pausedClass: string | undefined;
-    const cards: Array<{ cls: string; count: number; key: string; held: boolean; wait: number }> =
-      [];
+    const cards: Array<{
+      cls: string;
+      count: number;
+      key: string;
+      held: boolean;
+      wait: number;
+      diagnosis?: Diagnosis;
+      goalId?: string;
+    }> = [];
     for (const t of trips) {
       // A trip that names no class (reverts of undo rows only) is recorded and pauses nothing.
       audit.append({
@@ -572,24 +666,61 @@ export class MissionCircuitBreaker {
       });
       if (t.cls === null) continue;
       pausedClass ??= t.cls;
-      const resumes = autoResumes.get(t.cls) ?? 0;
-      const held = resumes >= MAX_AUTO_RESUMES;
+      let resumes = autoResumes.get(t.cls) ?? 0;
+      let held = resumes >= MAX_AUTO_RESUMES;
+      let diagnosis: Diagnosis | undefined;
+      let goalOf: string | undefined;
       if (held) {
-        // Re-tripped after every auto-resume: the mission stops retrying this class on its own.
-        // Recorded as its decision, never asked; the owner resumes it (`unpauseClass` or the FYI).
-        audit.append({
-          missionId: mission.id,
-          kind: 'decision',
-          actor: 'mission:auto',
-          payload: {
-            code: 'breaker_held',
-            policy: 'yolo.breaker.hold',
-            via: 'mission_yolo',
-            class: t.cls,
-            auto_resumes: resumes,
-            reasoning: `${labelOf(t.cls)} failed again after ${resumes} automatic resumes; it stays paused until the owner resumes it.`,
-          },
-        });
+        // The 4th trip: diagnose the failing calls before holding (plan D1). Outside Ethos (environment, the
+        // agent's code) and under the diagnosis cap: the cool-downs restart (count reset), recorded. An Ethos
+        // bug, `unknown` or a spent cap: held until the owner resumes it. Never a question.
+        const { diagnosis: d, goalId } = this.#diagnose(mission.id, t.ids, events);
+        diagnosis = d;
+        goalOf = goalId;
+        const spent = diagnosed.get(t.cls) ?? 0;
+        const outside = d.cause === 'environment' || d.cause === 'agent_code';
+        const fields = {
+          via: 'mission_yolo',
+          class: t.cls,
+          cause: d.cause,
+          rule: d.rule,
+          summary: d.summary,
+          evidence_excerpt: d.excerpt,
+          ...(d.fix !== undefined ? { fix: d.fix } : {}),
+          ethos_bug: d.ethosBug,
+          ...(goalId !== undefined ? { goal_id: goalId } : {}),
+        };
+        if (outside && spent < DIAGNOSIS_CAP) {
+          audit.append({
+            missionId: mission.id,
+            kind: 'decision',
+            actor: 'mission:auto',
+            payload: {
+              code: 'breaker_diagnosed',
+              policy: 'yolo.breaker.diagnose',
+              ...fields,
+              action: 'resume',
+              diagnoses: spent + 1,
+              reasoning: `${labelOf(t.cls)} failed again after ${resumes} automatic resumes, but the diagnosis (${d.cause}: ${d.summary}) is outside Ethos, so the cool-downs start again (diagnosis ${spent + 1} of ${DIAGNOSIS_CAP}).`,
+            },
+          });
+          held = false;
+          resumes = 0;
+        } else {
+          // Recorded as its decision, never asked; the owner resumes it (`unpauseClass` or the FYI).
+          audit.append({
+            missionId: mission.id,
+            kind: 'decision',
+            actor: 'mission:auto',
+            payload: {
+              code: 'breaker_held',
+              policy: 'yolo.breaker.hold',
+              ...fields,
+              auto_resumes: resumes,
+              reasoning: `${labelOf(t.cls)} failed again after ${resumes} automatic resumes (${d.cause}: ${d.summary}); it stays paused until the owner resumes it.`,
+            },
+          });
+        }
       }
       cards.push({
         cls: t.cls,
@@ -597,6 +728,8 @@ export class MissionCircuitBreaker {
         key: `breaker:${t.cls}:${t.trigger}:${t.ids[0] ?? ''}`,
         held,
         wait: coolDownMs(resumes),
+        ...(diagnosis !== undefined ? { diagnosis } : {}),
+        ...(goalOf !== undefined ? { goalId: goalOf } : {}),
       });
     }
     // Every pause is stored before any FYI is sent, so a throwing `ask` cannot leave a trip
@@ -608,11 +741,16 @@ export class MissionCircuitBreaker {
         // The FYI never asks: under YOLO `ask` records the default (option 0) and sends a card. The
         // owner may still override with option 1, "Resume" (`scan`).
         const label = labelOf(c.cls);
+        const d = c.diagnosis;
+        const why = d === undefined ? '' : ` Diagnosis: ${d.summary}. Evidence: ${d.excerpt}.`;
         await questions.ask({
           missionId: mission.id,
-          text: c.held
-            ? `${label} is paused after ${c.count} failures. It failed again after ${MAX_AUTO_RESUMES} automatic resumes, so it stays paused until you resume it. Everything else continues.`
-            : `${label} is paused after ${c.count} failures. It resumes on its own in ${minutes(c.wait)}. Everything else continues.`,
+          text:
+            c.held && d?.ethosBug === true
+              ? `${label} is paused after ${c.count} failures. ${ethosBugSentence(d.summary, c.goalId ?? 'none', d.excerpt)} It stays paused until you resume it. Everything else continues.`
+              : c.held
+                ? `${label} is paused after ${c.count} failures. It failed again after ${MAX_AUTO_RESUMES} automatic resumes, so it stays paused until you resume it.${why} Everything else continues.`
+                : `${label} is paused after ${c.count} failures. It resumes on its own in ${minutes(c.wait)}.${why} Everything else continues.`,
           options: [
             { label: c.held ? 'Keep paused' : `Resume after ${minutes(c.wait)}` },
             { label: `Resume ${label.toLowerCase()} now` },

@@ -9,6 +9,8 @@ import type {
   MissionGrant,
   MissionToolMetaTable,
 } from '@ethosagent/types';
+import type { DiagnoseReads } from '../act/diagnose-evidence';
+import type { DiagnoseDeps } from '../act/diagnose-item';
 import { STATIC_TOOL_META } from '../act/tool-meta';
 import { MissionVersions, type MissionVersionsDeps } from '../act/versions';
 import { MissionRunner, type MissionRunnerDeps } from '../runner';
@@ -72,6 +74,8 @@ export interface WorldOptions {
   activator?: MissionActor;
   /** Extra `MissionRunner` deps (the lander of P4). */
   runnerDeps?: Partial<MissionRunnerDeps>;
+  /** The goal reads the bridge's failure diagnosis uses; default every goal failed a check (`FAILING_CHECKS_DIAGNOSE`). */
+  diagnoseReads?: DiagnoseReads;
 }
 
 const MAPPED_PREMORTEM: PremortemPort = {
@@ -84,12 +88,17 @@ const MAPPED_PREMORTEM: PremortemPort = {
 export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
   const goals = goalPort();
   const briefs = briefPort([]);
+  // The bridge's diagnosis alerts through the world's question service, bound once it exists.
+  let ask: DiagnoseDeps['ask'] = async () => undefined;
   const h: BridgeSetup = hostSetup({
     mode,
     level: 1,
     briefs: briefs.port,
     goals: goals.port,
     ...(o.activator ? { activator: o.activator } : {}),
+    ...(o.diagnoseReads
+      ? { over: { diagnose: { reads: o.diagnoseReads, ask: (input) => ask(input) } } }
+      : {}),
   });
   const c = charterOf(mode, o.versions);
   /** The constitution every part reads; a test flips `allowYolo` to switch a yolo mission on. */
@@ -112,6 +121,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     ...(o.undo ? { undo: o.undo } : {}),
     ...(o.deliver ? { deliver: o.deliver } : {}),
   });
+  ask = (input) => questions.ask(input);
   const decider = new MissionAutoDecider({
     sessionMission: (id) => (id.startsWith('goal:') ? 'm1' : null),
     guard: { check: async () => ({ ok: true, charter: c, mission: h.mission() }) },

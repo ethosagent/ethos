@@ -66,7 +66,12 @@ export interface ComposeMissionsDeps {
       id: string,
     ):
       | (Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha' | 'status'> &
-          Partial<Pick<Goal, 'maxAttempts' | 'acceptanceCriteria'>>)
+          Partial<
+            Pick<
+              Goal,
+              'maxAttempts' | 'acceptanceCriteria' | 'errorText' | 'planMd' | 'resumeCount'
+            >
+          >)
       | null;
     /** The verifier-first draft read (`GoalVerificationStore`); the YOLO checks approver needs it. */
     latestDraft?: GoalVerificationStore['latestDraft'];

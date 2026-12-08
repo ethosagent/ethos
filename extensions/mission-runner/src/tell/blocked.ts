@@ -5,10 +5,18 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
+import { breakerEthosBug } from '../act/circuit-breaker';
+import {
+  countedDiagnoses,
+  DIAGNOSIS_CAP,
+  diagnosesOf,
+  ETHOS_BUG_FIX,
+  ethosBugSentence,
+} from '../act/diagnose';
 import { SEED_BLOCK } from '../act/goal-ended';
 import type { LandStall } from '../act/land';
 import { currentVersion } from '../current-version';
-import { AUTO_RETRIES, retryCounts } from '../retry-item';
+import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
 
 /**
@@ -37,6 +45,9 @@ export const BLOCKED_CODES = [
   'waiting_earlier_item',
   'no_progress',
   'tick_failed',
+  'ethos_bug_suspected',
+  'diagnosis_exhausted',
+  'diagnosis_blocked',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
 
@@ -64,7 +75,7 @@ export function landStallFix(code: LandStall, goalId: string): string {
     case 'needs_person_accept':
       return `accept it in the goal's review on the Goals page of the web app, or run \`ethos goals review ${goalId} accept\`.`;
     case 'yolo_off':
-      return 'allow it again with `ethos missions settings set allowYolo true` (the mission must still be set to decide for itself) so its own accept counts again.';
+      return 'answer "Land" to the mission\'s question about this goal (`ethos missions questions`, or the mission page) to merge it as your own accept, or "Leave" to keep it unmerged; or allow it again with `ethos missions settings set allowYolo true` (the mission must still be set to decide for itself) so its own accept counts again.';
     case 'branch_exists':
       return `delete the branch \`mission/${goalId}\` and the one named \`mission/${goalId}-<12 characters of the commit>\` from the granted repository (\`git branch -D <name>\` in it), or merge them by hand; the mission then lands the work on its own.`;
     case 'no_checked_commit':
@@ -247,6 +258,35 @@ export function blockedCopy(
         sentence: 'Nothing has changed for several runs.',
         fix: `Run \`ethos missions show ${id}\` to see what it is waiting on, or \`ethos missions preflight ${id}\`.`,
       };
+    case 'ethos_bug_suspected': {
+      // `detail` is `<summary>\n<goal id>\n<excerpt>\n<item id>` (`BlockedTracker`); a breaker hold has no item.
+      const parts = (detail ?? '').split('\n');
+      const [summary = 'an item failed in a way Ethos should have handled', goal = '<goal id>'] =
+        parts;
+      const [, , excerpt = 'none recorded', ref = '<item id>'] = parts;
+      return {
+        sentence: ethosBugSentence(summary, goal, excerpt),
+        fix: `${ETHOS_BUG_FIX} (\`ethos missions idea ${id} ${ref} retry\`).`,
+      };
+    }
+    case 'diagnosis_exhausted': {
+      const ref = item?.id ?? '<item id>';
+      return {
+        sentence: `${item?.title ?? 'An item'} failed again after ${DIAGNOSIS_CAP} diagnoses, so the mission stopped trying it.`,
+        fix: `Read its goals on the Goals page, then run \`ethos missions idea ${id} ${ref} retry\`, or reject it with \`ethos missions idea ${id} ${ref} reject\`.`,
+      };
+    }
+    case 'diagnosis_blocked': {
+      // `detail` is `<item id>\n<title>\n<summary>\n<goal id>\n<excerpt>\n<fix>` (`BlockedTracker`).
+      const parts = (detail ?? '').split('\n');
+      const [ref = '<item id>', title = 'An item', summary = 'it failed', goal = '<goal id>'] =
+        parts;
+      const [, , , , excerpt = 'none recorded', what = 'read the goal'] = parts;
+      return {
+        sentence: `${title} stopped because ${summary}. Goal: /goals/${goal}. Evidence: ${excerpt}.`,
+        fix: `${what.charAt(0).toUpperCase()}${what.slice(1)}: \`ethos missions idea ${id} ${ref} retry\`.`,
+      };
+    }
   }
 }
 
@@ -517,6 +557,10 @@ export class BlockedTracker {
     checks.push(['item_failed', stuck !== undefined]);
     const parked = this.#seedParked(mission.id);
     checks.push(['seed_parked', parked !== undefined]);
+    const diag = this.#diagnosed(mission.id);
+    checks.push(['ethos_bug_suspected', diag.bug !== undefined]);
+    checks.push(['diagnosis_exhausted', diag.exhausted !== undefined]);
+    checks.push(['diagnosis_blocked', diag.blocked !== undefined]);
     if (facts.goal !== undefined) {
       const none = facts.goal.awaiting && facts.goal.noChecks === true;
       const unlockable = facts.goal.awaiting && facts.goal.unlockable === true;
@@ -548,7 +592,13 @@ export class BlockedTracker {
           this.#deps,
           mission,
           code,
-          code === 'item_failed' ? stuck : code === 'seed_parked' ? parked : undefined,
+          code === 'item_failed'
+            ? stuck
+            : code === 'seed_parked'
+              ? parked
+              : code === 'diagnosis_exhausted'
+                ? diag.exhausted
+                : undefined,
           code === 'tick_failed'
             ? facts.failed
             : facts.start?.code === code && code === 'seed_waiting'
@@ -567,7 +617,11 @@ export class BlockedTracker {
                           refused.usedUsd,
                           perDay ?? '',
                         ].join('\n')
-                      : undefined,
+                      : code === 'ethos_bug_suspected'
+                        ? diag.bug
+                        : code === 'diagnosis_blocked'
+                          ? diag.blocked
+                          : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }
@@ -584,7 +638,11 @@ export class BlockedTracker {
     const events = store.listEvents(missionId);
     for (const item of store.listBacklog(missionId, 'failed')) {
       const { auto, total } = retryCounts(events, item.id);
-      if (item.versionId === current.versionId && auto >= AUTO_RETRIES) {
+      // A goal that could not seed its folder is diagnosed `seed_folder_not_empty` and never retried (plan D1).
+      const unseeded = diagnosesOf(events, item.id).some(
+        (d) => d.goal_id === (item.goalId ?? 'none') && d.rule === 'seed_folder_not_empty',
+      );
+      if (item.versionId === current.versionId && (auto >= AUTO_RETRIES || unseeded)) {
         const error = lastGoalError(events, item.id);
         return {
           id: item.id,
@@ -621,6 +679,46 @@ export class BlockedTracker {
       }
     }
     return undefined;
+  }
+
+  /**
+   * What the failure diagnoses (plan D1) leave open, first item each: `bug`, an item the mission parked as an
+   * Ethos bug (`parkedAsEthosBug`) or a breaker class held for one (`breakerEthosBug`); `exhausted`, a
+   * current-version `failed` item past `DIAGNOSIS_CAP` whose newest goal was not diagnosed; `blocked`, one
+   * whose newest goal's diagnosis is `block` (a seed rule is left to `seed_parked` / `item_failed`).
+   */
+  #diagnosed(missionId: string): { bug?: string; exhausted?: FailedItem; blocked?: string } {
+    const { store } = this.#deps;
+    const current = currentVersion(store.listVersions?.(missionId) ?? []);
+    const events = store.listEvents(missionId);
+    const out: { bug?: string; exhausted?: FailedItem; blocked?: string } = {};
+    for (const item of store.listBacklog(missionId, 'parked')) {
+      const d = diagnosesOf(events, item.id).at(-1);
+      if (d !== undefined && parkedAsEthosBug(events, item.id)) {
+        out.bug = [d.summary, d.goal_id, d.evidence_excerpt, item.id].join('\n');
+        break;
+      }
+    }
+    const held = out.bug === undefined ? breakerEthosBug(events) : undefined;
+    if (held !== undefined) out.bug = [held.summary, held.goalId, held.excerpt].join('\n');
+    for (const item of store.listBacklog(missionId, 'failed')) {
+      if (current !== undefined && item.versionId !== current.versionId) continue;
+      const goal = item.goalId ?? 'none';
+      const d = diagnosesOf(events, item.id).find((x) => x.goal_id === goal);
+      if (d === undefined && countedDiagnoses(events, item.id) >= DIAGNOSIS_CAP) {
+        out.exhausted ??= { id: item.id, title: item.title, times: DIAGNOSIS_CAP };
+      } else if (d?.action === 'block' && !d.rule.startsWith('seed_')) {
+        out.blocked ??= [
+          item.id,
+          item.title,
+          d.summary,
+          goal,
+          d.evidence_excerpt,
+          d.fix ?? 'read the goal',
+        ].join('\n');
+      }
+    }
+    return out;
   }
 
   /** True once the condition has held `AFTER[code]` ticks (default 1) in a row. */

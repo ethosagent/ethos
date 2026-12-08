@@ -1,0 +1,118 @@
+import { redactString } from '@ethosagent/safety-redact';
+import type { BacklogItem, Mission, MissionEvent } from '@ethosagent/types';
+import type { MissionAudit } from '../tell/audit';
+import { lastGoalError } from '../tell/blocked';
+import type { AskInput } from '../tell/questions';
+import {
+  classifyFailure,
+  diagnosesOf,
+  diagnosisRef,
+  ethosBugSentence,
+  ownerPausedIn,
+  type StoredDiagnosis,
+} from './diagnose';
+import { buildEvidencePack, type DiagnoseReads } from './diagnose-evidence';
+
+/**
+ * What a diagnosis needs: the goal reads (read only), the question service's `ask` (under YOLO an FYI that
+ * never waits, in standard mode an owner question), and the mission's extra redaction patterns.
+ */
+export interface DiagnoseDeps {
+  reads: DiagnoseReads;
+  ask: (input: AskInput) => Promise<unknown>;
+  redactPatterns?: string[];
+}
+
+/**
+ * Classifies the goal behind the failed `item` and appends its `item_diagnosed` event (actor `mission:auto`,
+ * `via` `mission_yolo` under YOLO, `refId` `diagnose:<item>:<goal>`), payload `{ item_id, goal_id, cause, rule,
+ * evidence_excerpt, action, fix?, ethos_bug, summary, counted }`. The excerpt is redacted by the pack and
+ * clipped (`EXCERPT_MAX`). Returns what it stored. Pinned by `diagnose-item.test.ts`.
+ */
+export function writeDiagnosis(
+  deps: { diagnose: DiagnoseDeps; audit: Pick<MissionAudit, 'append'> },
+  mission: Pick<Mission, 'id'>,
+  item: Pick<BacklogItem, 'id' | 'goalId'>,
+  events: readonly MissionEvent[],
+  yolo: boolean,
+): StoredDiagnosis {
+  const goalId = item.goalId ?? 'none';
+  const pack = buildEvidencePack(deps.diagnose.reads, goalId, deps.diagnose.redactPatterns);
+  const paused =
+    pack.window !== undefined && ownerPausedIn(events, pack.window.from, pack.window.to);
+  // The error the mission itself recorded on the goal's end (a seed failure never reaches the goal store).
+  const ended = lastGoalError(events, item.id);
+  const signals =
+    ended === undefined
+      ? pack.signals
+      : [
+          ...pack.signals,
+          {
+            kind: 'error' as const,
+            ...(ended.startsWith('mission_seed_failed') ? { code: 'mission_seed_failed' } : {}),
+            text: redactString(ended, deps.diagnose.redactPatterns),
+            at: Number.MAX_SAFE_INTEGER,
+          },
+        ];
+  const d = classifyFailure({
+    signals,
+    interrupted: pack.restarted || paused,
+    previous: diagnosesOf(events, item.id).map((x) => x.rule),
+  });
+  const stored: StoredDiagnosis = {
+    item_id: item.id,
+    goal_id: goalId,
+    cause: d.cause,
+    rule: d.rule,
+    summary: d.summary,
+    evidence_excerpt: d.excerpt,
+    action: d.action,
+    ...(d.fix !== undefined ? { fix: d.fix } : {}),
+    ethos_bug: d.ethosBug,
+    counted: d.counted,
+  };
+  deps.audit.append({
+    missionId: mission.id,
+    kind: 'item_diagnosed',
+    actor: 'mission:auto',
+    refStore: 'missions',
+    refId: diagnosisRef(item.id, goalId),
+    payload: { ...stored, ...(yolo ? { via: 'mission_yolo' } : {}) },
+  });
+  return stored;
+}
+
+/** The labels of a diagnosis question's options: index 0 does the action, index 1 leaves the item failed. */
+export const DIAGNOSIS_OPTIONS: Readonly<Record<'retry' | 'park', string>> = {
+  retry: 'Retry with the fix',
+  park: 'Park it as an Ethos bug',
+};
+
+/**
+ * Tells the owner about a diagnosis through `ask` (`MissionDecisionService.ask`, the existing MissionNotify
+ * path). Under YOLO only an Ethos bug is sent, as an FYI at once (never a question): the loud alert. In
+ * standard mode a `retry` or `park` action is an owner question keyed `diagnose:<item>:<goal>` with the action
+ * as the recommended option (`retryFailedItems` acts on the owner's answer). A `block` is shown by
+ * `BlockedTracker` instead. Never throws: the diagnosis is stored either way.
+ */
+export async function tellDiagnosis(
+  deps: { diagnose: DiagnoseDeps },
+  mission: Pick<Mission, 'id'>,
+  item: Pick<BacklogItem, 'title'>,
+  d: StoredDiagnosis,
+  yolo: boolean,
+): Promise<void> {
+  if (d.action === 'block' || (yolo && !d.ethos_bug)) return;
+  const key = diagnosisRef(d.item_id, d.goal_id);
+  const text = d.ethos_bug
+    ? `${item.title}: ${ethosBugSentence(d.summary, d.goal_id, d.evidence_excerpt)}`
+    : `${item.title} failed because ${d.summary}. Goal: /goals/${d.goal_id}. Evidence: ${d.evidence_excerpt}. Recommended: retry it with this fix: ${d.fix ?? 'none'}.`;
+  const options = yolo
+    ? [{ label: 'Parked until you retry it' }]
+    : [{ label: DIAGNOSIS_OPTIONS[d.action] }, { label: 'Leave it failed' }];
+  try {
+    await deps.diagnose.ask({ missionId: mission.id, text, options, recommended: 0, key });
+  } catch {
+    // Best effort: the diagnosis and the park are stored, and `BlockedTracker` shows them.
+  }
+}

@@ -178,6 +178,23 @@ export interface QuestionMethodsDeps {
     disabled: { code: string; message: string };
     disposed: { code: string; message: string };
   };
+  /** `MissionsRuntime.landNow`: run after the owner's "Land" on `land_yolo_accepted`, with the lock released. */
+  landNow?: (missionId: string) => Promise<unknown>;
+}
+
+/** The mission to land at once when `input` was the owner's "Land" (option 0) on a `land_yolo_accepted` question. */
+function landAfter(view: MissionStoreNoUpdate, input: DecideInput): string | undefined {
+  if (input.option !== 0) return undefined;
+  const q = view.getEvent(input.questionId);
+  if (q === null || q.kind !== 'question') return undefined;
+  try {
+    const key: unknown = Reflect.get(JSON.parse(q.payloadJson) ?? {}, 'key');
+    return typeof key === 'string' && key.startsWith('land_yolo_accepted:')
+      ? q.missionId
+      : undefined;
+  } catch {
+    return undefined; // An unreadable payload is not a land question.
+  }
 }
 
 /**
@@ -213,7 +230,12 @@ export function questionMethods(d: QuestionMethodsDeps) {
       d.guarded(async () => {
         await live();
         const done = await d.locked(async () => d.build().questions.decide(input));
-        return done.held ? done.value : null;
+        if (!done.held) return null;
+        // The owner's "Land" lands now (plan A3/D1), not at the next tick; `landNow` takes the lock itself.
+        const land = done.value.ok ? landAfter(d.build().view, input) : undefined;
+        if (land !== undefined && d.landNow !== undefined)
+          void d.landNow(land).catch(() => undefined);
+        return done.value;
       }),
     recordRefusedTap: (input: {
       questionId?: string;

@@ -57,6 +57,7 @@ import type {
 } from '@ethosagent/types';
 import { createMarketProgress } from './compose-missions-market';
 import { createMissionNetwork, type MissionNetwork } from './compose-missions-network';
+import type { ComposeMissionsDeps } from './compose-missions-types';
 import type { MissionAsk } from './danger-predicate';
 import {
   ACP_TOOL_META,
@@ -99,6 +100,11 @@ export interface ActPartsDeps {
   estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
   /** A goal's status, verification level and checked commit; the bridge's `waiting_earlier_item` rule (`ActBridgeDeps.goalWorkOf`). */
   goalWorkOf?: ActBridgeDeps['goalWorkOf'];
+  /**
+   * The failure diagnosis's goal reads and alert path (plan D1, `diagnoseDepsOf`). Absent (tests that build
+   * no real goal store): no goal is found, so a failed item is diagnosed `unknown` and blocks, never a blind retry.
+   */
+  diagnose?: ActBridgeDeps['diagnose'];
   onStale: (missionId: string, code: string) => void;
   tokens: GitHubTokenPort;
   gitExec: GitExec | undefined;
@@ -134,6 +140,21 @@ export async function capsOf(
     ...(spend?.usd_total !== undefined ? { totalUsd: spend.usd_total } : {}),
     ...(spend?.one_off_max_usd !== undefined ? { oneOffMaxUsd: spend.one_off_max_usd } : {}),
     ...(ceiling !== undefined ? { globalDayUsd: ceiling } : {}),
+  };
+}
+
+/**
+ * The bridge's failure diagnosis (plan D1): read only over the goal store (`get`, `getEvents`), and the
+ * mission's question service, read lazily (`questions()`, built after the act parts) so a diagnosis alerts
+ * through the one `MissionDecisionService.ask` (an FYI under YOLO, an owner question in standard mode).
+ */
+export function diagnoseDepsOf(
+  goalStore: Pick<ComposeMissionsDeps['goalStore'], 'get' | 'getEvents'>,
+  questions: () => Pick<MissionDecisionService, 'ask'> | undefined,
+): ActBridgeDeps['diagnose'] {
+  return {
+    reads: { goal: (id) => goalStore.get(id), events: (id) => goalStore.getEvents(id) },
+    ask: async (input) => questions()?.ask(input),
   };
 }
 
@@ -221,6 +242,10 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         machine: d.machine,
         briefs: d.briefs,
         goals: d.goals,
+        diagnose: d.diagnose ?? {
+          reads: { goal: () => null, events: () => [] },
+          ask: async () => undefined,
+        },
         budget,
         constitution: d.constitution,
         caps: (missionId) => capsOf(d.charters, d.constitution, missionId),

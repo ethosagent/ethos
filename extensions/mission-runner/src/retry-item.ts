@@ -1,5 +1,6 @@
 import { redactString } from '@ethosagent/safety-redact';
 import type { BacklogItem, MissionActor, MissionEvent, MissionStore } from '@ethosagent/types';
+import { isOwnerActor } from './actor';
 import { clip } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
@@ -141,6 +142,65 @@ export function skipFailedItem(
   });
 }
 
+/** The `tool` of the mission's Ethos-bug park (`parkFailedItem`, plan D1). */
+export const ETHOS_BUG_PARK = 'ethos_bug';
+
+/** True when the item's NEWEST `decision` is the mission's Ethos-bug park: an owner may then retry it from `parked`. */
+export function parkedAsEthosBug(events: readonly MissionEvent[], itemId: string): boolean {
+  const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
+  return (
+    last?.actor === 'mission:auto' && payloadField(last.payloadJson, 'tool') === ETHOS_BUG_PARK
+  );
+}
+
+/**
+ * The mission parks a `failed` item it diagnosed as an Ethos bug (plan D1): `failed` to `parked` in ONE
+ * transaction with a `decision` by `mission:auto` (`decision` `park`, tool `ethos_bug`, the summary), so the
+ * version cannot be achieved without it and nothing retries it until the owner does (`retryFailedItem`
+ * accepts this park from an owner). Throws `mission_not_found`, `illegal_transition` and
+ * `backlog_item_not_found`. Called only by `MissionStateMachine.parkByMission`; pinned by `diagnose-item.test.ts`.
+ */
+export function parkFailedItem(
+  deps: RetryDeps,
+  missionId: string,
+  itemId: string,
+  summary: string,
+): BacklogItem {
+  const { store, audit } = deps;
+  const note = clip(redactString(summary, deps.redactPatterns));
+  return store.atomic(() => {
+    const mission = store.getMission(missionId);
+    if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+    if (mission.state === 'stopped' || mission.state === 'ended') {
+      throw new Error(`illegal_transition: ${mission.state} is terminal`);
+    }
+    const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+    if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
+    if (item.state !== 'failed') {
+      throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
+    }
+    const event = audit.append({
+      missionId,
+      kind: 'decision',
+      actor: 'mission:auto',
+      refStore: 'missions',
+      refId: itemId,
+      ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+      payload: {
+        decision: 'park',
+        tool: ETHOS_BUG_PARK,
+        reason_code: 'ethos_bug',
+        item_id: itemId,
+        title: item.title,
+        reason: note,
+      },
+    });
+    const moved = store.setBacklogState(itemId, 'parked', event.id);
+    if (moved === null) throw new Error(`backlog_item_not_found: ${itemId}`);
+    return moved;
+  });
+}
+
 /**
  * `failed` to `adopted` in ONE transaction: a `decision` event (`payload.decision` `retry`, child of
  * the item's last decision) and the item's new state, its goal cleared so the next goal is a new
@@ -166,7 +226,12 @@ export function retryFailedItem(
     }
     const item = store.listBacklog(missionId).find((i) => i.id === itemId);
     if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
-    if (item.state !== 'failed') {
+    // The owner's Retry after an Ethos-bug park (plan D1) is the one way out of that `parked`.
+    const bugPark =
+      item.state === 'parked' &&
+      isOwnerActor({ id: actor }) &&
+      parkedAsEthosBug(store.listEvents(missionId), itemId);
+    if (item.state !== 'failed' && !bugPark) {
       throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
     }
     const spent = retryCounts(store.listEvents(missionId), itemId).auto;
