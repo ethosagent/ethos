@@ -46,10 +46,14 @@ export function fakeLlm(out: object | ((n: number) => object) = MAPPED) {
 }
 
 export function fakeVerifier(result: { passed: boolean; level: VerificationLevel }) {
-  const calls: Array<{ versionId: string; specSha256: string }> = [];
+  const calls: Array<{ versionId: string; specSha256: string; skipped?: readonly string[] }> = [];
   const port: VersionVerifierPort = {
     verify: async (input) => {
-      calls.push({ versionId: input.versionId, specSha256: input.specSha256 });
+      calls.push({
+        versionId: input.versionId,
+        specSha256: input.specSha256,
+        ...(input.skipped ? { skipped: input.skipped } : {}),
+      });
       return result;
     },
   };

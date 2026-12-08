@@ -96,6 +96,16 @@ describe('GoalReviewService', () => {
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
   });
 
+  it('rowVia: the review row says mission_yolo, the lock keeps its own via', async () => {
+    const { goal, draft } = goalWith(spec(STRONG));
+    await service().approveDraft({
+      ...approve(goal.id, draft, { via: 'cli' as const }),
+      rowVia: 'mission_yolo',
+    });
+    expect(store.getLock(goal.id)?.approvedVia).toBe('cli');
+    expect(store.listReviews(goal.id).map((r) => r.via)).toEqual(['mission_yolo']);
+  });
+
   it('R4 stale approval refused', async () => {
     const { goal, draft } = goalWith(spec(STRONG));
     const newer = spec(STRONG, WEAK);

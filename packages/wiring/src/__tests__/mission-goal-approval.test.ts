@@ -40,6 +40,7 @@ describe('createGoalChecksApprover', () => {
         via: 'cli',
         operator: true,
         acknowledgeWeak: false,
+        rowVia: 'mission_yolo',
       },
     ]);
   });
@@ -220,6 +221,8 @@ describe('createGoalChecksApprover review decisions', () => {
         lockedTestsUnseen: false,
         attributionUnknown: false,
         baselineMismatch: false,
+        rubricUnjudgedIds: ['r2'],
+        gaps: ['b: unverifiable', 'c: fail', 'r1: contested', 'r2: unverifiable', 'r3: fail'],
       },
       attemptsUsed: 2,
       maxAttempts: 4,
@@ -374,5 +377,64 @@ describe('createGoalChecksApprover review decisions', () => {
       review: { approveDraft: async () => ({ tier: 'T2' }) },
     });
     expect(port.decideReview).toBeUndefined();
+  });
+});
+
+// Plan A2: `rejectParked` (checks_redraft) never runs a goal unverified; `reviewOf.sandboxed` is the last attempt's
+// recorded `verify_done.sandboxed`, absent when none was recorded. Enforcer: `createGoalChecksApprover`.
+describe('createGoalChecksApprover: rejectParked and sandboxed', () => {
+  it('rejects the draft as mission:auto via mission_yolo, never run unverified; an error is its code', async () => {
+    const calls: unknown[] = [];
+    let throws: unknown;
+    const port = createGoalChecksApprover({
+      store: { get: () => null, latestDraft: () => null },
+      review: {
+        approveDraft: async () => ({ tier: 'T2' }),
+        rejectDraft: async (i) => {
+          calls.push(i);
+          if (throws !== undefined) throw throws;
+          return {};
+        },
+      },
+    });
+    expect(await port.rejectParked?.('g1', 'why')).toEqual({ ok: true });
+    expect(calls).toEqual([
+      {
+        goalId: 'g1',
+        reason: 'why',
+        runUnverified: false,
+        actor: 'mission:auto',
+        via: 'mission_yolo',
+      },
+    ]);
+    throws = Object.assign(new Error('x'), { code: 'bad_state' });
+    expect(await port.rejectParked?.('g1', 'why')).toEqual({ ok: false, code: 'bad_state' });
+    throws = 'boom';
+    expect(await port.rejectParked?.('g1', 'why')).toEqual({ ok: false, code: 'reject_failed' });
+  });
+
+  it('reviewOf reads sandboxed from the last attempt verify_done only', () => {
+    const portWith = (events: Array<{ eventType: string; payload: Record<string, unknown> }>) =>
+      createGoalChecksApprover({
+        store: {
+          get: () => ({ status: 'needs_review', maxAttempts: 3 }) as never,
+          latestDraft: () => null,
+          getEvents: () => events as never,
+          getAttempts: () =>
+            [
+              { n: 1, verdict: null },
+              { n: 2, verdict: null },
+            ] as never,
+        },
+        review: { approveDraft: async () => ({ tier: 'T2' }) },
+      });
+    const done = (attemptN: number, sandboxed?: boolean) => ({
+      eventType: 'verify_done',
+      payload: { attemptN, ...(sandboxed === undefined ? {} : { sandboxed }) },
+    });
+    expect(portWith([done(2, true)]).reviewOf?.('g1')?.sandboxed).toBe(true);
+    expect(portWith([done(2, false)]).reviewOf?.('g1')?.sandboxed).toBe(false);
+    expect(portWith([done(1, false)]).reviewOf?.('g1')).not.toHaveProperty('sandboxed');
+    expect(portWith([done(2)]).reviewOf?.('g1')).not.toHaveProperty('sandboxed');
   });
 });

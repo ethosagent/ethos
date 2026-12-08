@@ -18,7 +18,17 @@ export interface GoalChecksReview {
     via: 'web' | 'cli' | 'channel' | 'creator';
     operator: boolean;
     acknowledgeWeak: boolean;
+    /** The review row's and event's `via` when it differs from the lock's (`mission_yolo` for a YOLO lock). */
+    rowVia?: 'mission_yolo';
   }): Promise<{ tier: string }>;
+  /** A rejection of the drafted checks; absent, a YOLO mission leaves a draft it cannot lock parked. */
+  rejectDraft?(input: {
+    goalId: string;
+    reason: string;
+    runUnverified: boolean;
+    actor: string;
+    via: 'web' | 'cli' | 'channel' | 'mission_yolo';
+  }): Promise<unknown>;
   /** A person's accept, reject or retry of a `needs_review` goal; absent, a YOLO mission does not decide reviews. */
   decideReview?(input: {
     goalId: string;
@@ -67,7 +77,9 @@ export function createGoalChecksApproverOver(
  * true (so a T2 draft is not refused for want of one) and `acknowledgeWeak` FALSE: a draft with no
  * strong check is refused (`weak_spec`) and stays parked for a person, because acknowledging a weak
  * spec is the one step that lets an unchecked goal through. The review service re-checks the draft
- * (`conflict` if it moved) and writes the lock, the review row and the event. A thrown service error
+ * (`conflict` if it moved) and writes the lock, the review row and the event (row and event `via`
+ * `mission_yolo`, `rowVia`; the lock keeps `cli`). `rejectParked` rejects the draft as `mission:auto` via
+ * `mission_yolo` with `runUnverified` FALSE (the goal is cancelled, never run unchecked). A thrown service error
  * is its `code`; anything else is `approve_failed` (never a throw into the tick). Pinned by
  * `mission-goal-approval.test.ts`.
  *
@@ -88,6 +100,9 @@ export function createGoalChecksApprover(d: {
   review: GoalChecksReview;
 }): GoalApprovalPort {
   const decideReview = d.review.decideReview?.bind(d.review);
+  const rejectDraft = d.review.rejectDraft?.bind(d.review);
+  const codeOf = (err: unknown, fallback: string) =>
+    err instanceof Error && 'code' in err ? String(err.code) : fallback;
   return {
     // Read-only: a goal in `needs_review`, the reason its newest `review_requested` gave, and what a YOLO
     // decision reads; pinned by mission-goal-approval.test.ts.
@@ -109,8 +124,32 @@ export function createGoalChecksApprover(d: {
           reason: facts.reason,
         });
       }
+      // The last attempt's `verify_done.sandboxed` when it was recorded (`verifyDonePayload`, goal-runner
+      // run-support.ts): `yoloReviewPolicy` skips host-verified work. Absent stays absent (no guess).
+      const sandboxed: unknown = (d.store.getEvents?.(goalId) ?? [])
+        .filter((e) => e.eventType === 'verify_done' && e.payload.attemptN === last?.n)
+        .at(-1)?.payload.sandboxed;
+      if (typeof sandboxed === 'boolean') facts.sandboxed = sandboxed;
       return facts;
     },
+    ...(rejectDraft
+      ? {
+          rejectParked: async (goalId: string, note: string) => {
+            try {
+              await rejectDraft({
+                goalId,
+                reason: note,
+                runUnverified: false,
+                actor: 'mission:auto',
+                via: 'mission_yolo',
+              });
+              return { ok: true as const };
+            } catch (err) {
+              return { ok: false as const, code: codeOf(err, 'reject_failed') };
+            }
+          },
+        }
+      : {}),
     ...(decideReview
       ? {
           decideReview: async (goalId, kind, note) => {
@@ -124,9 +163,7 @@ export function createGoalChecksApprover(d: {
               });
               return { ok: true as const };
             } catch (err) {
-              const code =
-                err instanceof Error && 'code' in err ? String(err.code) : 'decide_failed';
-              return { ok: false as const, code };
+              return { ok: false as const, code: codeOf(err, 'decide_failed') };
             }
           },
         }
@@ -145,6 +182,7 @@ export function createGoalChecksApprover(d: {
           via: 'cli',
           operator: true,
           acknowledgeWeak: false,
+          rowVia: 'mission_yolo',
         });
         return { ok: true, tier: lock.tier };
       } catch (err) {

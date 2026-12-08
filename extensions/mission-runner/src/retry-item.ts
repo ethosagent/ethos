@@ -3,9 +3,10 @@ import type { BacklogItem, MissionActor, MissionEvent, MissionStore } from '@eth
 import { clip } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
-// The one move out of `failed`: back to `adopted`, with a `decision` event of `retry`. Split out of
-// `state-machine.ts` (size gate); called only by `MissionStateMachine.decideIdea` (the owner) and
-// `.retryByMission` (YOLO), which stay the two public doors. Pinned by `retry-item.test.ts`.
+// The two moves out of `failed`: back to `adopted`, with a `decision` event of `retry` (called only by
+// `MissionStateMachine.decideIdea`, the owner, and `.retryByMission`, YOLO), or YOLO's skip to `rejected`
+// (`skipFailedItem`, called only by `.skipByMission`). Split out of `state-machine.ts` (size gate).
+// Pinned by `retry-item.test.ts` and `skip-item.test.ts`.
 
 type RetryStore = Pick<
   MissionStore,
@@ -37,12 +38,107 @@ export function retryCounts(
 }
 
 function isRetry(payloadJson: string): boolean {
+  return payloadField(payloadJson, 'decision') === 'retry';
+}
+
+function payloadField(payloadJson: string, key: string): unknown {
   try {
     const p: unknown = JSON.parse(payloadJson);
-    return typeof p === 'object' && p !== null && Reflect.get(p, 'decision') === 'retry';
+    return typeof p === 'object' && p !== null ? Reflect.get(p, key) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** The `tool` of a YOLO skip: on a goal's review decision (skip requested) and on the item's own skip. */
+export const ITEM_SKIP_TOOL = 'item_skip';
+
+/**
+ * True when the item's NEWEST `decision` event is the mission's own skip (`skipFailedItem`): the item is `rejected`
+ * by `mission:auto` with tool `item_skip`. A later owner decision (a retry) makes it false again. The one predicate
+ * `MissionVersions.achieve` reads to exempt an item from blocking its version (owner decision 3).
+ */
+export function skippedByMission(events: readonly MissionEvent[], itemId: string): boolean {
+  const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
+  return (
+    last?.actor === 'mission:auto' && payloadField(last.payloadJson, 'tool') === ITEM_SKIP_TOOL
+  );
+}
+
+/**
+ * True when the mission asked to skip the item whose goal is `goalId` (`MissionGoalApprover`: a `decision` by
+ * `mission:auto` on the goal with tool `item_skip`). `retryFailedItems` then skips the failed item instead of retrying it.
+ */
+export function skipRequested(events: readonly MissionEvent[], goalId: string): boolean {
+  return events.some(
+    (e) =>
+      e.kind === 'decision' &&
+      e.actor === 'mission:auto' &&
+      payloadField(e.payloadJson, 'tool') === ITEM_SKIP_TOOL &&
+      payloadField(e.payloadJson, 'target') === goalId,
+  );
+}
+
+/**
+ * YOLO's skip (owner decision 3): `failed` to `rejected` in ONE transaction with a `decision` event by `mission:auto`
+ * (`decision` `reject`, tool `item_skip`, the reason) and a loud `fyi` (`item_skipped`), so the version goes on
+ * without the item (`skippedByMission`). Throws `mission_not_found`, `illegal_transition` (terminal mission, or an
+ * item that is not `failed`) and `backlog_item_not_found`. Who may call is the caller's check
+ * (`MissionStateMachine.skipByMission`). Pinned by `skip-item.test.ts`.
+ */
+export function skipFailedItem(
+  deps: RetryDeps,
+  missionId: string,
+  itemId: string,
+  reason: string,
+): BacklogItem {
+  const { store, audit } = deps;
+  const note = clip(redactString(reason, deps.redactPatterns));
+  return store.atomic(() => {
+    const mission = store.getMission(missionId);
+    if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+    if (mission.state === 'stopped' || mission.state === 'ended') {
+      throw new Error(`illegal_transition: ${mission.state} is terminal`);
+    }
+    const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+    if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
+    if (item.state !== 'failed') {
+      throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
+    }
+    const event = audit.append({
+      missionId,
+      kind: 'decision',
+      actor: 'mission:auto',
+      refStore: 'missions',
+      refId: itemId,
+      ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+      payload: {
+        decision: 'reject',
+        tool: ITEM_SKIP_TOOL,
+        via: 'mission_yolo',
+        item_id: itemId,
+        title: item.title,
+        reason: note,
+      },
+    });
+    audit.append({
+      missionId,
+      kind: 'fyi',
+      actor: 'system',
+      refStore: 'missions',
+      refId: `item-skipped:${itemId}:${event.id}`,
+      payload: {
+        code: 'item_skipped',
+        title: `Skipped "${item.title}": the version goes on without it`,
+        reason: note,
+        backlog_item_id: itemId,
+        ...(item.goalId !== null ? { goal_id: item.goalId } : {}),
+      },
+    });
+    const moved = store.setBacklogState(itemId, 'rejected', event.id);
+    if (moved === null) throw new Error(`backlog_item_not_found: ${itemId}`);
+    return moved;
+  });
 }
 
 /**

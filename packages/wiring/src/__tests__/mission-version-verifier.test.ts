@@ -64,7 +64,14 @@ function verifier(
     remoteOf: async () => (o.noRemote === true ? undefined : '/srv/app.git'),
     ...(o.landable === undefined ? {} : { landable: o.landable }),
   });
-  const run = () => v.verify({ missionId: 'm1', versionId: 'v0', specJson: '{}', specSha256: 'x' });
+  const run = (skipped?: string[]) =>
+    v.verify({
+      missionId: 'm1',
+      versionId: 'v0',
+      specJson: '{}',
+      specSha256: 'x',
+      ...(skipped ? { skipped } : {}),
+    });
   return { run, git };
 }
 
@@ -88,6 +95,14 @@ describe('createVersionVerifier', () => {
       const v = verifier([done('p1'), { id: 'p2', state, goalId: 'g1' }], { landed: [A] });
       expect((await v.run()).passed, state).toBe(false);
     }
+  });
+
+  it('leaves out a rejected item named in skipped, and only a rejected one', async () => {
+    const skipped = { id: 'p2', state: 'rejected', goalId: 'g9' };
+    expect((await verifier([done('p1'), skipped], { landed: [A] }).run(['p2'])).passed).toBe(true);
+    const failed = { id: 'p2', state: 'failed', goalId: 'g9' };
+    expect((await verifier([done('p1'), failed], { landed: [A] }).run(['p2'])).passed).toBe(false);
+    expect((await verifier([skipped], { landed: [A] }).run(['p2'])).passed).toBe(false);
   });
 
   it('ignores items of another version or kind', async () => {

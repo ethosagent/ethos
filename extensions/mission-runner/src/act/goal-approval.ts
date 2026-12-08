@@ -1,6 +1,10 @@
-import type { Constitution, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { BacklogItem, Constitution, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import { ITEM_SKIP_TOOL } from '../retry-item';
 import type { MissionAudit } from '../tell/audit';
 import { yoloActive } from '../yolo-active';
+
+/** Draft refusals a YOLO mission answers by rejecting the draft (`checks_redraft`), not by waiting for a person. */
+const REDRAFT_CODES: ReadonlySet<string> = new Set(['weak_spec', 'no_draft', 'lock_mismatch']);
 
 /** The goal review service, as the approver sees it (`createGoalChecksApprover`, packages/wiring). */
 export interface GoalApprovalPort {
@@ -25,6 +29,12 @@ export interface GoalApprovalPort {
     kind: 'accept' | 'reject' | 'retry',
     note: string,
   ): Promise<{ ok: true } | { ok: false; code: string }>;
+  /**
+   * A YOLO mission's refusal of the checks its goal drafted (`weak_spec`, `no_draft`, `lock_mismatch`): the draft is
+   * rejected without running unverified (`GoalReviewService.rejectDraft`, `runUnverified: false`), so the goal is
+   * cancelled and its item fails; `retryFailedItems` then runs a fresh goal. Absent: the goal stays parked.
+   */
+  rejectParked?(goalId: string, note: string): Promise<{ ok: true } | { ok: false; code: string }>;
 }
 
 /**
@@ -68,6 +78,10 @@ export interface GoalReviewVerdictFacts {
   attributionUnknown: boolean;
   /** The lock violation is the runner's own baseline mismatch (`workspace baseline listing differs from the lock`). */
   baselineMismatch: boolean;
+  /** Ids of the `rubricUnjudged` items: what an `accept_unjudged` waives. */
+  rubricUnjudgedIds: string[];
+  /** Up to 5 criteria that did not pass, each `<id>: <gap or status>`: the feedback of a YOLO retry. */
+  gaps: string[];
 }
 
 export interface GoalReviewFacts {
@@ -75,46 +89,160 @@ export interface GoalReviewFacts {
   verdict?: GoalReviewVerdictFacts;
   attemptsUsed?: number;
   maxAttempts?: number;
+  /** The last attempt's `verify_done.sandboxed`; absent when no `verify_done` was read. */
+  sandboxed?: boolean;
+}
+
+/** The YOLO review rule ids (plan A2's table); each decision event names one in `policy`. */
+export type YoloPolicy =
+  | 'accept'
+  | 'accept_deps'
+  | 'accept_runner_config'
+  | 'accept_unjudged'
+  | 'retry_unseen'
+  | 'retry_specific'
+  | 'reject_tamper'
+  | 'reject_lock_reset'
+  | 'item_skip';
+
+export interface YoloReviewDecision {
+  action: 'accept' | 'retry' | 'reject' | 'skip';
+  policy: YoloPolicy;
+  /** What an accept let through without a person: infra reasons, unjudged or unsettled rubric items. */
+  waived: string[];
+  /** A retry's note to the coder (it reaches the next attempt as `[REVIEWER NOTE]`, goal-runner review-decision.ts). */
+  feedback?: string;
+  /** One sentence: why this rule applied. */
+  why: string;
+}
+
+const clipLine = (s: string, n = 300) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+
+/**
+ * THE YOLO review rule (plan A2, owner decisions 1 and 3), the one owner: `MissionGoalApprover` decides with it and
+ * `autoLandable` (the merge gate, `autoAcceptedAt` in packages/wiring) is `action === 'accept'`, so they cannot
+ * disagree. Pure: reads only the facts rebuilt from the stored verdict (`reviewFactsOf`). In order:
+ *   - `sandboxed` known and not true: skip (host-verified work never lands under YOLO);
+ *   - `lock_violation`: reject, `reject_lock_reset` for the runner's own baseline mismatch, else `reject_tamper`;
+ *     `test_infra_changed`: reject (`reject_tamper`). Never landed;
+ *   - `locked_tests_unseen`: retry naming them (`retry_unseen`);
+ *   - weak spec (flag or no strong check): skip (a retry runs the same weak checks);
+ *   - a missing outcome, an unverifiable or failed check, a failed rubric item, or a score under the threshold
+ *     (over the judged items when some went unjudged): retry with the gaps (`retry_specific`);
+ *   - unjudged rubric items with every check passing and `scoreJudged` at the threshold: accept (`accept_unjudged`);
+ *   - otherwise landable: `accept_runner_config` (owner decision 1: also when attribution is unknown, and said so),
+ *     `accept_deps`, or `accept`; contested items are waived.
+ * Every retry with no attempt left (`attemptsLeft` false) is a skip instead. Pinned by goal-approval-yolo.test.ts
+ * ("yoloReviewPolicy") and mission-human-accept-gate.test.ts.
+ */
+export function yoloReviewPolicy(
+  v: GoalReviewVerdictFacts,
+  o: { attemptsLeft: boolean; sandboxed?: boolean; reason?: string },
+): YoloReviewDecision {
+  const reason = clipLine(o.reason ?? '');
+  const skip = (why: string): YoloReviewDecision => ({
+    action: 'skip',
+    policy: 'item_skip',
+    waived: [],
+    why,
+  });
+  const retry = (policy: YoloPolicy, feedback: string, why: string): YoloReviewDecision =>
+    o.attemptsLeft
+      ? { action: 'retry', policy, waived: [], feedback: clipLine(feedback, 1000), why }
+      : skip(`${why}, and no attempt is left`);
+  if (o.sandboxed !== undefined && o.sandboxed !== true) {
+    return skip('the attempt was not verified in the sandbox');
+  }
+  if (v.flags.includes('lock_violation')) {
+    return v.baselineMismatch
+      ? {
+          action: 'reject',
+          policy: 'reject_lock_reset',
+          waived: [],
+          why: 'the workspace baseline differs from the lock (a runner fault); a fresh goal re-captures it',
+        }
+      : { action: 'reject', policy: 'reject_tamper', waived: [], why: `lock violation: ${reason}` };
+  }
+  if (v.tampered) {
+    return { action: 'reject', policy: 'reject_tamper', waived: [], why: `tamper: ${reason}` };
+  }
+  if (v.lockedTestsUnseen) {
+    return retry(
+      'retry_unseen',
+      `Your runner config excluded locked test file(s) from the run; restore them so every locked test runs. ${reason}`,
+      'a locked test file ran no case',
+    );
+  }
+  if (v.flags.includes('weak_spec') || v.strongChecks === 0) {
+    return skip('the locked checks have no strong check, so no attempt can prove the work');
+  }
+  const gaps = v.gaps.length > 0 ? v.gaps.join('; ') : reason;
+  const unverifiable = v.checks - v.checksPassed - v.checksFailed;
+  if (v.missingOutcome || unverifiable > 0) {
+    return retry(
+      'retry_specific',
+      `A check could not be settled: ${gaps}`,
+      'a check is unverifiable or has no outcome',
+    );
+  }
+  if (!v.checksAllPass || v.rubricFail > 0) {
+    return retry('retry_specific', `Fix these: ${gaps}`, 'a check or a rubric item failed');
+  }
+  if (v.rubricUnjudged > 0) {
+    if (v.scoreJudged >= v.threshold) {
+      return {
+        action: 'accept',
+        policy: 'accept_unjudged',
+        waived: v.rubricUnjudgedIds.map((id) => `unjudged rubric item ${id}`),
+        why: `every check passed and the judged score ${v.scoreJudged} meets ${v.threshold}`,
+      };
+    }
+    return retry(
+      'retry_specific',
+      `The judged rubric score is under the threshold: ${gaps}`,
+      'the judged score is low',
+    );
+  }
+  if (!(v.score >= v.threshold)) {
+    return retry('retry_specific', `The score is under the threshold: ${gaps}`, 'the score is low');
+  }
+  const unsettled =
+    v.rubricUnsettled > 0 ? [`${v.rubricUnsettled} contested or unsettled rubric item(s)`] : [];
+  const infra = reason
+    .split(' | ')
+    .filter((p) => v.infraFlags.some((f) => p.startsWith(f)))
+    .map((p) => clipLine(p, 200));
+  if (v.infraFlags.includes('runner_config_changed')) {
+    return {
+      action: 'accept',
+      policy: 'accept_runner_config',
+      waived: [...(infra.length > 0 ? infra : v.infraFlags), ...unsettled],
+      why: v.attributionUnknown
+        ? 'every check passed; the runner config changed and junit attribution is unknown, so unseen tests cannot be ruled out'
+        : 'every check passed and every locked test ran a case',
+    };
+  }
+  if (v.infraFlags.includes('deps_changed')) {
+    return {
+      action: 'accept',
+      policy: 'accept_deps',
+      waived: [...(infra.length > 0 ? infra : v.infraFlags), ...unsettled],
+      why: 'every check passed; only dependencies changed',
+    };
+  }
+  return { action: 'accept', policy: 'accept', waived: unsettled, why: 'every check passed' };
 }
 
 /**
- * The one rule for a YOLO accept that may also LAND (G-MSN-VERIFY): no tamper flag, no `infraFlags` (a dependency or
- * runner change was tamper before the split and stays unlandable here), no `weak_spec` (flag or no
- * strong check), at least one check and every check passing, no failed rubric item, no missing outcome, and a
- * score at or over the threshold, and no rubric item that no judge voted on. The only things waived are contested
- * items and items the judges voted on and could not settle. Used by `MissionGoalApprover` (decide) and by
- * `landableAt` (the merge gate, packages/wiring), so the two cannot disagree. Pinned by goal-approval-yolo.test.ts
- * ("an unjudged rubric item blocks autoLandable") and mission-human-accept-gate.test.ts.
+ * The rule for a YOLO accept that may also LAND (G-MSN-VERIFY): `yoloReviewPolicy` says accept. Never for a
+ * tamper flag, a weak spec, a failed, unverifiable or missing check, a failed rubric item, unseen locked tests or a
+ * low score; it waives contested or unsettled rubric items, unjudged items when the judged score meets the
+ * threshold (`accept_unjudged`), and `deps_changed` / `runner_config_changed` (`INFRA_REVIEW_FLAGS`). Used by
+ * `MissionGoalApprover` (decide) and by `landableAt` (the merge gate, packages/wiring), so the two cannot disagree.
+ * Pinned by goal-approval-yolo.test.ts ("autoLandable is the one predicate") and mission-human-accept-gate.test.ts.
  */
 export function autoLandable(v: GoalReviewVerdictFacts): boolean {
-  return (
-    !v.tampered &&
-    v.infraFlags.length === 0 &&
-    v.rubricUnjudged === 0 &&
-    !v.flags.includes('weak_spec') &&
-    v.strongChecks > 0 &&
-    v.checksAllPass &&
-    v.rubricFail === 0 &&
-    !v.missingOutcome &&
-    v.score >= v.threshold
-  );
-}
-
-/**
- * Whether another attempt could change the verdict (YOLO retries only then). False when: the attempt is
- * tampered (the same work trips the same flag), the spec is weak, an outcome is missing, or the checks all pass,
- * no rubric item failed, and every unsettled item is one no judge voted on (a retry cannot add a judge).
- * Pinned by goal-approval-yolo.test.ts ("neither landable nor retryable", "tamper flag", "no judge").
- */
-export function autoRetryable(v: GoalReviewVerdictFacts): boolean {
-  if (v.tampered || v.infraFlags.length > 0 || v.flags.includes('weak_spec') || v.missingOutcome)
-    return false;
-  return !(
-    v.checksAllPass &&
-    v.rubricFail === 0 &&
-    v.rubricUnjudged > 0 &&
-    v.rubricUnsettled === v.rubricUnjudged
-  );
+  return yoloReviewPolicy(v, { attemptsLeft: false }).action === 'accept';
 }
 
 /** A goal waiting for a person's review, as the tracker shows it (`goal_needs_review`). */
@@ -136,17 +264,17 @@ export interface MissionGoalApproverDeps {
  * every `in_goal` backlog item's goal that is parked in `awaiting_approval` has its drafted checks
  * locked through the review service, at any tier (T2 included: the lock is not the judge, the
  * cross-family judge rule still applies to its rubric), and one `decision` event by `mission:auto`
- * records it with the tier (the same event shape as `MissionAutoDecider.decide`). A standard-mode mission never does this: the owner approves. A refusal
- * (a weak spec needs a person's acknowledgement) leaves the goal parked and writes ONE `fyi`
- * (`goal_awaiting_approval`) per goal and code.
+ * records it with the tier (the same event shape as `MissionAutoDecider.decide`). A standard-mode mission never does this: the owner approves. A
+ * `weak_spec`, `no_draft` or `lock_mismatch` refusal is answered by rejecting the draft (`checks_redraft`,
+ * `port.rejectParked`, one `decision` per goal and code); any other refusal, or no `rejectParked`, leaves the goal
+ * parked and writes ONE `fyi` (`goal_awaiting_approval`) per goal and code.
  *
  * A goal in `needs_review` (`port.reviewOf`): a standard mission only reports it (one `fyi`
  * `goal_needs_review` per goal and reason, which opens the blocked code). A YOLO mission decides it from
- * the last verdict through `port.decideReview` (the review service, no second writer of goal status):
- * a landable attempt (`autoLandable`) is accepted, a non-landable one with attempts left that a retry could
- * change (`autoRetryable`) is retried, and any other gets NO decision (the goal stays in `needs_review` with its
- * `goal_needs_review` fyi and blocked code, so a person can accept it; never an auto-reject). One `decision` event (tool
- * `goal_review`) records an accept or a retry. At most one decision per goal and
+ * the last verdict with `yoloReviewPolicy` through `port.decideReview` (the review service, no second writer of
+ * goal status): accept, retry with the gaps as the reviewer note, reject (tamper, lock reset) or skip (a reject whose
+ * decision has tool `item_skip`, so `retryFailedItems` skips the item instead of retrying it). One `decision` event
+ * (tool `goal_review` or `item_skip`, via `mission_yolo`, with `policy`, `waived` and `feedback`) records it. At most one decision per goal and
  * attempt: its `refId` is `goal-review:<goal>:<attempts used>`, checked with `view.hasEvent` before
  * deciding. A refused decision, or a review with no verdict facts, falls back to the report above.
  * Pinned by "YOLO decides a goal in needs_review" in goal-approval-yolo.test.ts. These decision events
@@ -177,58 +305,84 @@ export class MissionGoalApprover {
     unlockable?: true;
     review?: GoalReview;
   }> {
-    const { view, audit, port } = this.#deps;
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     let awaiting = false;
     let noChecks = false;
     let unlockable = false;
     let others = false;
     let review: GoalReview | undefined;
-    for (const item of view.listBacklog(mission.id)) {
-      if (item.state !== 'in_goal' || item.goalId === null) continue;
-      const goalId = item.goalId;
-      if (!yolo) {
-        // A standard mission never decides: the owner does. Only the report.
-        const asked = port.reviewOf?.(goalId);
-        if (asked) review ??= this.#report(mission.id, item.id, goalId, asked.reason);
-        continue;
-      }
-      const result = await port.approveParked(goalId);
-      if (result.ok) {
-        // The same `decision` event `MissionAutoDecider.decide` writes (yolo.ts), by `mission:auto`.
-        audit.append({
-          missionId: mission.id,
-          kind: 'decision',
-          actor: 'mission:auto',
-          refStore: 'goals',
-          refId: goalId,
-          payload: {
-            verdict: 'allow',
-            mode: 'yolo',
-            tool: 'goal_checks',
-            class: null,
-            target: goalId,
-            reasoning: `locked the drafted checks of goal ${goalId} (tier ${result.tier}) because the mission is YOLO`,
-            alternatives: ['leave the goal parked for the owner'],
-            gate: 'approval',
-          },
-        });
-        continue;
-      }
-      if (result.code === 'not_parked') {
-        // Not waiting for checks; it may be waiting for a review instead: decided from the verdict.
-        const asked = port.reviewOf?.(goalId);
-        if (!asked) continue;
-        if (await this.#decide(mission.id, goalId, asked)) continue;
-        review ??= this.#report(mission.id, item.id, goalId, asked.reason);
-        continue;
-      }
+    for (const item of this.#deps.view.listBacklog(mission.id)) {
+      const out = await this.settle(mission, item, yolo);
+      if (out.review) review ??= out.review;
+      if (out.parked === undefined) continue;
       awaiting = true;
-      if (result.code === 'no_draft') noChecks = true;
-      else if (result.code === 'lock_mismatch') unlockable = true;
+      if (out.parked === 'no_draft') noChecks = true;
+      else if (out.parked === 'lock_mismatch') unlockable = true;
       else others = true;
-      const refId = `goal-approval:${goalId}:${result.code}`;
-      if (view.hasEvent(mission.id, 'fyi', refId)) continue;
+    }
+    return {
+      awaiting,
+      noChecks,
+      others,
+      ...(unlockable ? { unlockable: true as const } : {}),
+      ...(review === undefined ? {} : { review }),
+    };
+  }
+
+  /**
+   * Settles ONE backlog item's goal this tick (the loop body of `approveParked`): a standard mission only reports a
+   * review; a YOLO mission locks parked checks, rejects a draft it cannot lock (`checks_redraft`) or decides a review
+   * (`#decide`). `parked` is the refusal code when the goal stays parked; `review` is a review left for a person.
+   */
+  async settle(
+    mission: Pick<Mission, 'id' | 'mode'>,
+    item: Pick<BacklogItem, 'id' | 'state' | 'goalId'>,
+    yolo?: boolean,
+  ): Promise<{ parked?: string; review?: GoalReview }> {
+    const { view, audit, port } = this.#deps;
+    if (item.state !== 'in_goal' || item.goalId === null) return {};
+    const goalId = item.goalId;
+    const active = yolo ?? yoloActive(mission.mode, await this.#deps.constitution());
+    if (!active) {
+      // A standard mission never decides: the owner does. Only the report.
+      const asked = port.reviewOf?.(goalId);
+      return asked ? { review: this.#report(mission.id, item.id, goalId, asked.reason) } : {};
+    }
+    const result = await port.approveParked(goalId);
+    if (result.ok) {
+      // The same `decision` event `MissionAutoDecider.decide` writes (yolo.ts), by `mission:auto`.
+      audit.append({
+        missionId: mission.id,
+        kind: 'decision',
+        actor: 'mission:auto',
+        refStore: 'goals',
+        refId: goalId,
+        payload: {
+          verdict: 'allow',
+          mode: 'yolo',
+          tool: 'goal_checks',
+          via: 'mission_yolo',
+          class: null,
+          target: goalId,
+          reasoning: `locked the drafted checks of goal ${goalId} (tier ${result.tier}) because the mission is YOLO`,
+          alternatives: ['leave the goal parked for the owner'],
+          gate: 'approval',
+        },
+      });
+      return {};
+    }
+    if (result.code === 'not_parked') {
+      // Not waiting for checks; it may be waiting for a review instead: decided from the verdict.
+      const asked = port.reviewOf?.(goalId);
+      if (!asked) return {};
+      if (await this.#decide(mission.id, goalId, asked)) return {};
+      return { review: this.#report(mission.id, item.id, goalId, asked.reason) };
+    }
+    if (REDRAFT_CODES.has(result.code) && (await this.#redraft(mission.id, goalId, result.code))) {
+      return {};
+    }
+    const refId = `goal-approval:${goalId}:${result.code}`;
+    if (!view.hasEvent(mission.id, 'fyi', refId)) {
       audit.append({
         missionId: mission.id,
         kind: 'fyi',
@@ -244,13 +398,42 @@ export class MissionGoalApprover {
         },
       });
     }
-    return {
-      awaiting,
-      noChecks,
-      others,
-      ...(unlockable ? { unlockable: true as const } : {}),
-      ...(review === undefined ? {} : { review }),
-    };
+    return { parked: result.code };
+  }
+
+  /**
+   * `checks_redraft`: a YOLO mission rejects a draft it cannot lock (`port.rejectParked`, never run unverified), so the
+   * goal is cancelled, its item fails and `retryFailedItems` drafts a fresh goal. One `decision` per goal and code.
+   * False when the port is absent or refused: the goal stays parked with its `fyi`.
+   */
+  async #redraft(missionId: string, goalId: string, code: string): Promise<boolean> {
+    const { view, audit, port } = this.#deps;
+    if (!port.rejectParked) return false;
+    const refId = `goal-redraft:${goalId}:${code}`;
+    if (view.hasEvent(missionId, 'decision', refId)) return true;
+    const reasoning = `rejected the drafted checks of goal ${goalId} (${code}) so a fresh goal drafts them again, because the mission is YOLO`;
+    const done = await port.rejectParked(goalId, reasoning);
+    if (!done.ok) return false;
+    audit.append({
+      missionId,
+      kind: 'decision',
+      actor: 'mission:auto',
+      refStore: 'goals',
+      refId,
+      payload: {
+        verdict: 'allow',
+        mode: 'yolo',
+        tool: 'goal_redraft',
+        via: 'mission_yolo',
+        policy: 'checks_redraft',
+        class: null,
+        target: goalId,
+        reasoning,
+        alternatives: ['leave the goal parked for the owner'],
+        gate: 'approval',
+      },
+    });
+    return true;
   }
 
   /** One `fyi` `goal_needs_review` per goal and reason; returns the review the tracker shows. */
@@ -287,19 +470,21 @@ export class MissionGoalApprover {
     if (!port.decideReview || attemptsUsed === undefined || maxAttempts === undefined) return false;
     const refId = `goal-review:${goalId}:${attemptsUsed}`;
     if (view.hasEvent(missionId, 'decision', refId)) return true;
-    const pass = verdict !== undefined && autoLandable(verdict);
-    // Not landable with no attempt left: NO decision (never an auto-reject): the review stays for a person.
-    if (!pass && attemptsUsed >= maxAttempts) return false;
-    // Not landable and a retry cannot change it (tamper, weak spec, missing outcome, nothing a judge could settle): leave it.
-    if (!pass && verdict !== undefined && !autoRetryable(verdict)) return false;
-    const kind = pass ? 'accept' : 'retry';
-    const reason = asked.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
-    const judged =
-      verdict === undefined
-        ? 'no verdict'
-        : `score ${verdict.score} against threshold ${verdict.threshold} (${verdict.checksPassed} of ${verdict.checks} checks passed, ${verdict.checksFailed} failed, ${verdict.rubricUnsettled} rubric items unsettled)`;
-    const reasoning = `${kind === 'accept' ? 'accepted' : 'retried'} the review of goal ${goalId} (${reason}): ${judged}, attempt ${attemptsUsed} of ${maxAttempts}, because the mission is YOLO`;
-    const done = await port.decideReview(goalId, kind, reasoning);
+    if (verdict === undefined) return false;
+    const decision = yoloReviewPolicy(verdict, {
+      attemptsLeft: attemptsUsed < maxAttempts,
+      reason: asked.reason,
+      ...(asked.sandboxed === undefined ? {} : { sandboxed: asked.sandboxed }),
+    });
+    // A skip rejects the goal; its failed item is then skipped, not retried (`skipRequested`, retry-failed.ts).
+    const kind = decision.action === 'skip' ? 'reject' : decision.action;
+    const reason = clipLine(asked.reason, 200);
+    const judged = `score ${verdict.score} against threshold ${verdict.threshold} (${verdict.checksPassed} of ${verdict.checks} checks passed, ${verdict.checksFailed} failed, ${verdict.rubricUnsettled} rubric items unsettled)`;
+    const verb = { accept: 'accepted', retry: 'retried', reject: 'rejected', skip: 'skipped' }[
+      decision.action
+    ];
+    const reasoning = `${verb} the review of goal ${goalId} (${reason}) by rule ${decision.policy}: ${decision.why}; ${judged}, attempt ${attemptsUsed} of ${maxAttempts}, because the mission is YOLO`;
+    const done = await port.decideReview(goalId, kind, decision.feedback ?? reasoning);
     if (!done.ok) return false;
     audit.append({
       missionId,
@@ -310,7 +495,12 @@ export class MissionGoalApprover {
       payload: {
         verdict: 'allow',
         mode: 'yolo',
-        tool: 'goal_review',
+        tool: decision.action === 'skip' ? ITEM_SKIP_TOOL : 'goal_review',
+        via: 'mission_yolo',
+        action: decision.action,
+        policy: decision.policy,
+        waived: decision.waived,
+        ...(decision.feedback === undefined ? {} : { feedback: decision.feedback }),
         class: null,
         target: goalId,
         reasoning,

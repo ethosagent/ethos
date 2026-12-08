@@ -238,6 +238,16 @@ describe('defaultVerificationOf accepts a mission:auto accept only under the ful
     expect(await accepted()()).toEqual({ level: 'verified', sha: SHA });
   });
 
+  // Owner decision 1 (plan A2): `yoloReviewPolicy` accepts these (`accept_deps`, `accept_runner_config`), so the gate
+  // lands them too; a tamper flag above never lands.
+  it.each([
+    ['a deps_changed flag', ['deps_changed']],
+    ['a runner_config_changed flag', ['runner_config_changed']],
+  ])('%s lands under YOLO', async (_n, flags) => {
+    yolo = true;
+    expect(await accepted({ flags } as never)()).toEqual({ level: 'verified', sha: SHA });
+  });
+
   it('refuses when YOLO was turned off before the merge', async () => {
     const ask = accepted();
     yolo = false;
@@ -255,9 +265,8 @@ describe('defaultVerificationOf accepts a mission:auto accept only under the ful
     ['an accept of another attempt', { reviewAttempt: 2 }],
     ['a test_infra_changed flag', { flags: ['test_infra_changed'] }],
     ['a lock_violation flag', { flags: ['lock_violation'] }],
-    ['a deps_changed flag', { flags: ['deps_changed'] }],
-    ['a runner_config_changed flag', { flags: ['runner_config_changed'] }],
     ['a weak_spec flag', { flags: ['weak_spec'] }],
+    ['a locked_tests_unseen flag', { flags: ['locked_tests_unseen'] }],
     ['no strong check', { criteria: [check('pass', 'weak')] }],
     ['a failed check', { criteria: [check('pass'), check('fail')] }],
     ['an unverifiable check', { criteria: [check('pass'), check('unverifiable')] }],

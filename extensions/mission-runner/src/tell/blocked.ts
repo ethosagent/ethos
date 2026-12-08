@@ -392,7 +392,7 @@ export function clearBlocked(
 }
 
 /** The `error` text on the newest `goal_ended` event of `itemId` (`createOnGoalEnded` writes it for a seed failure), else undefined. */
-function lastGoalError(events: readonly MissionEvent[], itemId: string): string | undefined {
+export function lastGoalError(events: readonly MissionEvent[], itemId: string): string | undefined {
   for (const e of [...events].reverse()) {
     if (e.kind !== 'goal') continue;
     try {

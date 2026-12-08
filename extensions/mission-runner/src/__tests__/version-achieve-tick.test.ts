@@ -1,6 +1,7 @@
 // P4: the tick achieves the current version once every one of its plan items is done and the
-// aggregate verifier agrees; a failed, parked or rejected item blocks it (never a silent pass).
-// Enforcer: `MissionVersions.achieveIfDone`, called by `MissionRunner.#tickMission`.
+// aggregate verifier agrees; a failed, parked or rejected item blocks it (never a silent pass), except
+// an item the mission itself skipped (owner decision 3: listed as `skipped`, never silent).
+// Enforcer: `MissionVersions.achieveIfDone` (with `skippedByMission`), called by `MissionRunner.#tickMission`.
 
 import { describe, expect, it } from 'vitest';
 import { type World, world } from './question-fixtures';
@@ -69,6 +70,37 @@ describe('MissionVersions.achieveIfDone', () => {
       expect(w.h.store.listEvents('m1').some((e) => e.kind === 'version_achieved')).toBe(false);
     },
   );
+
+  it('an item the mission skipped does not block: the verifier gets it as skipped, the payload lists it', async () => {
+    const { w, verifier } = await seeded(['done', 'failed']);
+    w.h.machine.skipByMission('m1', 'p1', 'nothing a retry could fix');
+    expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({ achieved: 'v0' });
+    expect(verifier.calls[0]).toMatchObject({ skipped: ['p1'] });
+    const done = w.h.store.listEvents('m1').find((e) => e.kind === 'version_achieved');
+    expect(JSON.parse(done?.payloadJson ?? '{}')).toMatchObject({ skipped: ['p1'] });
+  });
+
+  it('a rejected item that is not the mission skip still blocks', async () => {
+    const { w } = await seeded(['done', 'failed']);
+    w.h.machine.skipByMission('m1', 'p1', 'x');
+    // An owner's later decision on the item makes the skip no longer the newest decision.
+    w.h.audit.append({
+      missionId: 'm1',
+      kind: 'decision',
+      actor: 'cli',
+      refStore: 'missions',
+      refId: 'p1',
+      payload: { decision: 'reject', item_id: 'p1' },
+    });
+    expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({ blocked: 'item_not_done' });
+  });
+
+  it('a version whose plan items were all skipped is never achieved here', async () => {
+    const { w, verifier } = await seeded(['failed']);
+    w.h.machine.skipByMission('m1', 'p0', 'x');
+    expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({});
+    expect(verifier.calls).toEqual([]);
+  });
 
   it('a version with no plan items is never achieved here', async () => {
     const { w, verifier } = await seeded([]);

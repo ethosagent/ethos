@@ -10,6 +10,7 @@ import type {
 import { missionActor } from '../actor';
 import { canonicalJson, MAX_AVAILABLE_LEVEL } from '../charter';
 import { currentVersion } from '../current-version';
+import { skippedByMission } from '../retry-item';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
@@ -34,6 +35,8 @@ export interface VersionVerifierPort {
     versionId: string;
     specJson: string;
     specSha256: string;
+    /** Plan items the mission skipped (`skippedByMission`): `rejected`, and they do not block the version. */
+    skipped?: readonly string[];
   }): Promise<{ passed: boolean; level: VerificationLevel }>;
 }
 
@@ -337,8 +340,15 @@ export class MissionVersions {
     const { specJson, specSha256 } = v;
     if (sha256(specJson) !== specSha256) return { ok: false, code: 'spec_mismatch' };
     let verdict: { passed: boolean; level: VerificationLevel };
+    const skipped = this.#skipped(mission.id, versionId);
     try {
-      verdict = await verifier.verify({ missionId: mission.id, versionId, specJson, specSha256 });
+      verdict = await verifier.verify({
+        missionId: mission.id,
+        versionId,
+        specJson,
+        specSha256,
+        ...(skipped.length > 0 ? { skipped } : {}),
+      });
     } catch {
       return { ok: false, code: 'verifier_error' };
     }
@@ -358,10 +368,31 @@ export class MissionVersions {
         actor: 'system',
         refStore: 'missions',
         refId: versionId,
-        payload: { version_id: versionId, spec_sha256: specSha256, level: verdict.level },
+        payload: {
+          version_id: versionId,
+          spec_sha256: specSha256,
+          level: verdict.level,
+          ...(skipped.length > 0 ? { skipped } : {}),
+        },
       });
       return { ok: true };
     });
+  }
+
+  /** The version's plan items the mission skipped (`skippedByMission`, retry-item.ts), in backlog order. */
+  #skipped(missionId: string, versionId: string): string[] {
+    const { store } = this.#deps;
+    const events = store.listEvents(missionId);
+    return store
+      .listBacklog(missionId)
+      .filter(
+        (i) =>
+          i.sourceKind === 'plan' &&
+          i.versionId === versionId &&
+          i.state === 'rejected' &&
+          skippedByMission(events, i.id),
+      )
+      .map((i) => i.id);
   }
 
   /**
@@ -369,8 +400,11 @@ export class MissionVersions {
    * items, is achieved once every one of them is `done` and `achieve` (the aggregate verifier) says
    * so. An item still moving (`proposed`, `adopted`, `in_goal`) waits and returns `{}`; one that
    * ended `failed`, `parked` or `rejected` returns `{ blocked: 'item_not_done' }` and the verifier is
-   * never asked, so a version never passes over a dead item. A version with no plan item (brief
-   * items only) is not achieved here. Enforcer of "achieved only when verified and merged" with
+   * never asked, so a version never passes over a dead item. The one exemption (owner decision 3): a
+   * `rejected` item the MISSION skipped (`skippedByMission`, its newest decision is `item_skip` by
+   * `mission:auto`) is not dead; it is left out, passed to the verifier as `skipped` and listed in
+   * `version_achieved`. A version with no plan item (brief items only), or whose items were all skipped,
+   * is not achieved here. Enforcer of "achieved only when verified and merged" with
    * `createVersionVerifier`; pinned by `version-achieve-tick.test.ts`.
    */
   async achieveIfDone(mission: Mission): Promise<{ achieved?: string; blocked?: string }> {
@@ -378,9 +412,12 @@ export class MissionVersions {
     const current = currentVersion(store.listVersions(mission.id));
     if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress'))
       return {};
+    const skipped = new Set(this.#skipped(mission.id, current.versionId));
     const items = store
       .listBacklog(mission.id)
-      .filter((i) => i.sourceKind === 'plan' && i.versionId === current.versionId);
+      .filter(
+        (i) => i.sourceKind === 'plan' && i.versionId === current.versionId && !skipped.has(i.id),
+      );
     if (items.length === 0) return {};
     const DEAD = ['failed', 'parked', 'rejected'];
     if (items.some((i) => DEAD.includes(i.state))) return { blocked: 'item_not_done' };

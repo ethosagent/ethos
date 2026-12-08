@@ -25,20 +25,24 @@ export interface VersionVerifierDeps {
  * ancestor of the default branch of the granted bare repo (`onDefaultBranch`); at level 1 the goal has a
  * `done` `pr_open` ledger row. The level is `verified` only when every goal is; a version that leans on a
  * `human` goal is `human`, which `MissionVersions.achieve` does not accept. A rejected, failed
- * or parked plan item, or a mission below level 1, never passes. Enforcer of "achieved only when
+ * or parked plan item, or a mission below level 1, never passes, except a `rejected` item the caller names in
+ * `skipped` (the mission's own YOLO skip, `skippedByMission` in mission-runner retry-item.ts): it is left out. Enforcer of "achieved only when
  * verified and merged"; pinned by `mission-version-verifier.test.ts`.
  * LIMITATION: the verifier does not re-run the suites on the merged head, so a merge that is clean
  * for git but breaks the integration of two items is not caught here (`limitation_integration`).
  */
 export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifierPort {
   return {
-    verify: async ({ missionId, versionId }) => {
+    verify: async ({ missionId, versionId, skipped }) => {
       const no = { passed: false, level: 'unverified' } as const;
       const mission = deps.view.getMission(missionId);
       if (mission === null || mission.level < 1) return no;
+      // A skipped item counts only while it is still `rejected` (`MissionVersions.#skipped` decides which).
+      const left = new Set(skipped ?? []);
       const items = deps.view
         .listBacklog(missionId)
-        .filter((i) => i.sourceKind === 'plan' && i.versionId === versionId);
+        .filter((i) => i.sourceKind === 'plan' && i.versionId === versionId)
+        .filter((i) => !(i.state === 'rejected' && left.has(i.id)));
       if (items.length === 0) return no;
       const remote = mission.level >= 2 ? await deps.remoteOf(missionId) : undefined;
       let allVerified = true;

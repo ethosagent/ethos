@@ -72,6 +72,7 @@ import type {
   GoalCheckDraft,
   GoalCheckLock,
   GoalReviewRecord,
+  GoalReviewRowVia,
   GoalReviewVia,
   GoalStatus,
   GoalStore,
@@ -156,6 +157,12 @@ export interface ApproveDraftInput {
   operator: boolean;
   acknowledgeWeak: boolean;
   platform?: string;
+  /**
+   * The review ROW's `via` (and the `review_decided` event's) when it differs from the lock's: `mission_yolo` for a
+   * YOLO mission's own lock (`createGoalChecksApprover`, packages/wiring). The lock keeps `via`
+   * (`goal_check_locks.approved_via` has a SQL CHECK). Pinned by review-service.test.ts "rowVia".
+   */
+  rowVia?: 'mission_yolo';
 }
 
 export interface ApprovalEvaluation {
@@ -206,6 +213,8 @@ function sameDraft(a: GoalCheckDraft, b: { rev: number; draftSha256: string }): 
 interface LockMeta {
   actor: string;
   via: GoalReviewVia;
+  /** The review row's and event's `via`; absent: `via`. */
+  rowVia?: GoalReviewRowVia;
   note: string;
   /** Status the goal must still have when the lock is written: 'awaiting_approval' (parked) or 'running' (autoLock). */
   requireStatus?: GoalStatus;
@@ -254,6 +263,7 @@ export class GoalReviewService {
       (await this.lockDraft(goal, draft, evaluation, {
         actor: i.actor,
         via: i.via,
+        ...(i.rowVia ? { rowVia: i.rowVia } : {}),
         note: '',
         requireStatus: 'awaiting_approval',
       }));
@@ -354,10 +364,15 @@ export class GoalReviewService {
           tier: evaluation.tier,
         },
         meta.requireStatus ? { requireStatus: meta.requireStatus } : {},
-        { kind: 'approve_checks', note: meta.note, decidedBy: meta.actor, via: meta.via },
         {
           kind: 'approve_checks',
-          via: meta.via,
+          note: meta.note,
+          decidedBy: meta.actor,
+          via: meta.rowVia ?? meta.via,
+        },
+        {
+          kind: 'approve_checks',
+          via: meta.rowVia ?? meta.via,
           actor: meta.actor,
           tier: evaluation.tier,
           ...(meta.autoApprove ? { autoApprove: meta.autoApprove } : {}),
@@ -452,7 +467,8 @@ export class GoalReviewService {
     reason: string;
     runUnverified: boolean;
     actor: string;
-    via: 'web' | 'cli' | 'channel';
+    /** `mission_yolo`: a YOLO mission's `checks_redraft` (`createGoalChecksApprover.rejectParked`, packages/wiring). */
+    via: 'web' | 'cli' | 'channel' | 'mission_yolo';
   }): Promise<Goal> {
     const { store, runner } = this.deps;
     this.parked(i.goalId);

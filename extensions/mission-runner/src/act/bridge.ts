@@ -181,7 +181,8 @@ export interface ActBridgeDeps {
     | 'claimBacklogForGoal'
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
-  >;
+  > &
+    Partial<Pick<MissionStateMachine, 'skipByMission'>>;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   /** Holds a goal's estimate before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`). */
@@ -309,7 +310,8 @@ export class ActBridge {
     await this.#adopt(mission, charter, yolo, out);
     // The planner's items of the current version (`plan-adopt.ts`), before any goal starts.
     out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
-    // A goal that failed gets two more runs under YOLO, before the goals start (standard: the owner retries).
+    // A goal that failed gets two more runs under YOLO, before the goals start (standard: the owner retries);
+    // after them, or when the mission's review asked for it, the item is skipped (`retryFailedItems`).
     if (yolo) retryFailedItems(this.#deps, mission);
     await this.#startGoals(mission, charter, out);
     return out;

@@ -56,13 +56,22 @@ export function reviewFactsOf(
     rubricUnjudged: 0,
   };
   const judged: Array<{ weight: number; score: number }> = [];
+  const unjudgedIds: string[] = [];
+  const gaps: string[] = [];
   for (const c of verdict.perCriterion) {
     const outcome = outcomeOf(c, o.threshold);
+    // The feedback of a YOLO retry (`yoloReviewPolicy`): up to 5 criteria that did not pass.
+    if (outcome !== 'pass' && gaps.length < 5)
+      gaps.push(`${c.id}: ${c.gap ?? c.status ?? outcome}`);
     if (isRubric(c)) {
       if (outcome === 'fail') f.rubricFail++;
       else if (outcome === 'unsettled') f.rubricUnsettled++;
-      // No judge voted at all (a personality with no judge model): nothing could settle it, so it is never waived.
-      if (c.status === 'unverifiable' && (c.judges?.length ?? 0) === 0) f.rubricUnjudged++;
+      // No judge voted at all (a personality with no judge model): nothing could settle it. `accept_unjudged` waives
+      // it only when every check passed and the judged score meets the threshold (`yoloReviewPolicy`).
+      if (c.status === 'unverifiable' && (c.judges?.length ?? 0) === 0) {
+        f.rubricUnjudged++;
+        unjudgedIds.push(c.id);
+      }
       // As buildVerdict scores an item (verdict.ts): a pass counts its score (1 when absent), anything else 0.
       else judged.push({ weight: 1, score: outcome === 'pass' ? (c.score ?? 1) : 0 });
       continue;
@@ -88,5 +97,7 @@ export function reviewFactsOf(
     // Both strings are the verifier's own (`infraReviewReason`, infra-flags.ts; `verifyLocked`, verifier.ts).
     attributionUnknown: reason.includes('junit attribution unknown'),
     baselineMismatch: reason.includes('workspace baseline listing differs from the lock'),
+    rubricUnjudgedIds: unjudgedIds,
+    gaps,
   };
 }

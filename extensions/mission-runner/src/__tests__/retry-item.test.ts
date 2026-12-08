@@ -1,7 +1,8 @@
 // A failed backlog item has a way back: the owner retries it (`decideIdea(..., 'retry')`), and under
-// YOLO the mission retries it twice itself (`ActBridge`, `retryByMission`), then says what to do
-// (`item_failed`, `BlockedTracker`). Enforcers: `retryFailedItem` (retry-item.ts), the machine's two
-// doors, `ActBridge.#retryFailed`, `BlockedTracker.observe`.
+// YOLO the mission retries it twice itself (`ActBridge`, `retryByMission`), then skips it
+// (`skipByMission`), or, for a setup failure, says what to do (`item_failed`, `BlockedTracker`).
+// Enforcers: `retryFailedItem` / `skipFailedItem` (retry-item.ts), the machine's doors,
+// `retryFailedItems` (act/retry-failed.ts), `BlockedTracker.observe`.
 
 import type { MissionEvent } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
@@ -148,26 +149,30 @@ describe('YOLO retries a failed item twice', () => {
     failGoal(w, 'goal-3');
     ran = await run(w);
     expect(ran.goals).toEqual([]);
-    expect(stateOf(w, 'p1')).toBe('failed');
+    // Owner decision 3: past its retries the item is skipped, not left failed.
+    expect(stateOf(w, 'p1')).toBe('rejected');
     expect(retries(w)).toHaveLength(2);
     expect(w.goals.calls).toHaveLength(3);
   });
 
-  it('then says what to do: "<title> failed 3 times" and the retry command; an owner retry ends it', async () => {
+  it('then skips the item loudly: a skip decision and an item_skipped fyi, no item_failed block', async () => {
     const w = await seeded('yolo', [{ id: 'p1' }]);
     await run(w);
     for (const n of [1, 2, 3]) {
       failGoal(w, `goal-${n}`);
       await run(w);
     }
+    const events = w.h.store.listEvents('m1');
+    const skip = events.filter((e) => e.kind === 'decision' && e.refId === 'p1').at(-1);
+    expect(skip?.actor).toBe('mission:auto');
+    expect(JSON.parse(skip?.payloadJson ?? '{}')).toMatchObject({
+      decision: 'reject',
+      tool: 'item_skip',
+      reason: 'the goal failed after 2 retries',
+    });
+    const fyi = events.find((e) => e.kind === 'fyi' && e.payloadJson.includes('item_skipped'));
+    expect(JSON.parse(fyi?.payloadJson ?? '{}')).toMatchObject({ backlog_item_id: 'p1' });
     const tracker = new BlockedTracker({ store: w.h.view, audit: w.h.audit });
-    tracker.observe(w.h.mission(), w.c, {});
-    const open = openBlockedAll(w.h.store.listEvents('m1')).filter((r) => r.code === 'item_failed');
-    expect(open).toHaveLength(1);
-    expect(open[0]?.sentence).toBe('p1 failed 3 times.');
-    expect(open[0]?.fix).toContain('`ethos missions idea m1 p1 retry`');
-    expect(open[0]?.fix).toContain('reject');
-    w.h.machine.decideIdea('m1', 'p1', 'retry', OWNER.id);
     tracker.observe(w.h.mission(), w.c, {});
     expect(
       openBlockedAll(w.h.store.listEvents('m1')).filter((r) => r.code === 'item_failed'),

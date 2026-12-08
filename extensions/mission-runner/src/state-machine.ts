@@ -14,7 +14,7 @@ import type {
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import { parkItem, settleItemForGoal, settleParkedItem } from './backlog-moves';
-import { retryFailedItem } from './retry-item';
+import { retryFailedItem, skipFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
@@ -362,6 +362,11 @@ export class MissionStateMachine {
       throw new Error(`actor_not_mission: ${String(actor)} cannot retry for ${missionId}`);
     }
     return retryFailedItem(this.#deps, missionId, itemId, actor, reason);
+  }
+
+  /** YOLO skips a `failed` item as `mission:auto` (`skipFailedItem`; YOLO only: `ActBridge` calls it only then). */
+  skipByMission(missionId: string, itemId: string, reason: string): BacklogItem {
+    return skipFailedItem(this.#deps, missionId, itemId, reason);
   }
 
   /**
