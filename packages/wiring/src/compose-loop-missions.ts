@@ -183,7 +183,10 @@ export function composeLoopMissions(
               get: (id) => base.goalStore.get(id),
               latestDraft: (id) => base.goalStore.latestDraft?.(id) ?? null,
               getEvents: (id) => base.goalStore.getEvents?.(id) ?? [],
-              getAttempts: (id) => base.goalStore.getAttempts(id),
+              // Absent, `reviewOf` gives only the reason and a YOLO mission decides nothing.
+              ...(base.goalStore.getAttempts
+                ? { getAttempts: (id: string) => base.goalStore.getAttempts?.(id) ?? [] }
+                : {}),
               getLock: (id) => base.goalStore.getLock?.(id) ?? null,
             },
             host.act.goalReview,
