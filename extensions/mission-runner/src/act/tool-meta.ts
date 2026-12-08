@@ -10,11 +10,18 @@ const SHELL_TARGET = 'workspace:local';
 const EXTERNAL_COMMANDS: RegExp[] = [
   /(^|[;&|(\s'"])git(\s+-[a-zA-Z]\s+\S+|\s+--?\S+)*\s+(push|remote\s+(set-url|add))\b/,
   /(^|[;&|(\s'"])gh\s/,
-  /(^|[;&|(\s])(curl|wget)\b[^;&|]*(\s-X\s*(POST|PUT|PATCH|DELETE)\b|\s--data|\s-d\s|\s--upload-file|\s-T\s|\s--form|\s-F\s)/i,
+  // curl: the argument span ends at `;` `&` `|` or a newline (a backslash-newline continues it), so a
+  // `-d`/`-T`/`-F` on a later line (`[ -d dir ]`, `read -t 5`) is not blamed on the curl. It does not
+  // end at `)` (`curl "$(cat f)" -d x` must still be refused). Short flags are case-sensitive
+  // (`-f` fail, `-D` dump-header and `-t` are read-only); only the method name is not. A flag cluster
+  // (`-sd`, `-fsSL -X`) counts when every letter before the upload flag is a no-argument one.
+  /(^|[;&|(\s])curl\b(?:[^;&|\n]|\\\n)*(\s-[sSfLikvgqIjN#]*[dFT](?![A-Za-z])|\s--(data|upload-file|form|json)|\s(-[sSfLikvgqIjN#]*X|--request)[\s=]*['"]?([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\b)/,
+  // wget: `-T` is its timeout, so only the long body/method options count.
+  /(^|[;&|(\s])wget\b(?:[^;&|\n]|\\\n)*(\s--(post-|body-)|\s--method[\s=]*['"]?([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\b)/,
   /(^|[;&|(\s])(npm|pnpm|yarn)\s+publish\b/,
   /(^|[;&|(\s])docker\s+push\b/,
   /(^|[;&|(\s])(ssh|scp|sftp)\s/,
-  /(^|[;&|(\s])rsync\b[^;&|]*\S+:\S/,
+  /(^|[;&|(\s])rsync\b(?:[^;&|\n]|\\\n)*\S+:\S/,
 ];
 
 /**
