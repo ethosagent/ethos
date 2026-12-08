@@ -329,7 +329,9 @@ register_anchors:
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 57, contains: "export function autoAcceptedAt" }
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 99, contains: "export function landableAt" }
     - { path: packages/wiring/src/mission-review-facts.ts, line: 39, contains: "export function reviewFactsOf" }
-    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 72, contains: "export function autoLandable" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 75, contains: "export function autoLandable" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 94, contains: "export function autoRetryable" }
+    - { path: extensions/goal-verifier/src/verifier.ts, line: 483, contains: "const anchored = ctx.lock.payload.lockedFiles.length > 0;" }
     - { path: packages/wiring/src/goal-verification.ts, line: 251, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
@@ -341,7 +343,7 @@ register_anchors:
   G-MSN-LAND:
     - { path: extensions/mission-runner/src/act/land.ts, line: 75, contains: "export class MissionLander" }
   G-MSN-GOALAPPROVE:
-    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 122, contains: "export class MissionGoalApprover" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 142, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
     - { path: extensions/mission-runner/src/tell/blocked.ts, line: 297, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
