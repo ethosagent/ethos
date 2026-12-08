@@ -2,8 +2,12 @@
 // the goal's run lease registered (`SandboxRuntime.holderOf`), not under the process holder. Before this,
 // the seed claimed the box row as `process:<pid>:<uuid>`, so the plan turn's terminal (holder = the run
 // lease, `holderFor`) was refused: "workspace goal:<id> is held by another holder; <lease> is superseded".
-// Enforcer: the `boxes.managerFor` wrapper in `createMissionActBinding` (mission-act-binding.ts).
-// A stale holder stays refused by the manager's claim (execution-sandbox manager.test.ts, ledger-port-suite).
+// Enforcer: the `boxesFor` wrapper in `createMissionActBinding` (mission-act-binding.ts); a native turn
+// captures its lease once at turn start, so a holder change mid-turn does not move its undo (pinned below).
+// A resumed run (a new lease) takes over the box row through the in-process handover,
+// `SandboxLifecycleManager.adopt` (execution-sandbox lifecycle-rows.ts `adoptHold`), called from
+// `createSandboxGoalPort.prefetch`; pinned by goal-workspace-port.test.ts and manager.test.ts.
+// A stale or foreign holder stays refused by the manager's claim (manager.test.ts, ledger-port-suite).
 import { DefaultHookRegistry } from '@ethosagent/core';
 import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
 import type { AgentEvent } from '@ethosagent/types';
@@ -21,7 +25,10 @@ interface Call {
   holder: string | undefined;
 }
 
-async function planWith(holderOf: ((key: string) => string | undefined) | undefined) {
+async function planWith(
+  holderOf: ((key: string) => string | undefined) | undefined,
+  during?: () => void,
+) {
   rig = gitRig({ mounted: false });
   const inner = (await rig.boxes.managerFor()) as unknown as {
     exec: (k: string, c: string, o: object) => Promise<unknown>;
@@ -57,6 +64,7 @@ async function planWith(holderOf: ((key: string) => string | undefined) | undefi
   );
   const native: RunPlan = () =>
     (async function* () {
+      during?.();
       yield { type: 'done', text: 'ok', turnCount: 1 } as AgentEvent;
     })();
   const events: AgentEvent[] = [];
@@ -75,6 +83,19 @@ describe('mission plan turn box holder', () => {
     expect(events.some((e) => e.type === 'error')).toBe(false);
     const goalCalls = calls.filter((c) => c.key === 'goal:g1');
     expect(goalCalls.length).toBeGreaterThan(0);
+    expect(goalCalls.map((c) => c.holder)).toEqual(goalCalls.map(() => 'runner-a:1'));
+  });
+
+  it('the turn captures its lease once: a holder change mid-turn does not move the undo', async () => {
+    let lease: string | undefined = 'runner-a:1';
+    const { calls } = await planWith(
+      () => lease,
+      () => {
+        lease = 'runner-b:2'; // a resumed run registers its lease while this turn is still running
+      },
+    );
+    const goalCalls = calls.filter((c) => c.key === 'goal:g1');
+    expect(goalCalls.length).toBeGreaterThan(1);
     expect(goalCalls.map((c) => c.holder)).toEqual(goalCalls.map(() => 'runner-a:1'));
   });
 

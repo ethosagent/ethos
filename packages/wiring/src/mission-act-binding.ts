@@ -147,7 +147,9 @@ export function createMissionActBinding(deps: {
     if (act === undefined) throw new Error('mission_act_unbound');
     return act;
   };
-  const boxes: MissionBoxes = {
+  // `turn` fixes the holder for one native turn (its lease, captured once at turn start, or none);
+  // without it each exec reads the live `holderOf`.
+  const boxesFor = (turn?: { lease: string | undefined }): MissionBoxes => ({
     managerFor: async (missionId) => {
       const provider = await bound().providerOf(missionId);
       if (provider === undefined) return null;
@@ -161,12 +163,13 @@ export function createMissionActBinding(deps: {
       return {
         capabilities: manager.capabilities,
         exec: (key, cmd, o, ctx = {}) => {
-          const holder = ctx.holder ?? deps.sandbox.holderOf?.(key);
+          const holder = ctx.holder ?? (turn ? turn.lease : deps.sandbox.holderOf?.(key));
           return manager.exec(key, cmd, o, holder === undefined ? ctx : { ...ctx, holder });
         },
       };
     },
-  };
+  });
+  const boxes = boxesFor();
   const acp: AcpMissionDeps = {
     resolve: (job) => {
       if (act !== undefined) return act.missionOfGoalKey(job.parentSessionKey);
@@ -208,7 +211,6 @@ export function createMissionActBinding(deps: {
   // Git runs UNDER the tick's write lock (review 4: only the Think model call gives it back), each
   // call bounded by its own git timeout; see `mission-tick-lock.ts`.
   const gitExec = createMissionGitExec({ host, boxes });
-  const planGuard = createPlanRepoGuard(boxes);
   const bundleOf: GitBundleOf =
     stateDir === undefined || gitBin === null
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
@@ -264,9 +266,12 @@ export function createMissionActBinding(deps: {
     [sessionKey, firstMessage, o]: [string, string, O],
   ): AsyncGenerator<AgentEvent> {
     const mission = goalId === null ? null : runtime.missionOfGoalKey(`goal:${goalId}`);
+    // M1: this turn's seed, snapshot and undo exec under the lease held when the turn started, even
+    // if a resumed run registers another meanwhile (pinned by `mission-lease-holder.test.ts`).
+    const turnBoxes = boxesFor({ lease: deps.sandbox.holderOf?.(`goal:${goalId}`) });
     if (mission !== null) {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { host, boxes: turnBoxes, remoteOf: gitRemoteOf, stagingDirOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) {
@@ -292,6 +297,7 @@ export function createMissionActBinding(deps: {
       return;
     }
     const key = `goal:${mission.goalId}`;
+    const planGuard = createPlanRepoGuard(turnBoxes);
     const before = await planGuard.snapshot(mission.missionId, key);
     if (before === null) {
       yield errorEvent('the box repo could not be read before planning', 'mission_plan_unreadable');
