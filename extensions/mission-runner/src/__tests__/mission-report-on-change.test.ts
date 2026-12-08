@@ -26,6 +26,43 @@ describe('Tell: cadence.report on_change (D19)', () => {
     expect(s.reports()).toHaveLength(2);
   });
 
+  it('a report whose facts equal the last sent one is stored skipped_empty and not sent', async () => {
+    const s = await reporterSetup({ cadence: { report: 'on_change' } });
+    s.at(0, '01:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    s.at(0, '02:00');
+    s.shipped('Opened PR 1');
+    s.at(0, '03:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.sent).toHaveLength(2);
+    // The same line again in a later period: the report would read the same, so it is not sent.
+    s.at(0, '03:30');
+    s.shipped('Opened PR 1');
+    s.at(0, '04:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.turns).toHaveLength(2);
+    expect(s.sent).toHaveLength(2);
+    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'sent', 'skipped_empty']);
+    // New facts report again.
+    s.at(0, '04:30');
+    s.shipped('Opened PR 2');
+    s.at(0, '05:00');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.sent).toHaveLength(3);
+  });
+
+  it('a daily report is never skipped for equal facts', async () => {
+    const s = await reporterSetup({ cadence: { report: '08:30', timezone: 'UTC' } });
+    s.shipped('Opened PR 1');
+    s.at(0, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    s.at(1, '08:00');
+    s.shipped('Opened PR 1');
+    s.at(1, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'sent']);
+  });
+
   it('a runner tick reports an active mission and a failing reporter does not abort the tick', async () => {
     const s = await reporterSetup({ cadence: { report: 'on_change' } });
     s.at(0, '01:00');

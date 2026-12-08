@@ -16,8 +16,8 @@ describe('Tell: paused, stopped and ended missions', () => {
     s.at(0, '14:00');
     s.machine.transition(
       'm1',
-      { state: 'paused', pausedReason: { code: 'owner_paused', message: 'pausing' } },
-      OWNER.id,
+      { state: 'paused', pausedReason: { code: 'charter_invalid', message: 'charter is bad' } },
+      'system',
     );
     s.at(0, '14:05');
     const runner = s.runner({ reporter: s.reporter });
@@ -28,6 +28,46 @@ describe('Tell: paused, stopped and ended missions', () => {
     s.at(0, '14:30');
     await runner.tick();
     expect(s.reports()).toHaveLength(2);
+  });
+
+  it('an owner pause sends no final report, and is marked so it is not looked at again', async () => {
+    const s = await reporterSetup({ cadence: { report: '08:30', timezone: 'UTC' } });
+    s.shipped('Opened PR 1');
+    s.at(0, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    s.at(0, '14:00');
+    s.machine.transition(
+      'm1',
+      { state: 'paused', pausedReason: { code: 'owner_paused', message: 'pausing' } },
+      OWNER.id,
+    );
+    s.at(0, '14:05');
+    const runner = s.runner({ reporter: s.reporter });
+    await runner.tick();
+    expect(s.turns).toHaveLength(1);
+    expect(s.sent).toHaveLength(1);
+    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'skipped_empty']);
+    s.at(0, '14:30');
+    await runner.tick();
+    expect(s.reports()).toHaveLength(2);
+  });
+
+  it('an owner pause with something shipped in the period still reports it', async () => {
+    const s = await reporterSetup({ cadence: { report: '08:30', timezone: 'UTC' } });
+    s.at(0, '08:31');
+    await s.reporter.maybeReport(s.row(), s.charter);
+    s.at(0, '13:00');
+    s.shipped('Opened PR 2');
+    s.at(0, '14:00');
+    s.machine.transition(
+      'm1',
+      { state: 'paused', pausedReason: { code: 'owner_paused', message: 'pausing' } },
+      OWNER.id,
+    );
+    s.at(0, '14:05');
+    await s.runner({ reporter: s.reporter }).tick();
+    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'sent']);
+    expect(s.turns.at(-1)?.text).toContain('Opened PR 2');
   });
 
   it('a stop is reported on the next tick', async () => {

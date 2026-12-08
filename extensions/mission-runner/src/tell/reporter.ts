@@ -2,14 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { redactString } from '@ethosagent/safety-redact';
 import type {
   Mission,
+  MissionEvent,
   MissionReport,
   MissionReportKind,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { isOwnerActor } from '../actor';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from './audit';
 import {
   collectMissionFacts,
+  missionFactsKey,
   missionReportIsEmpty,
   parseMissionFacts,
   renderMissionFacts,
@@ -221,13 +224,17 @@ export class MissionReporter {
     return this.#moved(mission, reports);
   }
 
-  /** A `state_changed` event after the last report's period (or the mission's creation). */
-  #moved(mission: Mission, reports: readonly MissionReport[]): boolean {
+  /** The `state_changed` events after the last report's period (or the mission's creation). */
+  #moves(mission: Mission, reports: readonly MissionReport[]): MissionEvent[] {
     const last = reports.filter((r) => r.periodEnd !== null).at(-1)?.periodEnd ?? null;
     const since = last ?? mission.createdAt;
     return this.#deps.store
       .listEvents(mission.id, { sinceAt: since })
-      .some((e) => e.kind === 'state_changed' && e.at > since);
+      .filter((e) => e.kind === 'state_changed' && e.at > since);
+  }
+
+  #moved(mission: Mission, reports: readonly MissionReport[]): boolean {
+    return this.#moves(mission, reports).length > 0;
   }
 
   /**
@@ -255,8 +262,17 @@ export class MissionReporter {
     if (final) {
       // One more report for the move into paused, stopped or ended, outside the cadence. An `fyi`,
       // so it is not the day's scheduled report.
-      if (!this.#moved(mission, reports)) return null;
-      return this.#open(mission, reports, channelRaw, channel, { kind: 'fyi', markEmpty: true });
+      const moves = this.#moves(mission, reports);
+      if (moves.length === 0) return null;
+      // The owner paused it themselves: they know. Report only if something else happened
+      // (`reporter-paused.test.ts`); a system pause, a stop and an end still report.
+      const ownerPause =
+        mission.state === 'paused' && moves.every((e) => isOwnerActor({ id: e.actor }));
+      return this.#open(mission, reports, channelRaw, channel, {
+        kind: 'fyi',
+        markEmpty: true,
+        ownerPause,
+      });
     }
     const cadence = charter.cadence?.report ?? (await this.#deps.defaultReportTime?.(mission.id));
     if (cadence === undefined) return null;
@@ -276,6 +292,7 @@ export class MissionReporter {
     return this.#open(mission, reports, channelRaw, channel, {
       kind: cadence === 'on_change' ? 'fyi' : 'daily',
       markEmpty: cadence !== 'on_change',
+      skipRepeat: cadence === 'on_change',
     });
   }
 
@@ -333,7 +350,14 @@ export class MissionReporter {
     reports: readonly MissionReport[],
     channelRaw: string,
     channel: MissionOwnerChannel,
-    opts: { kind: MissionReportKind; markEmpty: boolean },
+    opts: {
+      kind: MissionReportKind;
+      markEmpty: boolean;
+      /** The move is the owner's own pause: it is no news by itself. */
+      ownerPause?: boolean;
+      /** `on_change`: facts equal to the last sent report's (period aside) are not sent again. */
+      skipRepeat?: boolean;
+    },
   ): ReportJob | null {
     const { store } = this.#deps;
     // A failed row's period is not reported on: the next report covers it too.
@@ -343,8 +367,16 @@ export class MissionReporter {
     const until = this.#deps.now().toISOString();
     const facts = collectMissionFacts(store, mission.id, since, until);
     if (facts === null) throw new Error(`mission_not_found: ${mission.id}`);
-    const empty = missionReportIsEmpty(facts);
-    if (empty && !opts.markEmpty) return null;
+    const quiet = missionReportIsEmpty(facts);
+    if (quiet && !opts.markEmpty) return null;
+    // `on_change` leaves no row for a quiet period, but marks a repeat so its period is not reported twice.
+    const lastSent =
+      opts.skipRepeat === true ? reports.filter((r) => r.state === 'sent').at(-1) : undefined;
+    const lastFacts = lastSent === undefined ? null : parseMissionFacts(lastSent.factsJson);
+    const empty =
+      quiet ||
+      (opts.ownerPause === true && missionReportIsEmpty({ ...facts, stateChanges: [] })) ||
+      (lastFacts !== null && missionFactsKey(lastFacts) === missionFactsKey(facts));
     const factsJson = JSON.stringify(facts);
     // The marker: written BEFORE the empty check returns and before any LLM call or send.
     const row = store.insertReport({

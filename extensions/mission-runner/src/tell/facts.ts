@@ -2,6 +2,7 @@ import { wrapUntrusted } from '@ethosagent/safety-injection';
 import { redactString } from '@ethosagent/safety-redact';
 import type { MissionEvent, MissionState, MissionStoreNoUpdate } from '@ethosagent/types';
 import { z } from 'zod';
+import { sha256 } from '../sha256';
 
 /** Longest fact line kept; a longer one is cut so a report turn never swallows a payload. */
 const MAX_FACT_CHARS = 200;
@@ -85,6 +86,15 @@ export function missionReportIsEmpty(facts: MissionReportFacts): boolean {
     facts.plannedBuilds.length === 0 &&
     facts.suggestions.length === 0
   );
+}
+
+/**
+ * A hash of what a report says: the facts with the period stripped, so two windows with the same
+ * news compare equal. `MissionReporter.#open` uses it under `on_change` to skip a repeat
+ * (`mission-report-on-change.test.ts`).
+ */
+export function missionFactsKey(facts: MissionReportFacts): string {
+  return sha256(JSON.stringify({ ...facts, since: '', until: '' }));
 }
 
 const section = (heading: string, lines: readonly string[]): string =>
