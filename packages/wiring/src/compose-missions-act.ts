@@ -336,8 +336,13 @@ export interface MissionActRuntime {
   workspaceFolderOf(
     missionId: string,
   ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
-  /** Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item resolves. */
+  /**
+   * Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item
+   * resolves, or the goal's own origin is not `mission:<that item's mission>`.
+   */
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
+  /** One `fyi` event (actor `system`) on the mission's timeline, e.g. a planning turn's change was undone. */
+  noteFyi(missionId: string, payload: Record<string, unknown>): void;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
   ledger: Pick<MissionActionLedger, 'run'>;
   /** The one `MissionBudget` (`ActParts.budget`), opened on first use: a paid `service_create` holds through it. */
@@ -491,6 +496,9 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       const { view, charters } = d.built();
       const item = view.findBacklogByGoalId(goalId);
       if (item === null) return null;
+      // The goal's own origin must name the item's mission (as `missionOfGoalKey` does): a goal linked
+      // to a backlog item of another mission, or a plain goal, is no mission goal.
+      if (d.goalStore.get(goalId)?.origin !== `mission:${item.missionId}`) return null;
       if (item.kind !== 'code') return { kind: 'native' };
       const charter = await charters.load(item.missionId);
       const agent = charter === null ? null : resolveMissionCodingAgent(charter, codingAgents);
@@ -498,6 +506,9 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       return agent.name === BUILTIN_CODING_AGENT
         ? { kind: 'native' }
         : { kind: 'acp', agent: agent.name };
+    },
+    noteFyi: (missionId, payload) => {
+      d.built().audit.append({ missionId, kind: 'fyi', actor: 'system', payload });
     },
     ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
     budget: { reserve: (input) => d.built().act.budget.reserve(input) },

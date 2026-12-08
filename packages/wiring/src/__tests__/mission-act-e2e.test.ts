@@ -24,7 +24,7 @@ import type {
   Tool,
   ToolContext,
 } from '@ethosagent/types';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { composeLoopMissions } from '../compose-loop-missions';
 import type { MissionsRuntime } from '../compose-missions';
 import { DisposerStack } from '../disposer-stack';
@@ -280,6 +280,17 @@ describe('mission Act path, end to end', () => {
     // A second tick makes no second goal.
     await r.rt.tick();
     expect(goals.list()).toHaveLength(1);
+  });
+
+  it('(a2) runnerFor answers a goal only when its own origin is mission:<the item mission>', async () => {
+    const r = rig();
+    const goal = await adoptedGoal(r);
+    for (const origin of ['web', 'mission:other']) {
+      const spy = vi.spyOn(goals, 'get').mockReturnValue({ ...goal, origin });
+      expect(await r.rt.act.runnerFor(goal.id)).toBeNull();
+      spy.mockRestore();
+    }
+    expect(await r.rt.act.runnerFor(goal.id)).toEqual({ kind: 'native' });
   });
 
   it('(b) a goal turn calling terminal `git push <url>` is refused use_mission_tool, one tool_blocked', async () => {

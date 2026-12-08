@@ -24,6 +24,7 @@ import {
   type HostGit,
   type HostSpawn,
 } from './mission-host-git';
+import { createPlanRepoGuard, type PlanUndo } from './mission-plan-guard';
 import {
   createMaterializer,
   type MaterializeResult,
@@ -104,6 +105,8 @@ const HOST_FS: ReadonlySet<string> = new Set(HOST_FS_TOOLS);
 
 const errorEvent = (error: string, code: string): AgentEvent => ({ type: 'error', error, code });
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** The planning turn's session key (`goal:<id>:plan`). */
+const PLAN_KEY = /^goal:[^:]+:plan$/;
 const RESOLVE_TRIES = 5;
 const RESOLVE_GAP_MS = 200;
 
@@ -197,6 +200,7 @@ export function createMissionActBinding(deps: {
   // Git runs UNDER the tick's write lock (review 4: only the Think model call gives it back), each
   // call bounded by its own git timeout; see `mission-tick-lock.ts`.
   const gitExec = createMissionGitExec({ host, boxes });
+  const planGuard = createPlanRepoGuard(boxes);
   const bundleOf: GitBundleOf =
     stateDir === undefined || gitBin === null
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
@@ -267,10 +271,47 @@ export function createMissionActBinding(deps: {
     // also be where exec runs. Core re-checks the audience, key and memory gate
     // (`admitsMissionContainedExec`) and the grant gate re-asks per call (`exec_not_contained`).
     if (!contained(o.personalityId, sessionKey)) {
-      yield* native(sessionKey, firstMessage, o);
+      // The caller's `o` must not carry a `containedExec` this branch did not set.
+      yield* native(sessionKey, firstMessage, { ...o, containedExec: undefined });
       return;
     }
-    yield* native(sessionKey, `${firstMessage}\n\n${BOX_NOTE}`, { ...o, containedExec: true });
+    const turn = (): AsyncGenerator<AgentEvent> =>
+      native(sessionKey, `${firstMessage}\n\n${BOX_NOTE}`, { ...o, containedExec: true });
+    // A planning turn runs in the box repo BEFORE the verifier's baseline: whatever it changed is
+    // undone afterwards (`createPlanRepoGuard`, G-MSN-EXEC), or the turn fails closed.
+    if (mission === null || !PLAN_KEY.test(sessionKey)) {
+      yield* turn();
+      return;
+    }
+    const key = `goal:${mission.goalId}`;
+    const before = await planGuard.snapshot(mission.missionId, key);
+    if (before === null) {
+      yield errorEvent('the box repo could not be read before planning', 'mission_plan_unreadable');
+      return;
+    }
+    let undone: PlanUndo = { changed: false, ok: true, headMoved: false, dirty: false };
+    try {
+      yield* turn();
+    } finally {
+      undone = await planGuard.undo(mission.missionId, key, before);
+      if (undone.changed) {
+        runtime.noteFyi(mission.missionId, {
+          code: undone.ok ? 'plan_changes_undone' : 'plan_undo_failed',
+          title: undone.ok
+            ? 'planning changed the code; the change was undone'
+            : 'planning changed the code and the change could not be undone',
+          goalId: mission.goalId,
+          headMoved: undone.headMoved,
+          dirty: undone.dirty,
+        });
+      }
+    }
+    if (!undone.ok) {
+      yield errorEvent(
+        'the planning turn changed the repo and it could not be reset',
+        'mission_plan_undo_failed',
+      );
+    }
   }
 
   async function* plan(native: RunPlan, args: Parameters<RunPlan>): AsyncGenerator<AgentEvent> {
