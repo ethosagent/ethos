@@ -1,4 +1,10 @@
-import type { BacklogItem, Goal, MissionStoreNoUpdate, VerificationLevel } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Goal,
+  MissionEvent,
+  MissionStoreNoUpdate,
+  VerificationLevel,
+} from '@ethosagent/types';
 import { missionActor } from '../actor';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionBudget } from './budget';
@@ -11,16 +17,48 @@ import { findGoalHold } from './goal-hold';
  */
 export const COST_CAP_TEXT_PREFIX = "Stopped at the goal's cost cap";
 
-/** A goal error that is a seed block, not a failure of the item's work: the folder differs, or the box could not be reached. */
-const SEED_BLOCK = /mission_seed_failed: (?:seed_folder_diverged|box_unavailable|box_probe_failed)/;
+/**
+ * A goal error that is a seed block, not a failure of the item's work: the folder differs, or the box could not be
+ * reached. Anchored to the start of the goal's error text (the planner prefixes `Planning failed: `), so the same
+ * words in the middle of an unrelated error never match. Pinned by `seed-requeue.test.ts`.
+ */
+export const SEED_BLOCK =
+  /^(?:Planning failed: )?mission_seed_failed: (?:seed_folder_diverged|box_unavailable|box_probe_failed)/;
+/** Seed requeues an item gets (counted from events, since its last retry) before it is failed for the owner to clear. */
+export const SEED_REQUEUE_CAP = 6;
 /** How long the bridge leaves a requeued item alone, derived from its newest requeued `goal_ended` event. */
 export const SEED_RETRY_MS = 10 * 60_000;
+
+/** Requeued `goal_ended` events of the item after its newest `retry` decision (a retry starts the count again). */
+function requeuesSinceRetry(events: readonly MissionEvent[], itemId: string): number {
+  let n = 0;
+  for (const e of events) {
+    let p: unknown;
+    try {
+      p = JSON.parse(e.payloadJson);
+    } catch {
+      continue; // An unreadable payload is not this item's.
+    }
+    if (typeof p !== 'object' || p === null) continue;
+    if (e.kind === 'decision' && e.refId === itemId && Reflect.get(p, 'decision') === 'retry') {
+      n = 0;
+    } else if (
+      e.kind === 'goal' &&
+      Reflect.get(p, 'code') === 'goal_ended' &&
+      Reflect.get(p, 'item_id') === itemId &&
+      Reflect.get(p, 'requeued') === true
+    ) {
+      n += 1;
+    }
+  }
+  return n;
+}
 
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
 export type MissionGoalEndStatus = 'completed' | 'exhausted' | 'failed' | 'cancelled';
 
 export interface GoalEndedDeps {
-  store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId' | 'listReservations'>;
+  store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId' | 'listReservations' | 'listEvents'>;
   machine: Pick<MissionStateMachine, 'settleBacklogForGoal' | 'requeueAfterSeed'>;
   budget: Pick<MissionBudget, 'settle'>;
 }
@@ -61,7 +99,13 @@ export function createOnGoalEnded(
     if (item === null || goal.origin !== `mission:${item.missionId}`) return;
     // A seed block never fails the item (G-MSN-WSFOLDER): back to `adopted`, the hold settled at what the goal
     // spent, no retry counted; the bridge waits 10 minutes (`SEED_RETRY_MS`). Pinned by `seed-requeue.test.ts`.
-    if (status === 'failed' && SEED_BLOCK.test(goal.errorText ?? '')) {
+    // After `SEED_REQUEUE_CAP` requeues the block falls through to the normal failure below: the item is `failed`
+    // with the error text kept, which `BlockedTracker` shows as `seed_parked` and `retryFailedItem` can retry.
+    if (
+      status === 'failed' &&
+      SEED_BLOCK.test(goal.errorText ?? '') &&
+      requeuesSinceRetry(deps.store.listEvents(item.missionId), item.id) < SEED_REQUEUE_CAP
+    ) {
       const requeued = deps.machine.requeueAfterSeed(goal.id, {
         status,
         verificationLevel,

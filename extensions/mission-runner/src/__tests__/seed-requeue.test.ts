@@ -6,8 +6,8 @@
 // `BlockedTracker.observe`, `blockedCopy` in tell/blocked.ts.
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { createOnGoalEnded } from '../act/goal-ended';
-import { retryCounts } from '../retry-item';
+import { createOnGoalEnded, SEED_REQUEUE_CAP } from '../act/goal-ended';
+import { retryCounts, retryFailedItem } from '../retry-item';
 import { BlockedTracker, blockedCopy } from '../tell/blocked';
 import { briefPort, CHARTER, goalPort, hostSetup } from './bridge-fixtures';
 
@@ -102,6 +102,107 @@ describe('a seed block sends the item back to adopted', () => {
   });
 });
 
+// Review finding 4: the seed-block match is anchored to the start of the goal's error (optionally behind
+// `Planning failed: `), so text in the middle of an unrelated error never requeues; and an item that keeps
+// hitting the block is parked after `SEED_REQUEUE_CAP` requeues. Enforcer: `createOnGoalEnded`.
+describe('the seed-block match is anchored and capped', () => {
+  it('requeues the live text, with its Planning failed prefix', async () => {
+    const { h } = hostWithCodeItems([{ id: 'i1', rank: 1, state: 'adopted' }]);
+    const goalId = (await run(h)).goals[0]?.goalId ?? '';
+    ended(h)(
+      {
+        id: goalId,
+        origin: 'mission:m1',
+        costUsd: 0,
+        errorText: `Planning failed: ${SEED_ERROR}`,
+      },
+      'failed',
+      null,
+    );
+    expect(h.store.listBacklog('m1')[0]?.state).toBe('adopted');
+  });
+
+  it('does not requeue an unrelated error that mentions the text mid-string', async () => {
+    const { h } = hostWithCodeItems([{ id: 'i1', rank: 1, state: 'adopted' }]);
+    const goalId = (await run(h)).goals[0]?.goalId ?? '';
+    ended(h)(
+      {
+        id: goalId,
+        origin: 'mission:m1',
+        costUsd: 0,
+        errorText: 'The tests printed mission_seed_failed: box_unavailable and then crashed',
+      },
+      'failed',
+      null,
+    );
+    expect(h.store.listBacklog('m1')[0]?.state).toBe('failed');
+  });
+
+  it('parks the item once it was requeued 6 times: failed with the paths, a blocked reason, retryable', async () => {
+    let at = Date.now();
+    const { h } = hostWithCodeItems([{ id: 'i1', rank: 1, state: 'adopted' }], { now: () => at });
+    for (let n = 1; n <= 7; n++) {
+      const goalId = (await run(h)).goals[0]?.goalId ?? '';
+      expect(goalId).not.toBe('');
+      ended(h)(
+        { id: goalId, origin: 'mission:m1', costUsd: 0, errorText: SEED_ERROR },
+        'failed',
+        null,
+      );
+      expect(h.store.listBacklog('m1')[0]?.state).toBe(
+        n <= SEED_REQUEUE_CAP ? 'adopted' : 'failed',
+      );
+      at += 11 * 60_000;
+    }
+    const tracker = new BlockedTracker({ store: h.view, audit: h.audit });
+    tracker.observe(h.mission(), CHARTER, { start: undefined, budget: {} });
+    const open = h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'blocked')
+      .map((e) => JSON.parse(e.payloadJson) as { code: string; cleared: boolean; fix?: string });
+    expect(open.at(-1)).toMatchObject({ code: 'seed_parked', cleared: false });
+    expect(open.at(-1)?.fix).toContain('ethos missions idea m1 i1 retry');
+    // The one door a parked item has: the owner's retry (`retryFailedItem` accepts a failed item).
+    retryFailedItem({ store: h.store, audit: h.audit }, 'm1', 'i1', 'web:admin', undefined);
+    expect(h.store.listBacklog('m1')[0]?.state).toBe('adopted');
+    // The retry resets the count: the next seed block requeues again instead of parking at once.
+    const goalId = (await run(h)).goals[0]?.goalId ?? '';
+    ended(h)(
+      { id: goalId, origin: 'mission:m1', costUsd: 0, errorText: SEED_ERROR },
+      'failed',
+      null,
+    );
+    expect(h.store.listBacklog('m1')[0]?.state).toBe('adopted');
+  });
+
+  it('seed_parked copy names the paths and the retry command, or the box when no paths', () => {
+    const withPaths = blockedCopy(
+      'seed_parked',
+      'm1',
+      {
+        id: 'i1',
+        title: 'Add login',
+        times: 1,
+        error: 'mission_seed_failed: seed_folder_diverged: notes.txt, src/a.ts',
+      },
+      undefined,
+    );
+    expect(withPaths.sentence).toContain('Add login');
+    expect(withPaths.sentence).toContain('notes.txt, src/a.ts');
+    expect(withPaths.fix).toBe(
+      'Clear the listed files from the workspace folder (move them out, or commit them to the remote yourself), then run `ethos missions idea m1 i1 retry`.',
+    );
+    const box = blockedCopy('seed_parked', 'm1', {
+      id: 'i1',
+      title: 'Add login',
+      times: 1,
+      error: 'mission_seed_failed: box_unavailable',
+    });
+    expect(box.fix).toContain('ethos missions preflight m1');
+    expect(box.fix).toContain('ethos missions idea m1 i1 retry');
+  });
+});
+
 describe('the bridge waits 10 minutes after a seed block', () => {
   it('does not start the item again inside 10 minutes, and does after', async () => {
     let at = Date.now();
@@ -136,7 +237,11 @@ describe('the bridge never starts a code goal on top of unaccepted earlier work'
     { id: 'i2', rank: 2, state: 'adopted' as const },
   ];
   type Work = { status?: string; verificationLevel?: string | null; verifiedSha?: string | null };
-  const withWork = (work: Work | undefined, over: Record<string, unknown> = {}, level: 0 | 1 | 2 = 2) =>
+  const withWork = (
+    work: Work | undefined,
+    over: Record<string, unknown> = {},
+    level: 0 | 1 | 2 = 2,
+  ) =>
     hostWithCodeItems(
       earlierThenNext,
       { goalWorkOf: () => work, hasBox: async () => true, ...over } as never,
@@ -161,7 +266,11 @@ describe('the bridge never starts a code goal on top of unaccepted earlier work'
   });
 
   it('waits while a verified goal has no recorded commit yet', async () => {
-    const { h } = withWork({ status: 'completed', verificationLevel: 'verified', verifiedSha: null });
+    const { h } = withWork({
+      status: 'completed',
+      verificationLevel: 'verified',
+      verifiedSha: null,
+    });
     expect((await run(h)).startBlocked).toMatchObject({
       code: 'waiting_earlier_item',
       earlierWhy: 'recording',
@@ -197,9 +306,12 @@ describe('the bridge never starts a code goal on top of unaccepted earlier work'
   });
 
   it('does not wait for a mission with no box (the host provider)', async () => {
-    const { h } = withWork({ status: 'needs_review', verificationLevel: 'unverified' }, {
-      hasBox: async () => false,
-    });
+    const { h } = withWork(
+      { status: 'needs_review', verificationLevel: 'unverified' },
+      {
+        hasBox: async () => false,
+      },
+    );
     const out = await run(h);
     expect(out.startBlocked).toBeUndefined();
     expect(out.goals).toHaveLength(1);

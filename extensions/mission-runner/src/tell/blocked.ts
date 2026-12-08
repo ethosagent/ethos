@@ -5,6 +5,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
+import { SEED_BLOCK } from '../act/goal-ended';
 import type { LandStall } from '../act/land';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts } from '../retry-item';
@@ -32,6 +33,7 @@ export const BLOCKED_CODES = [
   'goal_checks_unlockable',
   'goal_needs_review',
   'seed_waiting',
+  'seed_parked',
   'waiting_earlier_item',
   'no_progress',
   'tick_failed',
@@ -162,6 +164,23 @@ export function blockedCopy(
       return {
         sentence: `${title} is waiting: the workspace folder ${folder} has changes that are not on ${main} or in an earlier goal's work (${paths}).`,
         fix: `Move those files out of the folder, or commit them to ${main} yourself; the item starts again on its own within 10 minutes.`,
+      };
+    }
+    case 'seed_parked': {
+      // A failed item whose goal kept hitting a seed block (`SEED_REQUEUE_CAP`): `item.error` is the goal's text.
+      const ref = item?.id ?? '<item id>';
+      const title = item?.title ?? 'An item';
+      const paths = /seed_folder_diverged: (.*)$/.exec(item?.error ?? '')?.[1] ?? '';
+      const retry = `run \`ethos missions idea ${id} ${ref} retry\``;
+      if (paths === '') {
+        return {
+          sentence: `${title} stopped starting: its goal box could not be reached after several tries.`,
+          fix: `Run \`ethos missions preflight ${id}\`, follow its Fix lines, then ${retry}.`,
+        };
+      }
+      return {
+        sentence: `${title} stopped starting: its workspace folder still holds changes the goal cannot start from (${paths}).`,
+        fix: `Clear the listed files from the workspace folder (move them out, or commit them to the remote yourself), then ${retry}.`,
       };
     }
     case 'waiting_earlier_item': {
@@ -494,6 +513,8 @@ export class BlockedTracker {
     }
     const stuck = this.#spentRetries(mission.id);
     checks.push(['item_failed', stuck !== undefined]);
+    const parked = this.#seedParked(mission.id);
+    checks.push(['seed_parked', parked !== undefined]);
     if (facts.goal !== undefined) {
       const none = facts.goal.awaiting && facts.goal.noChecks === true;
       const unlockable = facts.goal.awaiting && facts.goal.unlockable === true;
@@ -525,7 +546,7 @@ export class BlockedTracker {
           this.#deps,
           mission,
           code,
-          code === 'item_failed' ? stuck : undefined,
+          code === 'item_failed' ? stuck : code === 'seed_parked' ? parked : undefined,
           code === 'tick_failed'
             ? facts.failed
             : facts.start?.code === code && code === 'seed_waiting'
@@ -568,6 +589,32 @@ export class BlockedTracker {
           title: item.title,
           times: total + 1,
           ...(error === undefined ? {} : { error }),
+        };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * A current-version `failed` item whose last goal error is a seed block: `createOnGoalEnded` fails it only
+   * after `SEED_REQUEUE_CAP` requeues, so the owner has to clear the folder (or the box) and retry it.
+   */
+  #seedParked(missionId: string): FailedItem | undefined {
+    const { store } = this.#deps;
+    const current = currentVersion(store.listVersions?.(missionId) ?? []);
+    const events = store.listEvents(missionId);
+    for (const item of store.listBacklog(missionId, 'failed')) {
+      const error = lastGoalError(events, item.id);
+      if (
+        (current === undefined || item.versionId === current.versionId) &&
+        error !== undefined &&
+        SEED_BLOCK.test(error)
+      ) {
+        return {
+          id: item.id,
+          title: item.title,
+          times: retryCounts(events, item.id).total + 1,
+          error,
         };
       }
     }
