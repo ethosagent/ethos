@@ -39,9 +39,11 @@ import { runPlanningPhase, spent } from './plan-run';
 import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
 import {
   classifyFailure,
+  exhaustedInfo,
   isPlateau,
   judgedSpec,
   type RetryStrategy,
+  rejectionGaps,
   retryContextFor,
 } from './retry-context';
 import {
@@ -1427,7 +1429,7 @@ export class GoalRunner {
 
     this.store.appendEvent(goalId, 'complete_rejected', {
       score: verdict.score,
-      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+      gaps: rejectionGaps(verdict),
     });
     this.setStatus(run, goalId, 'retrying');
 
@@ -1542,12 +1544,7 @@ export class GoalRunner {
     }
 
     if (attemptN >= goal.maxAttempts) {
-      if (
-        this.setStatus(run, goalId, 'exhausted', {
-          outputPartial: output,
-          verificationLevel: 'unverified',
-        })
-      ) {
+      if (this.setStatus(run, goalId, 'exhausted', exhaustedInfo(output, verdict))) {
         this.notify.fireGoalExhausted(goal, output, verdict);
       }
       return false;
@@ -1555,7 +1552,7 @@ export class GoalRunner {
 
     this.store.appendEvent(goalId, 'complete_rejected', {
       score: verdict.score,
-      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+      gaps: rejectionGaps(verdict),
     });
     this.setStatus(run, goalId, 'retrying');
     return false;

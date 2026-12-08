@@ -13,6 +13,43 @@ function isSandboxFailure(cr: CriterionResult): boolean {
   return cr.method === 'sandbox' && cr.status === 'fail';
 }
 
+/** Readable text for a verdict flag that explains a rejection when no criterion carries a gap. */
+const FLAG_TEXT: Record<string, string> = {
+  workspace_not_committed:
+    'The work is not committed: run `git add -A && git commit` on the current branch before finishing; verification checks only the committed HEAD.',
+};
+
+/**
+ * Why a verdict was rejected: the criteria's gaps, then flag text for each flag no gap already
+ * covers (a flag-only verdict, such as `workspace_not_committed`, has no criterion at all). Feeds
+ * `complete_rejected.gaps` and the retry prompt. Pinned by __tests__/rejection-gaps.test.ts.
+ */
+export function rejectionGaps(verdict: Verdict): string[] {
+  const gaps = verdict.perCriterion.flatMap((c) => (c.gap ? [c.gap] : []));
+  for (const flag of verdict.flags ?? []) {
+    const text = FLAG_TEXT[flag] ?? `Verifier flag: ${flag}`;
+    if (!gaps.includes(text)) gaps.push(text);
+  }
+  return gaps;
+}
+
+/** The `errorText` of a goal that ran out of attempts on uncommitted work, else null. */
+export function exhaustedErrorText(verdict: Verdict): string | null {
+  return verdict.flags?.includes('workspace_not_committed')
+    ? 'Verification never ran: the work was not committed (run `git add -A && git commit` before finishing).'
+    : null;
+}
+
+/** The status extras for a goal that ran out of attempts: its partial output, unverified, and why when known. */
+export function exhaustedInfo(output: string, verdict: Verdict) {
+  const errorText = exhaustedErrorText(verdict);
+  return {
+    outputPartial: output,
+    verificationLevel: 'unverified' as const,
+    ...(errorText === null ? {} : { errorText }),
+  };
+}
+
 export type RetryStrategy = 'patch' | 'pivot' | 'clarify';
 
 export function classifyFailure(attempts: GoalAttempt[], latestVerdict: Verdict): RetryStrategy {
@@ -94,12 +131,24 @@ export function buildRetryContext(opts: {
 
   parts.push(`\n## Strategy: ${opts.strategy.toUpperCase()}`);
   if (opts.strategy === 'patch') {
-    parts.push(
-      failing.length > 0
-        ? // The score can be 1.0 (an empty rubric) while the only executable check failed: never say it nearly passed.
-          'A locked check failed. Revise the prior output until every failing check above passes.'
-        : 'High score with local gaps. Revise the prior output to fix the gaps listed above.',
-    );
+    const unexplained = rejectionGaps(opts.latestVerdict);
+    if (failing.length > 0) {
+      // The score can be 1.0 (an empty rubric) while the only executable check failed: never say it nearly passed.
+      parts.push(
+        'A locked check failed. Revise the prior output until every failing check above passes.',
+      );
+    } else if (opts.latestVerdict.score < opts.spec.threshold || unexplained.length === 0) {
+      parts.push(
+        `The last attempt did not pass (score ${opts.latestVerdict.score.toFixed(2)}, needs ${opts.spec.threshold}).` +
+          (unexplained.length > 0
+            ? ` Fix every reason listed below:\n${unexplained.map((g) => `- ${g}`).join('\n')}`
+            : ' No gap was reported: re-check the goal and the criteria above.'),
+      );
+    } else {
+      parts.push(
+        'High score with local gaps. Revise the prior output to fix the gaps listed above.',
+      );
+    }
     const lastAttempt = opts.attempts[opts.attempts.length - 1];
     if (lastAttempt?.outputMd) {
       parts.push(`\n## Prior Output (revise this)\n${lastAttempt.outputMd}`);

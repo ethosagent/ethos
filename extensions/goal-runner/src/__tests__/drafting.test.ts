@@ -94,6 +94,10 @@ describe('GoalRunner planning prompt and verifier drafting', () => {
     expect(firstMessage).toContain('goal_propose_checks');
     expect(prependSystem).toContain('goal_propose_checks');
     expect(firstMessage).toContain('FAIL now and PASS when the goal is done');
+    // Checks run on a fresh checkout: an install check needs egress or it can never pass offline.
+    expect(firstMessage).toContain('FRESH checkout with no installed dependencies');
+    expect(firstMessage).toContain('npm ci');
+    expect(firstMessage).toContain('network: egress');
     // The base text is kept; the paragraph is only appended after it.
     expect(firstMessage.startsWith(`Goal: Do the thing\n\n${PLANNING_DIRECTIVE_BEFORE}\n\n`)).toBe(
       true,

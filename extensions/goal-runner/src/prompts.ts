@@ -42,7 +42,10 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
   'a script cannot check. Find the real test files and commands with your ' +
   'read-only tools; prefer checks that match output or a JUnit report over ' +
-  'bare exit codes. A person approves the checks before any work starts, and ' +
+  'bare exit codes. Checks run on a FRESH checkout with no installed dependencies, so a ' +
+  'check that installs packages (npm ci, npm install, pnpm install, pip install, cargo fetch) ' +
+  'must declare `network: egress`; with `network: none` the install fails offline and the check ' +
+  'can never pass. A person approves the checks before any work starts, and ' +
   'the runner, not you, runs them afterwards. Write the plan for the run that ' +
   'starts once they are approved: the plan describes the work AFTER approval, ' +
   'never a step that waits for approval.';
