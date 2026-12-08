@@ -86,6 +86,20 @@ describe('ethos missions show', () => {
     expect(seen.resolveCalls).toBe(1);
   });
 
+  it('a git grant adds "Code: <remote> (clone it to see the code)" to the Runs on line and data', async () => {
+    const yaml = charter('habit-coach').replace(
+      'grant: {}',
+      'grant: { git: { remote: /srv/git/habit.git } }',
+    );
+    const saved = await standalone.missions.save({ yaml, actor: { id: 'cli' } });
+    expect(saved.ok, JSON.stringify(saved)).toBe(true);
+    const out = await run('show', 'habit-coach');
+    expect(out.lines.at(-1)).toMatch(
+      / · Code: \/srv\/git\/habit\.git \(clone it to see the code\)$/,
+    );
+    expect(out.data).toMatchObject({ runsOn: { codeAt: '/srv/git/habit.git' } });
+  });
+
   it('an unknown id is a typed NOT_FOUND', async () => {
     const err = await errorOf(run('show', 'ghost'));
     expect(err.code).toBe('NOT_FOUND');

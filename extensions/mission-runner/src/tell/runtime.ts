@@ -46,7 +46,9 @@ export interface MissionRuntimeView {
   sandbox: { provider: string | null; source: 'charter' | 'machine default' | 'none' };
   codingAgent: { name: string; source: 'charter' | 'machine default' };
   judge: { alias: string; family: string } | null;
-  /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)" */
+  /** The charter's `grant.git.remote`: where the mission's code lands. Null when there is no git grant. */
+  codeAt: string | null;
+  /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <remote> (clone it to see the code)" with a git grant */
   line: string;
 }
 
@@ -65,6 +67,7 @@ export function renderRunsOnLine(
     `Sandbox: ${view.sandbox.provider ?? 'none'}`,
     `Coding agent: ${view.codingAgent.name}${view.codingAgent.name === BUILTIN_CODING_AGENT ? ' (built-in, runs as an Ethos turn)' : ''}`,
     `Judge: ${judge}`,
+    ...(view.codeAt === null ? [] : [`Code: ${view.codeAt} (clone it to see the code)`]),
   ].join(' · ');
 }
 
@@ -74,7 +77,10 @@ export function renderRunsOnLine(
  */
 export async function resolveMissionRuntime(
   ports: MissionRuntimePorts,
-  input: { personalityId: string; charter: Pick<MissionCharter, 'workspace'> | null },
+  input: {
+    personalityId: string;
+    charter: (Pick<MissionCharter, 'workspace'> & Partial<Pick<MissionCharter, 'grant'>>) | null;
+  },
 ): Promise<MissionRuntimeView> {
   const personality = ports.personality(input.personalityId);
   const machine = await ports.machineModel();
@@ -110,6 +116,7 @@ export async function resolveMissionRuntime(
     : { name: DEFAULT_CODING_AGENT, source: 'machine default' };
   const judge = personality === undefined ? null : await ports.judge(personality.id);
 
-  const parts = { model, sandbox, codingAgent, judge };
+  const codeAt = input.charter?.grant?.git?.remote ?? null;
+  const parts = { model, sandbox, codingAgent, judge, codeAt };
   return { ...parts, line: renderRunsOnLine(parts, input.personalityId) };
 }

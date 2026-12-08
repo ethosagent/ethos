@@ -117,6 +117,8 @@ export const MissionRunsOnSchema = z.object({
   }),
   codingAgent: z.object({ name: z.string(), source: z.enum(['charter', 'machine default']) }),
   judge: z.object({ alias: z.string(), family: z.string() }).nullable(),
+  /** The charter's `grant.git.remote`, where the code lands; null (or absent) with no git grant. */
+  codeAt: z.string().nullable().optional(),
   /** The whole "Runs on" line, as `ethos missions show` prints it. */
   line: z.string(),
 });

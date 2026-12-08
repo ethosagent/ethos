@@ -121,6 +121,24 @@ describe('resolveMissionRuntime', () => {
     expect(renderRunsOnLine(view)).toBe(view.line);
   });
 
+  it('a git grant adds where the code lands to the line; no git grant leaves the line as it was', async () => {
+    const withGit = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: { ...charter(), grant: { git: { remote: '/srv/git/app.git' } } },
+    });
+    expect(withGit.codeAt).toBe('/srv/git/app.git');
+    expect(withGit.line).toBe(
+      'Model: claude-opus-4 (from Engineer) · Sandbox: sandbox-docker · Coding agent: claude · Judge: gpt-judge (openai) · Code: /srv/git/app.git (clone it to see the code)',
+    );
+    expect(renderRunsOnLine(withGit)).toBe(withGit.line);
+    const none = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: { ...charter(), grant: { github: { org: 'acme', repos: ['app'] } } },
+    });
+    expect(none.codeAt).toBeNull();
+    expect(none.line).not.toContain('Code:');
+  });
+
   it('is resolved live on every call, not cached', async () => {
     const judge = vi.fn(async () => null);
     const p = ports({ judge });

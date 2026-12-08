@@ -424,6 +424,18 @@ describe('missions pages', () => {
     );
   });
 
+  it('a git grant shows where the code lands on the Runs on line, as the CLI prints it', () => {
+    const qc = seeded();
+    const detail = qc.getQueryData<{ runsOn: object }>(missionsKeys.detail('m1'));
+    const codeLine = `${RUNS_ON_LINE} · Code: /srv/git/app.git (clone it to see the code)`;
+    qc.setQueryData(missionsKeys.detail('m1'), {
+      ...detail,
+      runsOn: { ...detail?.runsOn, codeAt: '/srv/git/app.git', line: codeLine },
+    });
+    expect(detailPage(qc)).toContain('Code: /srv/git/app.git (clone it to see the code)');
+    expect(detailPage()).not.toContain('Code: ');
+  });
+
   it('the detail shows the Runs on line, the ideas tab and the three tabs', () => {
     const html = detailPage();
     expect(html).toContain(`Runs on: ${RUNS_ON_LINE}`);

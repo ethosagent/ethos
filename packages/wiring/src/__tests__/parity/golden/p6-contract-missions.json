@@ -1071,6 +1071,16 @@
         "runsOn": {
           "additionalProperties": false,
           "properties": {
+            "codeAt": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "codingAgent": {
               "additionalProperties": false,
               "properties": {
