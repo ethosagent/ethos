@@ -6,6 +6,7 @@ import {
   checkStrength,
   classifyTier,
   formatSpecIssues,
+  grantInstallNetwork,
   missionPrivateNetworkRefusal,
   type SpecIssue,
   sha256Hex,
@@ -560,20 +561,21 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
             'input_invalid',
           );
         }
-        const { spec } = checked;
         const noPrivate = goal.origin?.startsWith('mission:')
-          ? missionPrivateNetworkRefusal(spec)
+          ? missionPrivateNetworkRefusal(checked.spec)
           : null;
         if (noPrivate !== null) return errorResult(noPrivate, 'input_invalid');
+        // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
+        const { spec, note: networkNote } = grantInstallNetwork(checked.spec);
         const saved = deps.verification.saveDraft({
           goalId,
           spec,
           draftSha256: sha256Hex(canonicalJson(spec)),
           draftedBy: 'agent',
-          notes: args.notes ?? null,
+          notes: [args.notes, networkNote].filter((n) => n != null && n !== '').join('\n') || null,
         });
         const tier = classifyTier(spec);
-        const warnings: string[] = [];
+        const warnings: string[] = networkNote === null ? [] : [networkNote];
         if (spec.checks.length === 0) {
           warnings.push(
             deps.mode() === 'required'

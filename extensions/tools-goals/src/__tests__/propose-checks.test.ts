@@ -278,4 +278,32 @@ describe('goal_propose_checks', () => {
       );
     }
   });
+
+  it('stores an install command with network egress, noted in the draft notes and the warnings', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'command',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm test',
+            stdout: { op: 'contains', value: 'passed' },
+          },
+        ],
+        notes: 'why these checks',
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    const note = 'check signup-integration installs dependencies, so its network was set to egress';
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ network: 'egress' });
+    expect(drafts[0]?.notes).toBe(`why these checks\n${note}`);
+    if (res.ok) {
+      const out = JSON.parse(res.value);
+      expect(out.tier).toBe('T1');
+      expect(out.warnings).toContain(note);
+    }
+  });
 });

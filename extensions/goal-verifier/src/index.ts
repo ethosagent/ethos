@@ -33,6 +33,7 @@ export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
 export type { HttpCheckDeps, HttpCheckResult } from './http-check';
 export { runHttpCheck } from './http-check';
+export { grantInstallNetwork, installsDependencies } from './install-network';
 export type { JUnitSummary } from './junit';
 export { judgeTestReport, parseJUnit } from './junit';
 export { buildLockPayload, LockViolationError, verifyLock } from './lock';
