@@ -355,6 +355,19 @@ export function MissionDetail() {
                   ))}
                 </span>
               ) : null}
+              {i.state === 'failed' ? (
+                <span className="mission-idea-actions">
+                  <button
+                    type="button"
+                    data-mission-verb="idea"
+                    data-idea-decision="retry"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id, itemId: i.id, decision: 'retry' })}
+                  >
+                    Retry
+                  </button>
+                </span>
+              ) : null}
             </div>
           ))}
         </div>

@@ -241,7 +241,9 @@ export function createMissionGoalPort(
 ): MissionGoalPort {
   return {
     create: async (input) => {
-      const sourceSession = `backlog:${input.backlogItemId}`;
+      // A retried item (`attempt` 1 and up) is a new goal; the first one keeps the bare key.
+      const retry = input.attempt ? `:retry${input.attempt}` : '';
+      const sourceSession = `backlog:${input.backlogItemId}${retry}`;
       // One query where the store has it; a store without it (a test double) is scanned.
       const existing = goalStore.findBySourceSession
         ? goalStore.findBySourceSession(input.origin, sourceSession)

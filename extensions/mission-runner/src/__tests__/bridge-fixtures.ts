@@ -92,11 +92,12 @@ export function goalPort(delayMs = 0) {
     create: async (input) => {
       calls.push(input);
       if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-      // The contract: dedupe on backlogItemId.
-      const known = byItem.get(input.backlogItemId);
+      // The contract: dedupe on backlogItemId, and on the attempt of a retried item (a new goal each).
+      const key = `${input.backlogItemId}:${input.attempt ?? 0}`;
+      const known = byItem.get(key);
       if (known !== undefined) return { id: known };
       const id = `goal-${byItem.size + 1}`;
-      byItem.set(input.backlogItemId, id);
+      byItem.set(key, id);
       return { id };
     },
   };

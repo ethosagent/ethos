@@ -30,7 +30,7 @@ function withRows(rows: { reports?: unknown[]; decideThrows?: Error }) {
     decideIdea: async (...a) => {
       decided.push(a);
       if (rows.decideThrows) throw rows.decideThrows;
-      return { id: a[1], state: a[2] === 'adopt' ? 'adopted' : 'rejected' } as never;
+      return { id: a[1], state: a[2] === 'reject' ? 'rejected' : 'adopted' } as never;
     },
   };
   const go = (args: string[], shellEnv?: Record<string, string>) =>
@@ -131,6 +131,35 @@ describe('ethos missions idea', () => {
     expect(decided).toEqual([]);
     await go(['idea', 'habit-coach', 'i1', 'reject']);
     expect(decided).toHaveLength(1);
+  });
+
+  it('retry calls decideIdea as cli for a failed item and prints it adopted again', async () => {
+    await seed();
+    const { go, decided } = withRows({});
+    const out = await go(['idea', 'habit-coach', 'i1', 'retry', '--reason', 'log checked']);
+    expect(out.lines).toEqual(['habit-coach: idea i1 adopted']);
+    expect(decided).toEqual([['habit-coach', 'i1', 'retry', 'cli', 'log checked']]);
+  });
+
+  it('retry from an agent shell is refused and writes nothing', async () => {
+    await seed();
+    const { go, decided } = withRows({});
+    const err = await errorOf(
+      go(['idea', 'habit-coach', 'i1', 'retry'], { ETHOS_AGENT_SHELL: '1' }),
+    );
+    expect(err.code).toBe('FORBIDDEN');
+    expect(err.cause).toContain('retrying an idea');
+    expect(decided).toEqual([]);
+  });
+
+  it('a retry of an item that is not failed is refused as invalid input', async () => {
+    await seed();
+    const illegal = withRows({
+      decideThrows: new Error('illegal_transition: item i1 is adopted, not failed'),
+    });
+    const e = await errorOf(illegal.go(['idea', 'habit-coach', 'i1', 'retry']));
+    expect(e.code).toBe('INVALID_INPUT');
+    expect(e.cause).toContain('not failed');
   });
 
   it('refuses bad input, an unknown mission and an unknown item', async () => {

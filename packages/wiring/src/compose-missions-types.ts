@@ -286,15 +286,16 @@ export interface MissionsRuntime {
     actor: MissionActor,
   ): Promise<{ ok: true } | { ok: false; code: string } | null>;
   /**
-   * The owner adopts or rejects one proposed backlog item (`MissionStateMachine.decideIdea`: one
-   * `decision` event and the item's new state in one transaction), under the write lock. `null`
+   * The owner adopts or rejects one proposed backlog item, or retries a failed one
+   * (`MissionStateMachine.decideIdea`: one `decision` event and the item's new state in one
+   * transaction), under the write lock. `null`
    * when the lock stayed busy. Throws like the machine (`owner_required`, `illegal_transition`,
    * `backlog_item_not_found`) and `missions_disabled` / `missions_disposed`.
    */
   decideIdea(
     missionId: string,
     itemId: string,
-    decision: 'adopt' | 'reject',
+    decision: 'adopt' | 'reject' | 'retry',
     actor: MissionActor,
     reason?: string,
   ): Promise<BacklogItem | null>;

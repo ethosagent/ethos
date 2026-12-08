@@ -244,7 +244,7 @@ register_anchors:
 
   G-MSN-OWNER:
     - { path: extensions/mission-runner/src/actor.ts, line: 43, contains: "export function isOwnerActor" }
-    - { path: extensions/mission-runner/src/state-machine.ts, line: 159, contains: "function mayLeave" }
+    - { path: extensions/mission-runner/src/state-machine.ts, line: 160, contains: "function mayLeave" }
     - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
     - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
 
@@ -339,7 +339,7 @@ register_anchors:
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 142, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 166, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 244, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }

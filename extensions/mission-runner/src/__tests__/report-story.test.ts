@@ -295,3 +295,26 @@ describe('report window: an owner pause with a version lock is not suppressed', 
     expect(s.turns.at(-1)?.text).toContain('v0 locked automatically from your activation');
   });
 });
+
+describe('a retry is in the report', () => {
+  const retry = (actor: string, reason: string) =>
+    ev(
+      'decision',
+      '2026-12-08T05:10:00.000Z',
+      { decision: 'retry', item_id: 'p1', title: 'Shorter form', reason },
+      { actor, refId: 'p1' },
+    );
+
+  it('says the mission retried an item, with which retry it was', () => {
+    const f = factsFor([retry('mission:auto', 'retry 1 of 2')]);
+    expect(f.observations).toContain(
+      'The mission retried "Shorter form" after its goal failed (retry 1 of 2).',
+    );
+    expect(missionReportIsEmpty(f)).toBe(false);
+  });
+
+  it('says you retried it when the owner did', () => {
+    const f = factsFor([retry(OWNER.id, 'checked the log')]);
+    expect(f.observations).toContain('You retried "Shorter form" after its goal failed.');
+  });
+});

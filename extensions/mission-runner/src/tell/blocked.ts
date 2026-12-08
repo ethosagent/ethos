@@ -4,6 +4,8 @@ import type {
   MissionEvent,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { currentVersion } from '../current-version';
+import { AUTO_RETRIES, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
 
 /**
@@ -18,6 +20,7 @@ export const BLOCKED_CODES = [
   'posture_unknown',
   'budget_exhausted',
   'all_items_parked',
+  'item_failed',
   'ci_not_green_repeated',
   'verifier_unverifiable',
   'goal_awaiting_approval',
@@ -31,12 +34,23 @@ export interface BlockedReason {
   fix: string;
 }
 
+/** The item `item_failed` names: its id, title and how many goal runs it has failed. */
+export interface FailedItem {
+  id: string;
+  title: string;
+  times: number;
+}
+
 /**
  * Owner-facing words for each code: no internal terms, and a fix that names the exact command or
  * config key (like the preflight Fix lines). Pinned by `mission-blocked.test.ts`, "blocked copy",
  * and the "no internal words" case of `mission-status-copy.test.ts`.
  */
-export function blockedCopy(code: BlockedCode, id: string): { sentence: string; fix: string } {
+export function blockedCopy(
+  code: BlockedCode,
+  id: string,
+  item?: FailedItem,
+): { sentence: string; fix: string } {
   switch (code) {
     case 'v0_unlocked':
       return {
@@ -63,6 +77,16 @@ export function blockedCopy(code: BlockedCode, id: string): { sentence: string; 
         sentence: 'Every item in this version failed or was set aside.',
         fix: `Run \`ethos missions show ${id}\` to see which, then change the version's \`done_when\` in the mission file.`,
       };
+    case 'item_failed': {
+      const ref = item?.id ?? '<item id>';
+      return {
+        sentence:
+          item === undefined
+            ? 'An item failed three times.'
+            : `${item.title} failed ${item.times} times.`,
+        fix: `Check the goal's log, then run \`ethos missions idea ${id} ${ref} retry\`, or reject the item with \`ethos missions idea ${id} ${ref} reject\`.`,
+      };
+    }
     case 'ci_not_green_repeated':
       return {
         sentence:
@@ -143,6 +167,7 @@ export function noteBlocked(
   deps: BlockedDeps,
   mission: Pick<Mission, 'id'>,
   code: BlockedCode,
+  item?: FailedItem,
 ): boolean {
   if (openBlockedAll(deps.store.listEvents(mission.id)).some((r) => r.code === code)) return false;
   deps.audit.append({
@@ -151,7 +176,7 @@ export function noteBlocked(
     actor: 'system',
     refStore: 'missions',
     refId: code,
-    payload: { code, cleared: false, ...blockedCopy(code, mission.id) },
+    payload: { code, cleared: false, ...blockedCopy(code, mission.id, item) },
   });
   return true;
 }
@@ -249,13 +274,34 @@ export class BlockedTracker {
       checks.push(['all_items_parked', b === 'item_not_done']);
       checks.push(['verifier_unverifiable', b !== undefined && VERIFIER_CODES.has(b)]);
     }
+    const stuck = this.#spentRetries(mission.id);
+    checks.push(['item_failed', stuck !== undefined]);
     if (facts.goal !== undefined) checks.push(['goal_awaiting_approval', facts.goal.awaiting]);
     if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
     for (const [code, holds] of checks) {
       // `refused` opens the posture reason; a tick that got this far acted, so it ends it.
-      if (this.#held(mission.id, code, holds)) noteBlocked(this.#deps, mission, code);
-      else clearBlocked(this.#deps, mission, code);
+      if (this.#held(mission.id, code, holds)) {
+        noteBlocked(this.#deps, mission, code, code === 'item_failed' ? stuck : undefined);
+      } else clearBlocked(this.#deps, mission, code);
     }
+  }
+
+  /**
+   * The first failed item of the current version that YOLO has already retried `AUTO_RETRIES`
+   * times: nothing will run it again until the owner retries or rejects it (`retryFailedItems`).
+   */
+  #spentRetries(missionId: string): FailedItem | undefined {
+    const { store } = this.#deps;
+    const current = currentVersion(store.listVersions?.(missionId) ?? []);
+    if (current === undefined) return undefined;
+    const events = store.listEvents(missionId);
+    for (const item of store.listBacklog(missionId, 'failed')) {
+      const { auto, total } = retryCounts(events, item.id);
+      if (item.versionId === current.versionId && auto >= AUTO_RETRIES) {
+        return { id: item.id, title: item.title, times: total + 1 };
+      }
+    }
+    return undefined;
   }
 
   /** True once the condition has held `AFTER[code]` ticks (default 1) in a row. */

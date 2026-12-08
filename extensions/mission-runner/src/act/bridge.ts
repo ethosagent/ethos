@@ -9,6 +9,7 @@ import type {
   MissionStore,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { retryCounts } from '../retry-item';
 import { sha256 } from '../sha256';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
@@ -29,6 +30,7 @@ import {
   type CodingAgentRegistry,
   resolveMissionCodingAgent,
 } from './posture';
+import { retryFailedItems } from './retry-failed';
 import { clipText } from './text-limits';
 
 /** Which engine runs a mission goal: the ACP coding agent for `code` items, the native loop for the rest. */
@@ -57,6 +59,8 @@ export interface MissionGoalPort {
     runner: MissionGoalRunner;
     /** Advisory per-goal cost ceiling: the item's estimate. */
     maxCostUsd: number;
+    /** Set for a retried item (its retry count, 1 and up): a new goal, not the failed one it already had. */
+    attempt?: number;
   }): Promise<{ id: string }>;
 }
 
@@ -170,6 +174,7 @@ export interface ActBridgeDeps {
     MissionStateMachine,
     | 'adoptByMission'
     | 'rejectByMission'
+    | 'retryByMission'
     | 'claimBacklogForGoal'
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
@@ -263,6 +268,8 @@ export class ActBridge {
     await this.#adopt(mission, charter, yolo, out);
     // The planner's items of the current version (`plan-adopt.ts`), before any goal starts.
     out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
+    // A goal that failed gets two more runs under YOLO, before the goals start (standard: the owner retries).
+    if (yolo) retryFailedItems(this.#deps, mission);
     await this.#startGoals(mission, charter, out);
     return out;
   }
@@ -500,9 +507,11 @@ export class ActBridge {
         }
         holdId = held.reservation.id;
       }
+      const attempt = retryCounts(store.listEvents(mission.id), item.id).total;
       let goal: { id: string };
       try {
         goal = await goals.create({
+          ...(attempt > 0 ? { attempt } : {}),
           missionId: mission.id,
           backlogItemId: item.id,
           title: item.title,

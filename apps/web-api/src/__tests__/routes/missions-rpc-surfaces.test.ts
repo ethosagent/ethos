@@ -181,6 +181,34 @@ describe('missions RPC surfaces', () => {
       expect(calls).toEqual([['m1', 'i1', 'adopt', 'web:admin', 'good']]);
     });
 
+    it('retry: 200 {item} as web:admin for a failed item, 409 when it is not failed', async () => {
+      const calls: unknown[][] = [];
+      await boot({
+        missions: runtimeWith(async (...a) => {
+          calls.push(a);
+          if (a[1] === 'i2') throw new Error('illegal_transition: item i2 is done, not failed');
+          return { id: 'i1', state: 'adopted' };
+        }),
+      });
+      const ok = await call(
+        'missions/ideaDecide',
+        { id: 'm1', itemId: 'i1', decision: 'retry', reason: 'log checked' },
+        as(),
+      );
+      expect(ok.status).toBe(200);
+      expect(await bodyAs(ok, MissionsIdeaDecideOutputSchema)).toEqual({
+        item: { id: 'i1', state: 'adopted' },
+      });
+      expect(calls).toEqual([['m1', 'i1', 'retry', 'web:admin', 'log checked']]);
+      const refused = await call(
+        'missions/ideaDecide',
+        { id: 'm1', itemId: 'i2', decision: 'retry' },
+        as(),
+      );
+      expect(refused.status).toBe(409);
+      expect((await errorOf(refused)).data?.reason).toBe('illegal_transition');
+    });
+
     it('404 for an unknown mission and for an unknown item', async () => {
       await boot({
         missions: runtimeWith(async () => {

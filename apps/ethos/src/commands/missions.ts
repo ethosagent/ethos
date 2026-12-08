@@ -36,7 +36,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
-//               | idea <id> <itemId> (adopt | reject) [--reason <text>]
+//               | idea <id> <itemId> (adopt | reject | retry) [--reason <text>]
 //               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id>
 //
 // The P1 verbs (plan missions Task 1.9). Every verb is the same operation the web page runs
@@ -50,8 +50,8 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // `undo <id> <actionId>`, `promote <id>` and `demote <id>` live in missions-undo.ts and are refused from an
 // agent shell too (`missions-cli-undo.test.ts`); so is `resume-class <id> <class>`
 // (`missions-cli-resume-class.test.ts`).
-// Agent shell guard: `answer`, `activate`, `resume`, `idea ... adopt` and `idea ... reject` (both decisions are
-// the owner's) and a `settings` change that widens refuse with
+// Agent shell guard: `answer`, `activate`, `resume`, `idea ... adopt`, `... reject` and `... retry` (all
+// three decisions are the owner's) and a `settings` change that widens refuse with
 // FORBIDDEN `owner_terminal_required` when `ETHOS_AGENT_SHELL=1` is in the environment
 // (`agentShellGuard`; `missions-cli.test.ts` "agent shell"), or when `ETHOS_TOOL_PROCESS=1` is.
 // `tools-terminal` sets both on every command it runs (`extensions/tools-terminal/src/index.ts`,
@@ -67,7 +67,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject | retry) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -626,14 +626,16 @@ export async function runMissionsCommand(
     case 'idea': {
       const [missionId, itemId, decision] = positionals(rest);
       if (missionId === undefined || itemId === undefined) {
-        throw invalid('idea needs a mission id, an idea id and adopt or reject');
+        throw invalid('idea needs a mission id, an idea id and adopt, reject or retry');
       }
-      if (decision !== 'adopt' && decision !== 'reject') {
-        throw invalid(`idea decision is adopt or reject, not "${decision ?? ''}"`);
+      if (decision !== 'adopt' && decision !== 'reject' && decision !== 'retry') {
+        throw invalid(`idea decision is adopt, reject or retry, not "${decision ?? ''}"`);
       }
-      // Both decisions are the owner's: an agent that could reject could also bury the ideas it dislikes.
+      // All three decisions are the owner's: an agent that could reject could also bury the ideas it
+      // dislikes, and one that could retry could spend on a goal the owner let fail.
       // Pinned by `missions-cli-reports-ideas.test.ts` "idea adopt and reject from an agent shell".
-      agentShellGuard(deps, `${decision === 'adopt' ? 'adopting' : 'rejecting'} an idea`);
+      const doing = { adopt: 'adopting', reject: 'rejecting', retry: 'retrying' }[decision];
+      agentShellGuard(deps, `${doing} an idea`);
       const reason = reasonOf(rest);
       const { view } = await deps.missions.open();
       if (view.getMission(missionId) === null) throw notFound(missionId);

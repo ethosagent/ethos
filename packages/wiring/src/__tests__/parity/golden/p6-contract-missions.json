@@ -1238,7 +1238,8 @@
         "decision": {
           "enum": [
             "adopt",
-            "reject"
+            "reject",
+            "retry"
           ],
           "type": "string"
         },

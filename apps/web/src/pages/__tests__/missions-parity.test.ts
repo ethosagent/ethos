@@ -417,6 +417,37 @@ describe('missions pages', () => {
     expect(primaryAction('Review ideas', 'pm')).toEqual({ kind: 'tab', tab: 'ideas' });
   });
 
+  it('a failed idea shows Retry, and a proposed one does not', () => {
+    const qc = seeded();
+    qc.setQueryData(missionsKeys.detail('m1'), (old: { ideas: unknown[] } | undefined) =>
+      old === undefined
+        ? old
+        : {
+            ...old,
+            ideas: [
+              ...old.ideas,
+              {
+                id: 'i2',
+                title: 'Welcome email',
+                bodyMd: '',
+                kind: 'code',
+                state: 'failed',
+                sourceKind: 'plan',
+                rank: 2,
+                versionId: 'v0',
+              },
+            ],
+          },
+    );
+    const html = detailPage(qc);
+    const at = html.indexOf('data-idea-id="i2"');
+    const failedRow = html.slice(at);
+    expect(failedRow).toMatch(/data-idea-decision="retry"[^>]*>Retry</);
+    const proposedRow = html.slice(html.indexOf('data-idea-id="i1"'), at);
+    expect(proposedRow).not.toContain('data-idea-decision="retry"');
+    expect(failedRow).not.toContain('data-idea-decision="adopt"');
+  });
+
   it('the Reports tab exists and export carries the reports', () => {
     expect(detailPage()).toContain('data-mission-tab="reports"');
     expect(readFileSync(join(HERE, '..', 'MissionDetail.tsx'), 'utf8')).toContain(

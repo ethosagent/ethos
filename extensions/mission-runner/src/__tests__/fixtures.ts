@@ -152,7 +152,7 @@ export class FakeStore
     id: string,
     state: BacklogItem['state'],
     decisionEventId?: string,
-    goalId?: string,
+    goalId?: string | null,
   ) {
     const i = this.backlog.findIndex((b) => b.id === id);
     const item = this.backlog[i];
@@ -161,7 +161,7 @@ export class FakeStore
       ...item,
       state,
       decisionEventId: decisionEventId ?? item.decisionEventId,
-      goalId: goalId ?? item.goalId,
+      goalId: goalId === null ? null : (goalId ?? item.goalId),
     };
     this.backlog[i] = next;
     return next;

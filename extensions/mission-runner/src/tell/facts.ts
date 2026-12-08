@@ -360,6 +360,16 @@ function collectStory(
   }
   for (const e of events) {
     if (e.kind === 'validator_failed') observations.push(`A check failed: ${lineOf(e)}.`);
+    const p = payloadOf(e);
+    if (e.kind !== 'decision' || p.decision !== 'retry') continue;
+    const title = `"${clip(text(p.title) ?? 'an item')}"`;
+    const auto = e.actor === 'mission:auto';
+    const nth = text(p.reason);
+    observations.push(
+      auto
+        ? `The mission retried ${title} after its goal failed${nth === undefined ? '' : ` (${clip(nth)})`}.`
+        : `You retried ${title} after its goal failed.`,
+    );
   }
   const titles = new Map(store.listBacklog(missionId).map((b) => [b.id, b.title]));
   observations.push(...refusedCalls(events), ...failedGoals(events, titles));

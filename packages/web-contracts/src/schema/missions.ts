@@ -303,15 +303,15 @@ export const MissionsActivateInputSchema = z
   .object({ id: z.string().min(1), expectedCharterSha256: z.string().min(1) })
   .strict();
 /**
- * The owner adopts or rejects one proposed idea (`MissionsRuntime.decideIdea`). 404 for an unknown
- * mission or item, 409 `illegal_transition` when the item is not `proposed` or the mission is
- * terminal. The actor is `web:admin`, never read from the body.
+ * The owner adopts or rejects one proposed idea, or retries a failed one (`MissionsRuntime.decideIdea`).
+ * 404 for an unknown mission or item, 409 `illegal_transition` when the item is not `proposed`
+ * (`retry`: not `failed`) or the mission is terminal. The actor is `web:admin`, never read from the body.
  */
 export const MissionsIdeaDecideInputSchema = z
   .object({
     id: z.string().min(1),
     itemId: z.string().min(1),
-    decision: z.enum(['adopt', 'reject']),
+    decision: z.enum(['adopt', 'reject', 'retry']),
     reason: z.string().min(1).max(500).optional(),
   })
   .strict();

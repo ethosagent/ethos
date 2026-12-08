@@ -447,15 +447,15 @@ export class SQLiteMissionStore implements MissionStore {
     id: string,
     state: BacklogState,
     decisionEventId?: string,
-    goalId?: string,
+    goalId?: string | null,
   ): BacklogItem | null {
     this.write(() =>
       this.db
         .prepare(
           `UPDATE backlog_items SET state = ?, decision_event_id = COALESCE(?, decision_event_id),
-             goal_id = COALESCE(?, goal_id), updated_at = ? WHERE id = ?`,
+             goal_id = CASE WHEN ? THEN NULL ELSE COALESCE(?, goal_id) END, updated_at = ? WHERE id = ?`,
         )
-        .run(state, decisionEventId ?? null, goalId ?? null, this.iso(), id),
+        .run(state, decisionEventId ?? null, +(goalId === null), goalId ?? null, this.iso(), id),
     );
     return this.selectOne<BacklogItem>(BACKLOG_COLS, 'backlog_items', 'id = ?', [id]);
   }

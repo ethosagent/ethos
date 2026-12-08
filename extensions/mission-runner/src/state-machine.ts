@@ -14,6 +14,7 @@ import type {
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import { parkItem, settleParkedItem } from './backlog-moves';
+import { retryFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
@@ -327,28 +328,40 @@ export class MissionStateMachine {
   }
 
   /**
-   * The owner adopts or rejects one `proposed` backlog item: ONE transaction that appends a
-   * `decision` event (child of the item's `backlog_item` event when there is one, `payload.reason`
-   * clipped and redacted) and moves the item, storing that event as its `decision_event_id`, so a
-   * later `would_build` has a parent. Owner actors only (`owner_required`); the mission must exist
-   * and not be stopped or ended; an item that is not `proposed` is refused (`illegal_transition`).
-   * Pinned by `decide-idea.test.ts`.
+   * The owner adopts or rejects one `proposed` backlog item, or retries a `failed` one (`retry`,
+   * `retry-item.ts`): ONE transaction that appends a `decision` event (child of the item's
+   * `backlog_item` event when there is one, `payload.reason` clipped and redacted) and moves the
+   * item, storing that event as its `decision_event_id`, so a later `would_build` has a parent.
+   * Owner actors only (`owner_required`); the mission must exist and not be stopped or ended; an
+   * item in any other state is refused (`illegal_transition`). Pinned by `decide-idea.test.ts`.
    */
   decideIdea(
     missionId: string,
     itemId: string,
-    decision: 'adopt' | 'reject',
+    decision: 'adopt' | 'reject' | 'retry',
     actor: MissionActor,
     reason?: string,
   ): BacklogItem {
     if (typeof actor !== 'string') throw new Error('invalid_actor: actor must be a string');
-    if (decision !== 'adopt' && decision !== 'reject') {
+    if (decision !== 'adopt' && decision !== 'reject' && decision !== 'retry') {
       throw new Error(`invalid_decision: ${String(decision)}`);
     }
-    if (!isOwnerActor({ id: actor })) {
-      throw ownerRequired('only an owner actor can adopt or reject an idea');
-    }
+    if (!isOwnerActor({ id: actor })) throw ownerRequired('only an owner actor can decide an idea');
+    if (decision === 'retry') return retryFailedItem(this.#deps, missionId, itemId, actor, reason);
     return this.#decideBacklog(missionId, itemId, decision, actor, reason);
+  }
+
+  /** The mission retries a `failed` item itself (YOLO, `ActBridge`); `retry-item.test.ts` pins it. */
+  retryByMission(
+    missionId: string,
+    itemId: string,
+    actor: MissionActor,
+    reason: string,
+  ): BacklogItem {
+    if (actor !== 'mission:auto' && actor !== `mission:${missionId}`) {
+      throw new Error(`actor_not_mission: ${String(actor)} cannot retry for ${missionId}`);
+    }
+    return retryFailedItem(this.#deps, missionId, itemId, actor, reason);
   }
 
   /**
