@@ -221,6 +221,16 @@ function fyiRow(p: Record<string, unknown>, items: FeedInput['items']): Row | nu
       ...(goalId ? { goalId } : {}),
     };
   }
+  if (code === 'plan_attempt') {
+    const v = str(p.version_id) ?? 'the version';
+    return {
+      category: 'work',
+      tone: 'warning',
+      sentence: clip(
+        `The plan for ${v} was rejected: ${str(p.reason) ?? 'the answer could not be used'}.`,
+      ),
+    };
+  }
   if (code === 'budget_refused') {
     return { category: 'budget', tone: 'warning', sentence: clip(`Spend refused: ${title}.`) };
   }

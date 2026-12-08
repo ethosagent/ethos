@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  checkVersionPlan,
   isVersionVerifyItem,
   MAX_PLAN_ATTEMPTS,
   MAX_PLAN_ITEMS,
@@ -56,6 +57,42 @@ describe('parseVersionPlan', () => {
     const plan = { items: [item('a', { covers: ['c1'] }), item('b')] };
     expect(parseVersionPlan(plan, [{ id: 'c1' }])).not.toBeNull();
     expect(parseVersionPlan(plan, [{ id: 'c1' }, { id: 'c2' }])).toBeNull();
+  });
+});
+
+describe('checkVersionPlan: limits and reasons', () => {
+  it('accepts a 469-character check (a real shell pipeline) and refuses one over 1000', () => {
+    const long = `grep -c ${'x'.repeat(461)}`;
+    expect(long).toHaveLength(469);
+    expect(parseVersionPlan({ items: [item('a', { check: long })] })).toHaveLength(1);
+    expect(parseVersionPlan({ items: [item('a', { check: 'y'.repeat(1000) })] })).toHaveLength(1);
+    expect(parseVersionPlan({ items: [item('a', { check: 'y'.repeat(1001) })] })).toBeNull();
+  });
+
+  it('names the path of an over-limit field, and says one line for a control character', () => {
+    const big = checkVersionPlan({ items: [item('a'), item('b', { check: 'y'.repeat(1001) })] });
+    expect(big).toMatchObject({ ok: false, reason: expect.stringContaining('items.1.check') });
+    const nl = checkVersionPlan({ items: [item('a', { bodyMd: 'x\ny' })] });
+    expect(nl).toEqual({ ok: false, reason: 'items.0.bodyMd: must be one line of plain text' });
+    const nine = checkVersionPlan({
+      items: Array.from({ length: 9 }, (_, n) => item(`i${n}`)),
+    });
+    expect(nine).toMatchObject({ ok: false, reason: expect.stringContaining('items') });
+  });
+
+  it('names a repeated title and an uncovered premortem check, clipped', () => {
+    expect(checkVersionPlan({ items: [item('Same'), item('same')] })).toEqual({
+      ok: false,
+      reason: 'two items share the title "same"',
+    });
+    expect(checkVersionPlan({ items: [item('a')] }, [{ id: 'c1' }])).toEqual({
+      ok: false,
+      reason: 'no item covers the premortem check c1',
+    });
+    const r = checkVersionPlan({
+      items: [item('a'), item('b'), item('c'), item('d')].map((i) => ({ ...i, check: '' })),
+    });
+    expect(r.ok === false && r.reason.length <= 240).toBe(true);
   });
 });
 
@@ -154,6 +191,20 @@ describe('MissionPlanner.ensure', () => {
     expect(only).toMatchObject({ bodyMd: 'sign-up works', state: 'proposed', versionId: 'v0' });
     expect(verify && isVersionVerifyItem(verify)).toBe(true);
     expect(fyis('plan_fallback')).toHaveLength(1);
+  });
+
+  it('records why a plan was rejected and hands that reason to the next attempt', async () => {
+    const tooLong = { items: [item('first', { check: 'y'.repeat(1001) })] };
+    const llm = scripted([tooLong, { items: [item('first')] }]);
+    const { w, p, lockV0, planItems, fyis } = planner(llm.port);
+    await lockV0();
+    expect(await p.ensure(w.h.mission())).toBe('failed');
+    const marker = JSON.parse(fyis('plan_attempt')[0]?.payloadJson ?? '{}') as { reason?: string };
+    expect(marker.reason).toContain('items.0.check');
+    expect(llm.calls[0]).not.toHaveProperty('previousRejection');
+    expect(await p.ensure(w.h.mission())).toBe('planned');
+    expect(llm.calls[1]).toMatchObject({ previousRejection: marker.reason });
+    expect(planItems().length).toBeGreaterThan(1);
   });
 
   it('a lost tick lock writes nothing, not even the fallback plan or its fyi (L2)', async () => {

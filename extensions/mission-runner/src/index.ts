@@ -452,11 +452,13 @@ export {
   unmappedRisks,
 } from './think/premortem';
 export {
+  checkVersionPlan,
   isVersionVerifyItem,
   MAX_PLAN_ATTEMPTS,
   MAX_PLAN_ITEMS,
   MissionPlanner,
   type MissionPlannerDeps,
+  PLAN_FIELD_LIMITS,
   type PlanItem,
   type PlanOutcome,
   parseVersionPlan,

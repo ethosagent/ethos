@@ -348,8 +348,11 @@ function collectStory(
   for (const { e, p } of fyis(events, 'plan_attempt')) {
     const why = PLAN_WHY[text(p.outcome) ?? ''] ?? 'it did not work out';
     const v = text(p.version_id) ?? e.refId ?? 'the version';
-    thinking.push(`The plan for ${v} was rejected (${why}).`);
-    observations.push(`Planning ${v} did not work: ${why}. No plan items were written from it.`);
+    const detail = text(p.reason);
+    thinking.push(`The plan for ${v} was rejected (${detail ?? why}).`);
+    observations.push(
+      `Planning ${v} did not work: ${detail ?? why}. No plan items were written from it.`,
+    );
   }
   for (const { e } of fyis(events, 'plan_fallback')) {
     observations.push(

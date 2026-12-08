@@ -19,14 +19,20 @@ export const MAX_PLAN_ATTEMPTS = 3;
 
 // Model text carries no control character or line separator (`Text`, `./model-text`): a plan item is
 // shown to the owner and handed to a coding goal, so a newline must not forge a line such as "Check:".
+/** Longest text of each plan item field; the planner prompt states them (`planPrompt`) and `PlanSchema` enforces them. */
+export const PLAN_FIELD_LIMITS = { title: 120, bodyMd: 4000, check: 1000 } as const;
+/** Longest rejection reason kept on a `plan_attempt` fyi and shown back to the model. */
+const REASON_MAX = 240;
+
 const PlanSchema = z.object({
   items: z
     .array(
       z.object({
-        title: Text(120),
+        title: Text(PLAN_FIELD_LIMITS.title),
         // Room for a prescriptive brief (Builds on, Before you start, Steps, Done when) on one line.
-        bodyMd: Text(4000),
-        check: Text(300),
+        bodyMd: Text(PLAN_FIELD_LIMITS.bodyMd),
+        // A check is a shell command, often a pipeline: 1000 characters.
+        check: Text(PLAN_FIELD_LIMITS.check),
         kind: z.enum(['code', 'other']),
         covers: z.array(Text(64)).max(10).default([]),
       }),
@@ -50,6 +56,8 @@ export interface VersionPlanInput {
   doneWhenMd: string;
   /** The locked premortem's checks (absent for v0): the plan must cover each one. */
   premortemChecks?: Array<{ id: string; text: string }>;
+  /** Why the newest earlier attempt for this spec was rejected (`plan_attempt` fyi `reason`); the prompt tells the model. */
+  previousRejection?: string;
 }
 
 /**
@@ -70,14 +78,43 @@ export function parseVersionPlan(
   raw: unknown,
   premortemChecks: ReadonlyArray<{ id: string }> = [],
 ): PlanItem[] | null {
+  const r = checkVersionPlan(raw, premortemChecks);
+  return r.ok ? r.items : null;
+}
+
+/** `parseVersionPlan` with the reason: the zod issue paths and messages, a repeated title or the uncovered check ids, clipped to `REASON_MAX`. */
+export function checkVersionPlan(
+  raw: unknown,
+  premortemChecks: ReadonlyArray<{ id: string }> = [],
+): { ok: true; items: PlanItem[] } | { ok: false; reason: string } {
   const parsed = PlanSchema.safeParse(raw);
-  if (!parsed.success) return null;
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 3).map((i) => {
+      const where = i.path.length === 0 ? 'answer' : i.path.join('.');
+      // The regex message would quote `NO_CONTROL`; say what it means instead.
+      const what =
+        i.code === 'invalid_format'
+          ? 'must be one line of plain text'
+          : i.message.replace(/^Too /, 'too ');
+      return `${where}: ${what}`;
+    });
+    return { ok: false, reason: oneLine([...new Set(issues)].join('; '), REASON_MAX) };
+  }
   const { items } = parsed.data;
   const titles = items.map((i) => i.title.trim().toLowerCase());
-  if (new Set(titles).size !== titles.length) return null;
+  const repeated = titles.find((t, n) => titles.indexOf(t) !== n);
+  if (repeated !== undefined) {
+    return { ok: false, reason: oneLine(`two items share the title "${repeated}"`, REASON_MAX) };
+  }
   const covered = new Set(items.flatMap((i) => i.covers));
-  if (premortemChecks.some((c) => !covered.has(c.id))) return null;
-  return items.map((i) => ({ ...i, covers: [...i.covers] }));
+  const missing = premortemChecks.filter((c) => !covered.has(c.id)).map((c) => c.id);
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      reason: oneLine(`no item covers the premortem check ${missing.join(', ')}`, REASON_MAX),
+    };
+  }
+  return { ok: true, items: items.map((i) => ({ ...i, covers: [...i.covers] })) };
 }
 
 /** Deterministic, so a second host derives the same row: the spec hash, the position and the title. */
@@ -130,7 +167,11 @@ export function versionVerifyBody(
   return parts.join(' ').slice(0, VERIFY_BODY_MAX);
 }
 
-const AttemptMarker = z.object({ plan_attempt: z.string(), outcome: z.string() });
+const AttemptMarker = z.object({
+  plan_attempt: z.string(),
+  outcome: z.string(),
+  reason: z.string().optional(),
+});
 
 export interface MissionPlannerDeps {
   /** Absent: the one-item fallback is written at once. */
@@ -161,7 +202,7 @@ export type PlanOutcome =
  * it is `locked` or `in_progress` with a spec, and only while it has no `plan` item. One model call per
  * tick: a valid answer is written as `proposed` items (`sourceKind: 'plan'`, `versionId` set, rank in
  * order, one `backlog_item` event each, in one transaction). A throw or an unparseable answer writes an
- * `fyi` marker `{plan_attempt: <spec sha>, outcome}`; markers are the attempt count, so the cap
+ * `fyi` marker `{plan_attempt: <spec sha>, outcome, reason}`; markers are the attempt count, so the cap
  * `MAX_PLAN_ATTEMPTS` holds across ticks and restarts (limitation: no back-off between attempts). With
  * no port or the cap reached it writes ONE item whose body is the version's done-when plus an `fyi`
  * `plan_fallback`. Every written plan, the fallback too, ends with the version's verify item (plan C1:
@@ -206,9 +247,9 @@ export class MissionPlanner {
       if (!planned.some(isVersionVerifyItem)) this.#write(mission, version, specSha256, [], verify);
       return 'exists';
     }
-    const attempts = fyiPayloads(events, AttemptMarker).filter(
-      (m) => m.plan_attempt === specSha256,
-    ).length;
+    const markers = fyiPayloads(events, AttemptMarker).filter((m) => m.plan_attempt === specSha256);
+    const attempts = markers.length;
+    const previousRejection = markers.at(-1)?.reason;
     if (this.#deps.llm === undefined || attempts >= MAX_PLAN_ATTEMPTS) {
       this.#write(
         mission,
@@ -238,6 +279,7 @@ export class MissionPlanner {
         versionId: version.versionId,
         doneWhenMd: version.doneWhenMd,
         ...(checks.length > 0 ? { premortemChecks: checks } : {}),
+        ...(previousRejection === undefined ? {} : { previousRejection }),
       });
     } catch {
       threw = true;
@@ -247,14 +289,18 @@ export class MissionPlanner {
     if (!this.#stillCurrent(mission.id, stateBefore, version.versionId, specSha256)) {
       return 'discarded';
     }
-    if (threw) return this.#failed(mission, version, specSha256, 'error');
-    const plan = parseVersionPlan(raw, checks);
-    if (plan === null) return this.#failed(mission, version, specSha256, 'unparseable');
+    if (threw) {
+      return this.#failed(mission, version, specSha256, 'error', 'the planning turn failed');
+    }
+    const plan = checkVersionPlan(raw, checks);
+    if (!plan.ok) {
+      return this.#failed(mission, version, specSha256, 'unparseable', plan.reason);
+    }
     this.#write(
       mission,
       version,
       specSha256,
-      plan.map((p) => ({ ...p, bodyMd: `${p.bodyMd} Check: ${p.check}` })),
+      plan.items.map((p) => ({ ...p, bodyMd: `${p.bodyMd} Check: ${p.check}` })),
       verify,
     );
     return 'planned';
@@ -283,8 +329,9 @@ export class MissionPlanner {
     version: MissionVersion,
     specSha256: string,
     outcome: 'error' | 'unparseable',
+    reason: string,
   ): PlanOutcome {
-    this.#fyi(mission, version, 'plan_attempt', { plan_attempt: specSha256, outcome });
+    this.#fyi(mission, version, 'plan_attempt', { plan_attempt: specSha256, outcome, reason });
     return 'failed';
   }
 

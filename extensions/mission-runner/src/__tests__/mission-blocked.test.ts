@@ -388,7 +388,14 @@ describe('blocked copy', () => {
     // A command or flag in backticks (`--sha`) is a literal the person types, not an internal word.
     expect(`${p?.sentence} ${p?.fix}`.replace(/`[^`]*`/g, '')).not.toMatch(INTERNAL);
     // `waiting_earlier_item` names a place (the Goals page), not a command: its fix is the owner's wording.
-    expect(p?.fix).toMatch(code === 'waiting_earlier_item' ? /Goals page/ : /`[^`]+`/);
+    // `plan_pending` needs nothing from the owner: its fix says so.
+    const named =
+      code === 'waiting_earlier_item'
+        ? /Goals page/
+        : code === 'plan_pending'
+          ? /^Nothing to do/
+          : /`[^`]+`/;
+    expect(p?.fix).toMatch(named);
   });
 });
 

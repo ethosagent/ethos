@@ -1,7 +1,9 @@
-import type {
-  DiagnoseModelInput,
-  PremortemInput,
-  VersionPlanInput,
+import {
+  type DiagnoseModelInput,
+  MAX_PLAN_ITEMS,
+  PLAN_FIELD_LIMITS,
+  type PremortemInput,
+  type VersionPlanInput,
 } from '@ethosagent/mission-runner';
 
 // The user message of a Think turn. The system prompt is the personality's own static prefix
@@ -68,6 +70,10 @@ export function planPrompt(input: VersionPlanInput): string {
       : 'Every premortem check id must appear in the `covers` list of at least one item.',
     ONE_BLOCK,
     'Shape: {"items":[{"title":"...","bodyMd":"what to build","check":"how to see it works","kind":"code","covers":[]}]}. `kind` is "code" for work in the repository and "other" for anything else. Titles are unique.',
+    `Limits (a plan over any of them is rejected whole): at most ${MAX_PLAN_ITEMS} items; title at most ${PLAN_FIELD_LIMITS.title} characters; bodyMd at most ${PLAN_FIELD_LIMITS.bodyMd}; check at most ${PLAN_FIELD_LIMITS.check} (a shell command); each on one line.`,
+    input.previousRejection === undefined
+      ? ''
+      : `Your previous plan was rejected: ${input.previousRejection}. Fix that and answer again.`,
   ]
     .filter((l) => l !== '')
     .join('\n\n');

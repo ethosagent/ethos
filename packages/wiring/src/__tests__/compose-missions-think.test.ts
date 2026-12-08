@@ -81,6 +81,23 @@ describe('buildThinkParts', () => {
     expect(planPrompt(base)).not.toContain('Every premortem check id');
   });
 
+  it('the plan prompt states the field limits and carries the last rejection reason', () => {
+    const base = { missionId: 'm1', versionId: 'v1', doneWhenMd: 'x' };
+    const p = planPrompt(base);
+    expect(p).toContain('at most 8 items');
+    expect(p).toContain('title at most 120 characters');
+    expect(p).toContain('bodyMd at most 4000');
+    expect(p).toContain('check at most 1000');
+    expect(p).not.toContain('previous plan was rejected');
+    const again = planPrompt({
+      ...base,
+      previousRejection: 'items.0.check: too big: expected string to have <=300 characters',
+    });
+    expect(again).toContain(
+      'Your previous plan was rejected: items.0.check: too big: expected string to have <=300 characters. Fix that and answer again.',
+    );
+  });
+
   it('the plan prompt asks for self-contained prescriptive items: Builds on, Before you start, Steps, Done when', () => {
     const p = planPrompt({ missionId: 'm1', versionId: 'v1', doneWhenMd: 'x' });
     for (const label of ['Builds on:', 'Before you start:', 'Steps:', 'Done when:']) {

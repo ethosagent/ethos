@@ -98,6 +98,31 @@ describe('missionFeedOf', () => {
     expect(feed[9]).toMatchObject({ tone: 'success' });
   });
 
+  it('shows a rejected plan as a sentence with its reason, and the now line reads the blocked reason', () => {
+    const events = [
+      ev('fyi', {
+        code: 'plan_attempt',
+        plan_attempt: 'sha',
+        outcome: 'unparseable',
+        version_id: 'v1',
+        reason: 'items.0.check: too big',
+      }),
+      ev('blocked', {
+        code: 'plan_pending',
+        cleared: false,
+        sentence:
+          'Planning v1: attempt 1 of 3 was rejected (items.0.check: too big); trying again.',
+        fix: 'Nothing to do.',
+      }),
+    ];
+    const feed = missionFeedOf({ events, items });
+    expect(feed[0]).toMatchObject({
+      category: 'work',
+      sentence: 'The plan for v1 was rejected: items.0.check: too big.',
+    });
+    expect(nowLineOf([], feed, 'active').sentence).toContain('Planning v1: attempt 1 of 3');
+  });
+
   it('folds spend into one line per milestone of the total cap', () => {
     const spend = (usd: number) => ev('fyi', { code: 'budget_spent', spentUsd: usd });
     const events = [spend(2), spend(3), spend(1), spend(2), spend(1), spend(1), spend(5)];

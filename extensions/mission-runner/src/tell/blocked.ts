@@ -19,6 +19,7 @@ import { VERSION_FIX_ROUNDS, verifyFailedRef } from '../act/version-fix';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
+import { planningDetail, planPendingCopy } from './plan-pending';
 
 /**
  * The live "blocked" reason (P7): a condition that stops a mission, shown while it runs with what to
@@ -29,6 +30,7 @@ import type { MissionAudit } from './audit';
 export const BLOCKED_CODES = [
   'v0_unlocked',
   'no_item_source',
+  'plan_pending',
   'posture_unknown',
   'budget_exhausted',
   'goal_budget_refused',
@@ -112,6 +114,8 @@ export function blockedCopy(
         sentence: 'There is nothing to work on yet.',
         fix: `Link an initiative under \`initiatives\` in the mission file, then run \`ethos missions show ${id}\`.`,
       };
+    case 'plan_pending':
+      return planPendingCopy(detail);
     case 'posture_unknown':
       return {
         sentence: 'It could not confirm it runs inside a safe sandbox, so it did not act.',
@@ -412,15 +416,19 @@ export function noteBlocked(
   code: BlockedCode,
   item?: FailedItem,
   detail?: string,
+  // An open reason whose words changed (`plan_pending`: the attempt count) is replaced by a newer open event.
+  refresh = code === 'plan_pending',
 ): boolean {
-  if (openBlockedAll(deps.store.listEvents(mission.id)).some((r) => r.code === code)) return false;
+  const copy = blockedCopy(code, mission.id, item, detail);
+  const open = openBlockedAll(deps.store.listEvents(mission.id)).find((r) => r.code === code);
+  if (open !== undefined && (!refresh || open.sentence === copy.sentence)) return false;
   deps.audit.append({
     missionId: mission.id,
     kind: 'blocked',
     actor: 'system',
     refStore: 'missions',
     refId: code,
-    payload: { code, cleared: false, ...blockedCopy(code, mission.id, item, detail) },
+    payload: { code, cleared: false, ...copy },
   });
   return true;
 }
@@ -511,6 +519,7 @@ const VERSION_LIVE: ReadonlySet<string> = new Set(['locked', 'in_progress', 'ach
 const AFTER: Readonly<Partial<Record<BlockedCode, number>>> = {
   v0_unlocked: 2,
   no_item_source: 2,
+  plan_pending: 2,
   ci_not_green_repeated: 3,
   no_progress: 6,
   tick_failed: 2,
@@ -553,11 +562,13 @@ export class BlockedTracker {
     const first = [...(store.listVersions?.(mission.id) ?? [])].sort(
       (a, b) => a.ordinal - b.ordinal,
     )[0];
+    const planning = planningDetail(store, mission.id);
     const checks: Array<[BlockedCode, boolean]> = [
       ['posture_unknown', false],
       ['budget_exhausted', perDay !== undefined && spent.spentUsd + spent.heldUsd >= perDay],
       ['v0_unlocked', first !== undefined && !VERSION_LIVE.has(first.state)],
-      ['no_item_source', store.listBacklog(mission.id).length === 0],
+      ['plan_pending', planning !== undefined],
+      ['no_item_source', planning === undefined && store.listBacklog(mission.id).length === 0],
       ['no_progress', this.#stalled(mission.id)],
     ];
     if (facts.achieve !== undefined) {
@@ -637,7 +648,9 @@ export class BlockedTracker {
                           ? diag.blocked
                           : code === 'version_verify_failed'
                             ? verifyFailed
-                            : undefined,
+                            : code === 'plan_pending'
+                              ? planning
+                              : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }
