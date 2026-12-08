@@ -88,6 +88,16 @@ describe('blocked events: one case per code', () => {
     withItem(r);
     r.observe({ goal: { awaiting: true } });
     expect(r.opened().map((x) => x.p.code)).toEqual(['goal_awaiting_approval']);
+    expect(r.opened()[0]?.p.fix).toContain(
+      'ethos goals approve <goal id> --rev <n> --sha <prefix>',
+    );
+  });
+
+  it('a goal with no checks and another awaiting for another reason opens both codes', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true, noChecks: true, others: true } });
+    expect(r.opened().map((x) => x.p.code)).toEqual(['goal_awaiting_approval', 'goal_no_checks']);
   });
 
   it('goal_no_checks: a goal parked with nothing drafted names the command that drafts them', () => {
@@ -98,6 +108,8 @@ describe('blocked events: one case per code', () => {
     expect(open.map((x) => x.p.code)).toEqual(['goal_no_checks']);
     expect(open[0]?.p.sentence).toMatch(/no checks/i);
     expect(open[0]?.p.fix).toContain('ethos goals checks draft');
+    expect(open[0]?.p.fix).toContain('ethos goals checks <goal id>');
+    expect(open[0]?.p.fix).toContain('ethos goals approve <goal id> --rev <n> --sha <prefix>');
     r.observe({ goal: { awaiting: false, noChecks: false } });
     expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
       ['goal_no_checks', false],
@@ -247,7 +259,8 @@ describe('blocked copy', () => {
     const p = r.opened().find((x) => x.p.code === code)?.p;
     expect(typeof p?.sentence).toBe('string');
     expect(typeof p?.fix).toBe('string');
-    expect(`${p?.sentence} ${p?.fix}`).not.toMatch(INTERNAL);
+    // A command or flag in backticks (`--sha`) is a literal the person types, not an internal word.
+    expect(`${p?.sentence} ${p?.fix}`.replace(/`[^`]*`/g, '')).not.toMatch(INTERNAL);
     expect(p?.fix).toMatch(/`[^`]+`/);
   });
 });

@@ -107,7 +107,7 @@ describe('MissionGoalApprover.approveParked', () => {
 
   it('a goal parked with no drafted checks is awaiting and says no checks exist, once', async () => {
     const r = rig({ results: { g1: { ok: false, code: 'no_draft' } } });
-    expect(await r.run()).toEqual({ awaiting: true, noChecks: true });
+    expect(await r.run()).toEqual({ awaiting: true, noChecks: true, others: false });
     await r.run();
     const fyis = r.events.filter((e) => e.kind === 'fyi');
     expect(fyis).toHaveLength(1);
@@ -120,12 +120,23 @@ describe('MissionGoalApprover.approveParked', () => {
 
   it('a weak spec is awaiting but not "no checks"', async () => {
     const r = rig({ results: { g1: { ok: false, code: 'weak_spec' } } });
-    expect(await r.run()).toEqual({ awaiting: true, noChecks: false });
+    expect(await r.run()).toEqual({ awaiting: true, noChecks: false, others: true });
+  });
+
+  it('one goal with no checks and another with a weak spec reports both', async () => {
+    const r = rig({
+      items: [
+        { id: 'a', state: 'in_goal', goalId: 'g1' },
+        { id: 'b', state: 'in_goal', goalId: 'g2' },
+      ],
+      results: { g1: { ok: false, code: 'no_draft' }, g2: { ok: false, code: 'weak_spec' } },
+    });
+    expect(await r.run()).toEqual({ awaiting: true, noChecks: true, others: true });
   });
 
   it('strong drafts parked in awaiting_approval are approved on the very next tick (YOLO)', async () => {
     const r = rig({ results: { g1: { ok: true, tier: 'T1' } } });
-    expect(await r.run()).toEqual({ awaiting: false, noChecks: false });
+    expect(await r.run()).toEqual({ awaiting: false, noChecks: false, others: false });
     expect(r.approved).toEqual(['g1']);
     expect(r.decisions).toHaveLength(1);
   });
