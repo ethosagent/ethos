@@ -20,7 +20,31 @@ export interface StopCause {
   reason: string;
 }
 
-/** Error codes/messages treated as transient: the attempt is retried in place
+/**
+ * Update the per-tool failure streaks for one `tool_end` (a success breaks the tool's streak) and return
+ * the stop cause when this failure makes `COMPOUNDING_FAILURE_THRESHOLD` in a row and none is set yet.
+ */
+export function trackToolEnd(
+  streaks: Map<string, number>,
+  event: { toolName: string; ok: boolean },
+  stopCause: StopCause | null,
+): StopCause | null {
+  if (event.ok !== false) {
+    streaks.delete(event.toolName);
+    return stopCause;
+  }
+  const count = (streaks.get(event.toolName) ?? 0) + 1;
+  streaks.set(event.toolName, count);
+  if (stopCause || count < COMPOUNDING_FAILURE_THRESHOLD) return stopCause;
+  return {
+    kind: 'failure-streak',
+    tool: event.toolName,
+    count,
+    reason: `${event.toolName} failed ${count} times in a row`,
+  };
+}
+
+/** Error codes/messages treated as transient:the attempt is retried in place
  *  with backoff instead of terminally failing the goal. Covers rate limits
  *  (429/rate_limit), provider overload (529/overloaded), timeouts (including
  *  the loop's `streaming_timeout` code), and network-level failures. */

@@ -4,6 +4,7 @@ import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { AgentEvent, Goal, GoalAwaitingHumanPayload } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { GOAL_DRAFTING_PARAGRAPH } from '../prompts';
 import type { GoalApprovalDecision, GoalVerifierPort } from '../verifier-port';
 import { passJudge } from './helpers/judges';
 
@@ -184,7 +185,7 @@ describe('GoalRunner approval park', () => {
     await r.startGoal(goal.id);
     await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
     await r.resumeAfterApproval(goal.id);
-    await waitFor(() => attempts.length === 1, 'attempt 1');
+    await waitFor(() => attempts.length >= 1, 'attempt 1');
 
     const msg = attempts[0]?.firstMessage ?? '';
     expect(msg).toContain('- unit tests pass');
@@ -195,6 +196,32 @@ describe('GoalRunner approval park', () => {
     // Appended after the existing prefix (goal text, then plan), never before it.
     expect(msg.startsWith('Goal: Do the thing')).toBe(true);
     expect(msg.indexOf('## Plan')).toBeLessThan(msg.indexOf('- unit tests pass'));
+  });
+
+  it('tells the planner the plan describes the work after approval, never a wait step', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('the plan describes the work AFTER approval');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('never a step that waits for approval');
+  });
+
+  it('tells the attempt the checks are approved and to start now, with one Plan heading', async () => {
+    const p = port({ outcome: 'park' }, { approvedCheckDescriptions: () => ['unit tests pass'] });
+    const goal = make();
+    const r = runner(p, {
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: '## Plan\n1. Wait for approval.\n2. Fix it.', turnCount: 1 };
+      },
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+    await r.resumeAfterApproval(goal.id);
+    await waitFor(() => attempts.length >= 1, 'attempt 1');
+
+    const msg = attempts[0]?.firstMessage ?? '';
+    expect(msg).toContain(
+      'These checks are approved and locked. Approval is done: start the work now, skip any plan step that waits for approval, and call goal_complete when finished.',
+    );
+    expect(msg.match(/## Plan/g)).toHaveLength(1);
+    expect(msg.indexOf('Approval is done')).toBeGreaterThan(msg.indexOf('- unit tests pass'));
   });
 
   it('auto_approve locks and runs attempt 1 without ever parking or raising a human card', async () => {

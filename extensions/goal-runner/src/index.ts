@@ -32,6 +32,7 @@ import {
 import { judgeScope, stampSpend } from './goal-cost';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
+import { NO_WORK_NUDGE, noWorkVerifier, owesWork } from './no-work';
 import { runPlanningPhase, spent } from './plan-run';
 import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
 import {
@@ -51,13 +52,13 @@ import {
 import {
   ArraySteerSink,
   abortedPromise,
-  COMPOUNDING_FAILURE_THRESHOLD,
   isTransientError,
   recoveryExhaustedText,
   recoveryJourneyText,
   recoveryReflection,
   type StopCause,
   TRANSIENT_RETRY_DELAYS_MS,
+  trackToolEnd,
 } from './run-support';
 import { type GoalVerifierPort, type GoalVerifyResult, verifiedStamp } from './verifier-port';
 import { GoalWorkspaceHooks } from './workspace-port';
@@ -810,6 +811,7 @@ export class GoalRunner {
     let transientRetries = 0;
     let transientRetryError: string | null = null;
     let lastToolError = '';
+    let nudged = false;
 
     // Track consecutive tool failures per tool (a success breaks the streak).
     // This runner-level streak catches failure loops the loop-level guards
@@ -902,21 +904,8 @@ export class GoalRunner {
                 ok: event.ok,
                 durationMs: event.durationMs,
               });
-              if (event.ok === false) {
-                if (event.error) lastToolError = event.error;
-                const count = (consecutiveFailures.get(event.toolName) ?? 0) + 1;
-                consecutiveFailures.set(event.toolName, count);
-                if (!stopCause && count >= COMPOUNDING_FAILURE_THRESHOLD) {
-                  stopCause = {
-                    kind: 'failure-streak',
-                    tool: event.toolName,
-                    count,
-                    reason: `${event.toolName} failed ${count} times in a row`,
-                  };
-                }
-              } else {
-                consecutiveFailures.delete(event.toolName);
-              }
+              if (event.ok === false && event.error) lastToolError = event.error;
+              stopCause = trackToolEnd(consecutiveFailures, event, stopCause);
               break;
             case 'tool_progress':
               // Audience gate — only 'user' events surface; 'internal' is dropped.
@@ -1062,6 +1051,12 @@ export class GoalRunner {
           return;
         }
 
+        // Clean done, but nothing was done: one nudge on this session (./no-work).
+        if (!nudged && owesWork(this.verifier, goal, tools)) {
+          nudged = true;
+          currentMessage = NO_WORK_NUDGE;
+          continue;
+        }
         // Clean done (no unrecovered stop) → leave the recovery loop and proceed
         // to the normal judge/complete path.
         break;
@@ -1158,8 +1153,9 @@ export class GoalRunner {
       }
     }
 
-    const converged = await this.judgeAttempt(goal.id, n, output, completionSummary, controller);
-    if (converged) {
+    const idle = owesWork(this.verifier, goal, tools);
+    const ok = await this.judgeAttempt(goal.id, n, output, completionSummary, controller, idle);
+    if (ok) {
       this.release(goal.id, controller);
       return;
     }
@@ -1332,15 +1328,18 @@ export class GoalRunner {
     output: string,
     summary?: string,
     run?: RunController,
+    noWork = false,
   ): Promise<boolean> {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
     // A goal with a lock is verified against it, by the verifier, never by the legacy judge. With no
     // lock (or no verifier wired) everything below is the pre-verifier path, unchanged (R14).
+    // `noWork`: the attempt did nothing, so a stand-in fails it without running the real checks.
     const lock = this.verifier ? (this.store.getLock?.(goalId) ?? null) : null;
     if (this.verifier && lock) {
-      return this.judgeLocked(goal, lock, attemptN, output, summary, run, this.verifier);
+      const v = noWork ? noWorkVerifier(this.verifier) : this.verifier;
+      return this.judgeLocked(goal, lock, attemptN, output, summary, run, v);
     }
     // `required` mode: no lock, no auto-complete (decisions D11, H1).
     const needsLock = this.verifier !== undefined && this.verifierMode === 'required';

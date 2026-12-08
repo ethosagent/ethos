@@ -9,6 +9,10 @@ import type { GoalVerifierPort } from './verifier-port';
 const VERIFIED_CHECKS_NOTE =
   'Checks are run by the goal runner in a separate sandbox after you call goal_complete; locked test files will be restored.';
 
+/** Follows the approved checks in the attempt prompt: a plan drafted before approval may still say "wait for approval". */
+const APPROVED_CHECKS_DIRECTIVE =
+  'These checks are approved and locked. Approval is done: start the work now, skip any plan step that waits for approval, and call goal_complete when finished.';
+
 /** Injected into the goal session's system prompt so the agent never blocks on a
  *  user. A goal is fire-and-forget — there is no interactive user to answer. */
 export const GOAL_AUTONOMY_DIRECTIVE =
@@ -39,7 +43,9 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'a script cannot check. Find the real test files and commands with your ' +
   'read-only tools; prefer checks that match output or a JUnit report over ' +
   'bare exit codes. A person approves the checks before any work starts, and ' +
-  'the runner, not you, runs them afterwards.';
+  'the runner, not you, runs them afterwards. Write the plan for the run that ' +
+  'starts once they are approved: the plan describes the work AFTER approval, ' +
+  'never a step that waits for approval.';
 
 /**
  * Render the goal spec into prompt text. Used as BOTH the first message and
@@ -63,12 +69,15 @@ export function renderGoalPrompt(goal: Goal, verifier: GoalVerifierPort | undefi
     base = lines.join('\n');
   }
   if (goal.planMd) {
-    base += `\n\n## Plan\n${goal.planMd}`;
+    // A plan that opens with its own "Plan" heading keeps it: no second one above it.
+    base += /^#{1,6}\s+plan\b/i.test(goal.planMd)
+      ? `\n\n${goal.planMd}`
+      : `\n\n## Plan\n${goal.planMd}`;
   }
   // Last, after the static prefix. The lock is write-once, so this text is fixed for the goal.
   const approved = verifier?.approvedCheckDescriptions(goal) ?? [];
   if (approved.length > 0) {
-    base += `\n\n## Verified checks\n${approved.map((d) => `- ${d}`).join('\n')}\n${VERIFIED_CHECKS_NOTE}`;
+    base += `\n\n## Verified checks\n${approved.map((d) => `- ${d}`).join('\n')}\n${VERIFIED_CHECKS_NOTE}\n${APPROVED_CHECKS_DIRECTIVE}`;
   }
   return base;
 }

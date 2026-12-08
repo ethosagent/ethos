@@ -182,6 +182,8 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + ReviewGoalStore', ()
       },
       runAttempt: async function* (_key, first): AsyncGenerator<AgentEvent> {
         messages.push(first);
+        // A tool call: an attempt that runs none did no work and is not verified (goal-runner no-work.ts).
+        yield { type: 'tool_start', toolCallId: 't1', toolName: 'write_file', args: {} };
         yield { type: 'done', text: 'out', turnCount: 1 };
       },
     });
