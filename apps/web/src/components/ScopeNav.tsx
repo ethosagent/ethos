@@ -47,9 +47,9 @@ import { TeamRing } from './ui/TeamRing';
 // every altitude:
 //
 //   • Library  (no personality, no team) — identity line "Library", grouped
-//     rows to the machine-wide destinations P1a already serves, an
-//     `Advanced` disclosure (dashboards / batch / eval / admin / settings /
-//     system cron).
+//     rows to the machine-wide destinations P1a already serves (Settings
+//     among them, always visible), an `Advanced` disclosure (dashboards /
+//     batch / eval / admin / system cron). The whole column scrolls.
 //   • Workspace (personalityId set)     — identity line = agent name,
 //     the eleven P1a workspace routes, `n / N` fractions on
 //     Skills/MCP/Plugins only. Inside a team (teams-as-a-scope T1, D6) the
@@ -491,6 +491,7 @@ export function ScopeNav({ needsYouCount = 0 }: { needsYouCount?: number }) {
             <NavRow path="/activity" glyph="activity" label="Activity" pathname={pathname} exact />
             <NavRow path="/mesh" glyph="mesh" label="Mesh" pathname={pathname} exact />
             <NavRow path="/sandboxes" glyph="mcp" label="Sandboxes" pathname={pathname} />
+            <NavRow path="/settings" glyph="settings" label="Settings" pathname={pathname} />
           </div>
           <button
             type="button"
@@ -513,7 +514,6 @@ export function ScopeNav({ needsYouCount = 0 }: { needsYouCount?: number }) {
               {config?.adminEnabled && (
                 <NavRow path="/admin" glyph="admin" label="Admin" pathname={pathname} exact />
               )}
-              <NavRow path="/settings" glyph="settings" label="Settings" pathname={pathname} />
               {/* P2: system jobs only, machine-wide — not the personal
                   /schedule pane. `/library/cron` is a distinct address from
                   the legacy `/cron` bookmark redirect above (that one always
