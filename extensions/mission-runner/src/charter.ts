@@ -576,7 +576,8 @@ export function canonicalJson(v: unknown): string {
  * Fields a non-owner may not touch: every charter key outside `NON_OWNER_FREE_KEYS` that differs
  * from `before`, plus any change to `grant.hardline_allowed`. `before` is null for a new
  * mission: then `stop` (required) and `workspace` are not counted as set (a draft does not run until the
- * owner confirms it, D16); every other owner-only field set on creation counts. `personality`
+ * owner confirms it, D16), except `workspace.folder`, which counts (pinned by
+ * `__tests__/charter-workspace-folder-owner.test.ts`); every other owner-only field set on creation counts. `personality`
  * is the reassign flow's, `id` is the mission's identity.
  */
 export function changedOwnerOnlyFields(before: MissionCharter | null, after: MissionCharter) {
@@ -586,7 +587,12 @@ export function changedOwnerOnlyFields(before: MissionCharter | null, after: Mis
     if (NON_OWNER_FREE_KEYS.has(k)) continue;
     let was: unknown = before === null ? undefined : Reflect.get(before, k);
     if (before === null && k === 'stop') was = after.stop;
-    if (before === null && k === 'workspace') was = after.workspace;
+    if (before === null && k === 'workspace' && after.workspace !== undefined) {
+      // `workspace.folder` is owner-only even at creation (G-MSN-WSFOLDER, review 6 H1: a model actor must not
+      // aim the live mount); the rest of `workspace` is not counted as set on a draft.
+      const { folder: _folder, ...rest } = after.workspace;
+      was = rest;
+    }
     if (canonicalJson(was) !== canonicalJson(Reflect.get(after, k))) out.push(k);
   }
   const hl = (c: MissionCharter | null) => canonicalJson(c?.grant.hardline_allowed ?? []);
