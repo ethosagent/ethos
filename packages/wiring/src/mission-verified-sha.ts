@@ -266,7 +266,7 @@ export function defaultVerificationOf(
 export interface MissionWorkspacesPort {
   /** `materializeGoalCommit` for a mission goal; `null` for a goal that is not one. */
   materialize(goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null>;
-  /** `contained(personalityId, 'goal:<id>')`: the goal's exec ran in the mission box. */
+  /** `containedGoal`: the goal's exec (workspace key `goal:<id>`) runs in the mission box. */
   contained(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
 }
 

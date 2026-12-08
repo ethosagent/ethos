@@ -95,7 +95,7 @@ export interface MissionActBinding {
   materialize(goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null>;
   /** The mission's current `workspace.network` (G-MSN-WSNET); throws before `bind` or when no charter loads. */
   workspaceNetworkOf(missionId: string): Promise<'none' | 'open'>;
-  /** `contained(personalityId, 'goal:<id>')`: false before `bind`. */
+  /** `contained(personalityId, 'goal:<id>:verify')`, i.e. workspace key `goal:<id>`: false before `bind`. */
   containedGoal(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
   /**
    * `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its mission's
@@ -447,7 +447,10 @@ export function createMissionActBinding(deps: {
         throw new Error('mission_act_unbound: the mission runtime is not up yet');
       return act.workspaceNetworkOf(missionId);
     },
-    containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}`),
+    // A goal-turn session key (`goal:<id>:<turn>`), so `deriveWorkspaceKey` answers `goal:<id>`
+    // (kind `goals`), the key the goal's own turns exec under. A bare `goal:<id>` reads as the chat
+    // session `session:goal:<id>`. Pinned by mission-contained-goal.test.ts.
+    containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}:verify`),
     httpFetchFor: (goal) => {
       if (!isMissionOrigin(goal.origin)) return null;
       // Resolved per request, so a goal locked before `bind` is served by the runtime once it exists.

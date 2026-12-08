@@ -46,7 +46,13 @@ const item = (over: Partial<BacklogItem> = {}): BacklogItem => ({
 
 const goal = (status: GoalStatus, errorText: string | null = null) => ({ status, errorText });
 const last = (
-  eventType: 'plan_start' | 'attempt_start' | 'verify_start' | 'review_requested',
+  eventType:
+    | 'plan_start'
+    | 'checks_drafted'
+    | 'checks_locked'
+    | 'attempt_start'
+    | 'verify_start'
+    | 'review_requested',
   attemptN?: number,
 ) => ({
   eventType,
@@ -85,6 +91,17 @@ describe('goalPhaseOf: one case per phase', () => {
 
   it('awaiting_checks: the goal waits for its checks to be locked', () => {
     expect(goalPhaseOf(item(), goal('awaiting_approval'), null, []).phase).toBe('awaiting_checks');
+  });
+
+  it('after the plan, never "Planning": drafted checks wait, locked checks start the attempt', () => {
+    // Live: plan_start, plan_ready, checks_drafted, checks_locked, (10 s), attempt_start; the goal
+    // row is `running` the whole time, so the phase comes from the newest structural event.
+    expect(goalPhaseOf(item(), goal('running'), last('checks_drafted'), [])).toEqual({
+      phase: 'awaiting_checks',
+    });
+    expect(goalPhaseOf(item(), goal('running'), last('checks_locked'), [])).toEqual({
+      phase: 'running',
+    });
   });
 
   it('running: the newest structural event is attempt_start, with its attempt number', () => {

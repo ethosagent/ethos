@@ -60,6 +60,10 @@ export const ACTIVE_PHASES: ReadonlySet<GoalPhase> = new Set([
 /** The goal events that move a phase; `latestEventOf(goalId, STRUCTURAL_GOAL_EVENTS)` reads the newest. */
 export const STRUCTURAL_GOAL_EVENTS: readonly GoalEventType[] = [
   'plan_start',
+  // The plan turn is over once its checks are drafted; between `checks_locked` and the first
+  // `attempt_start` the goal is starting its attempt, not planning.
+  'checks_drafted',
+  'checks_locked',
   'attempt_start',
   'verify_start',
   'review_requested',
@@ -152,6 +156,10 @@ function runningPhase(goal: PhaseGoal, last: PhaseGoalEvent | null): ItemPhase {
   switch (last?.eventType) {
     case 'plan_start':
       return { phase: 'planning' };
+    case 'checks_drafted':
+      return { phase: 'awaiting_checks' };
+    case 'checks_locked':
+      return { phase: 'running' };
     case 'verify_start':
       return at('verifying');
     case 'review_requested':

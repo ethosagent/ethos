@@ -204,7 +204,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + ReviewGoalStore', ()
     expect(messages).toHaveLength(2);
     expect(messages[1]).toContain('## Failing checks');
     expect(messages[1]).toContain('Cannot find name x in build.ts');
-    expect(messages[1]).toContain('exit code 1, expected 0');
+    expect(messages[1]).toContain('exit code must be 0 but was 1');
     const types = store.getEvents(goal.id).map((e) => e.eventType);
     expect(types.filter((t) => t === 'verify_start')).toHaveLength(2);
     expect(types.filter((t) => t === 'verify_done')).toHaveLength(2);
