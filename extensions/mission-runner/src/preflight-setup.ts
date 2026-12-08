@@ -22,40 +22,54 @@ export interface MissionSetupSettings {
 
 const PINNED_IMAGE = /@sha256:[0-9a-f]{64}$/;
 
-const skipped = (id: PreflightCheckId, message: string): PreflightCheck => ({
+export const skipped = (id: PreflightCheckId, message: string): PreflightCheck => ({
   id,
   status: 'skipped',
   message,
 });
 const pass = (id: PreflightCheckId): PreflightCheck => ({ id, status: 'pass' });
 
-/** Runs one probe; a probe that throws becomes a failed check, like `preflight.ts` `probe`. */
-async function ask<T>(
+/**
+ * Runs one environment probe. A probe that throws (an unwired one says `environment_probe_unwired`)
+ * becomes a failed check instead of aborting the whole preflight (`mission-preflight.test.ts`).
+ */
+export async function probe<T>(
   id: PreflightCheckId,
-  run: (() => Promise<T>) | undefined,
-  unwired: string,
+  run: () => Promise<T>,
 ): Promise<{ value: T } | { check: PreflightCheck }> {
-  if (run === undefined) return { check: skipped(id, unwired) };
   try {
     return { value: await run() };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const unwired = message.startsWith('environment_probe_unwired');
     return {
       check: {
         id,
         status: 'fail',
-        code: 'environment_probe_failed',
-        // One line, at most 200 characters: a probe's error can be a stack or a command's whole output.
-        message: oneLine(err instanceof Error ? err.message : String(err)),
-        fix: 'check the environment, then re-run',
+        code: unwired ? 'environment_probe_unwired' : 'environment_probe_failed',
+        // One line of at most 200 characters (`oneLine`): a probe's error can be a stack or a command's output.
+        message: oneLine(message),
+        fix: unwired
+          ? 'this check is wired with the setup surface'
+          : 'check the environment, then re-run',
       },
     };
   }
 }
 
+/** `probe`, or a `skipped` check with `unwired` when the host wires no probe at all. */
+async function ask<T>(
+  id: PreflightCheckId,
+  run: (() => Promise<T>) | undefined,
+  unwired: string,
+): Promise<{ value: T } | { check: PreflightCheck }> {
+  return run === undefined ? { check: skipped(id, unwired) } : probe(id, run);
+}
+
 const MAX_PROBE_ERROR_CHARS = 200;
 
 /** Newlines and runs of blanks collapsed to one space, cut at `MAX_PROBE_ERROR_CHARS` with an ellipsis. */
-export function oneLine(text: string): string {
+function oneLine(text: string): string {
   const one = text.replace(/\s+/g, ' ').trim();
   return one.length > MAX_PROBE_ERROR_CHARS ? `${one.slice(0, MAX_PROBE_ERROR_CHARS)}…` : one;
 }

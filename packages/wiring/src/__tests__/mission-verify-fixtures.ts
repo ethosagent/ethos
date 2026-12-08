@@ -1,7 +1,6 @@
 // The CheckSandbox fake of the mission verify tests: `plan.run` runs under `sh -c` in a temp COPY of
-// the workspace it was handed, and the manifest and diff are real listings of that directory. Same
-// fake as `mission-verify-merge-e2e.test.ts` (which keeps its own copy); the one place a check runs
-// without docker.
+// the workspace it was handed, and the manifest and diff are real listings of that directory. The
+// one place a check runs without docker; `onRun` fires after the copy, before the command.
 import { execFileSync } from 'node:child_process';
 import {
   cpSync,
@@ -47,7 +46,7 @@ const walk = (root: string): ManifestEntry[] => {
   return out;
 };
 
-export function fakeCheckSandbox() {
+export function fakeCheckSandbox(hooks: { onRun?: () => void } = {}) {
   const ranIn: string[] = [];
   const sandbox: CheckSandbox = {
     isAvailable: async () => true,
@@ -80,6 +79,7 @@ export function fakeCheckSandbox() {
       const copy = mkdtempSync(join(tmpdir(), 'ethos-verify-copy-'));
       try {
         cpSync(plan.workspace.hostPath, copy, { recursive: true });
+        hooks.onRun?.();
         let stdout = '';
         let exitCode = 0;
         try {

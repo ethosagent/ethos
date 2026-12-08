@@ -6,7 +6,7 @@ import {
   DEFAULT_CODING_AGENT,
 } from './act/posture';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
-import { type MissionSetupSettings, oneLine, setupChecks } from './preflight-setup';
+import { type MissionSetupSettings, probe, setupChecks, skipped } from './preflight-setup';
 import { parseMissionOwnerChannel } from './tell/reporter';
 
 /**
@@ -101,40 +101,6 @@ export interface PreflightInput {
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
   maxAvailableLevel?: number | undefined;
 }
-
-/**
- * Runs one environment probe. A probe that throws (an unwired one says `environment_probe_unwired`)
- * becomes a failed check instead of aborting the whole preflight (`mission-preflight.test.ts`).
- */
-async function probe<T>(
-  id: PreflightCheckId,
-  run: () => Promise<T>,
-): Promise<{ value: T } | { check: PreflightCheck }> {
-  try {
-    return { value: await run() };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const unwired = message.startsWith('environment_probe_unwired');
-    return {
-      check: {
-        id,
-        status: 'fail',
-        code: unwired ? 'environment_probe_unwired' : 'environment_probe_failed',
-        // One line of at most 200 characters (`oneLine`): a probe's error can be a stack or a command's output.
-        message: oneLine(message),
-        fix: unwired
-          ? 'this check is wired with the setup surface'
-          : 'check the environment, then re-run',
-      },
-    };
-  }
-}
-
-const skipped = (id: PreflightCheckId, message: string): PreflightCheck => ({
-  id,
-  status: 'skipped',
-  message,
-});
 
 /** Runs a three-valued probe: `true` pass, `false` fail, `null` or an unwired probe `skipped` with the reason. */
 async function threeValued(

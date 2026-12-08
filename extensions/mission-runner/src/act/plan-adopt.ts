@@ -6,6 +6,7 @@ import type {
   MissionCharter,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { currentVersion } from '../current-version';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { type AdoptVerdict, fitsBudget, inGrant, scopeOpen } from './adopt-conditions';
@@ -42,9 +43,7 @@ export async function adoptPlanItems(
   yolo: boolean,
 ): Promise<string[]> {
   const { store, machine, audit } = deps;
-  const current = [...store.listVersions(mission.id)]
-    .sort((a, b) => a.ordinal - b.ordinal)
-    .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+  const current = currentVersion(store.listVersions(mission.id));
   if (current === undefined) return [];
   const decidedBy: MissionActor = yolo ? 'mission:auto' : (`mission:${mission.id}` as MissionActor);
   const out: string[] = [];

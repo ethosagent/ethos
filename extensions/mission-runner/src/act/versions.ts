@@ -9,6 +9,7 @@ import type {
 } from '@ethosagent/types';
 import { missionActor } from '../actor';
 import { canonicalJson, MAX_AVAILABLE_LEVEL } from '../charter';
+import { currentVersion } from '../current-version';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
 import type { MissionDecisionService } from '../tell/questions';
@@ -370,9 +371,7 @@ export class MissionVersions {
    */
   async achieveIfDone(mission: Mission): Promise<{ achieved?: string; blocked?: string }> {
     const { store } = this.#deps;
-    const current = [...store.listVersions(mission.id)]
-      .sort((a, b) => a.ordinal - b.ordinal)
-      .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+    const current = currentVersion(store.listVersions(mission.id));
     if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress'))
       return {};
     const items = store

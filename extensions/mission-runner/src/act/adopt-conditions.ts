@@ -6,6 +6,7 @@ import type {
   MissionCharter,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import { currentVersion } from '../current-version';
 import { grantCovers } from './grant-gate';
 
 /**
@@ -152,9 +153,7 @@ export function scopeOpen(
   versions: ReturnType<MissionStoreNoUpdate['listVersions']>,
   isBug: ((item: Pick<BacklogItem, 'sourceKind'>) => boolean) | undefined,
 ): AdoptVerdict {
-  const current = [...versions]
-    .sort((a, b) => a.ordinal - b.ordinal)
-    .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+  const current = currentVersion(versions);
   if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress')) {
     return { ok: true };
   }

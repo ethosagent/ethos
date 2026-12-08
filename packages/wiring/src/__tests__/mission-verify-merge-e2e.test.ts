@@ -4,30 +4,11 @@
 // committed in its box, and a sibling goal's `git_merge` lands that commit on a real bare repo.
 // Fakes only at the edges: the CheckSandbox (sh -c in a copy of the verify dir), the box (the rig of
 // mission-git-rig.ts) and the LLM (the spec has no rubric, so no judge is ever asked).
-import { execFileSync } from 'node:child_process';
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
 import { ReviewGoalStore } from '@ethosagent/goal-store/review';
-import {
-  type CheckRunResult,
-  type CheckSandbox,
-  canonicalJson,
-  compareListings,
-  type ManifestEntry,
-  serializeListing,
-  sha256Hex,
-} from '@ethosagent/goal-verifier';
+import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { ExecutionPosture, Goal, Tool, VerifierSpec } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -37,7 +18,8 @@ import {
 } from '../goal-verification-loop';
 import { baseConfig, IMG, llm, logger, runnerStub } from './goal-verification-fixtures';
 import { type ActRig, activate, actRig, charterYaml, seedBrief, toolCtx } from './mission-act-rig';
-import { GIT_ENV, git, gitRig, installHook } from './mission-git-rig';
+import { git, gitRig, installHook } from './mission-git-rig';
+import { fakeCheckSandbox } from './mission-verify-fixtures';
 
 const IN_BOX = { backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture;
 const REFUSED_BOX = {
@@ -68,93 +50,6 @@ const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-const walk = (root: string): ManifestEntry[] => {
-  const out: ManifestEntry[] = [];
-  const visit = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      if (name === '.git') continue;
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) visit(p);
-      else {
-        const content = readFileSync(p);
-        out.push({
-          path: relative(root, p),
-          type: 'f',
-          mode: '644',
-          size: String(content.length),
-          digest: sha256Hex(content.toString('utf8')),
-        });
-      }
-    }
-  };
-  visit(root);
-  return out;
-};
-
-/** A CheckSandbox that runs `plan.run` with sh in a temp copy of the workspace it was handed. */
-function fakeSandbox(hooks: { onRun?: () => void } = {}) {
-  const ranIn: string[] = [];
-  const sandbox: CheckSandbox = {
-    isAvailable: async () => true,
-    manifest: async (ws) => {
-      const listing = serializeListing(walk(ws));
-      let gitHead: string | null = null;
-      try {
-        gitHead = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], {
-          encoding: 'utf8',
-          env: GIT_ENV,
-        }).trim();
-      } catch {
-        gitHead = null;
-      }
-      return { sha256: sha256Hex(listing), gitHead, listing };
-    },
-    diff: async ({ workspaceHostPath, baselineManifest }) => {
-      const changed = compareListings(baselineManifest, serializeListing(walk(workspaceHostPath)));
-      const changedPaths = changed.map((c) => c.path);
-      return { text: changedPaths.join('\n'), changedPaths, truncated: false };
-    },
-    readFiles: async (ws, paths) =>
-      paths.map((path) =>
-        existsSync(join(ws, path))
-          ? { path, content: readFileSync(join(ws, path), 'utf8') }
-          : { path, error: 'missing' },
-      ),
-    run: async (plan): Promise<CheckRunResult> => {
-      ranIn.push(plan.workspace.hostPath);
-      const copy = mkdtempSync(join(tmpdir(), 'ethos-verify-copy-'));
-      try {
-        cpSync(plan.workspace.hostPath, copy, { recursive: true });
-        hooks.onRun?.();
-        let stdout = '';
-        let exitCode = 0;
-        try {
-          stdout = execFileSync('sh', ['-c', plan.run], { cwd: copy, encoding: 'utf8' });
-        } catch (e) {
-          exitCode = (e as { status?: number }).status ?? 1;
-        }
-        return {
-          exitCode,
-          timedOut: false,
-          setupFailed: false,
-          setupCause: null,
-          stdout,
-          stderr: '',
-          stdoutTruncated: false,
-          stderrTruncated: false,
-          junit: null,
-          junitCause: null,
-          durationMs: 1,
-          attestation: null,
-        };
-      } finally {
-        rmSync(copy, { recursive: true, force: true });
-      }
-    },
-  };
-  return { sandbox, ranIn };
-}
 
 async function world(
   o: {
@@ -216,7 +111,7 @@ async function world(
 
   const store = new ReviewGoalStore(`${r.dataDir}/goals.db`);
   cleanups.push(() => store.close());
-  const { sandbox, ranIn } = fakeSandbox({ onRun: () => o.onRun?.(g.boxRepo) });
+  const { sandbox, ranIn } = fakeCheckSandbox({ onRun: () => o.onRun?.(g.boxRepo) });
   const v = await composeLoopGoalVerification({
     wiringCtx: {
       dataDir: r.dataDir,

@@ -1,5 +1,6 @@
 import type { Mission, MissionStoreNoUpdate, MissionVersion } from '@ethosagent/types';
 import { z } from 'zod';
+import { currentVersion } from '../current-version';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
 import { fyiPayloads, Text } from './model-text';
@@ -123,9 +124,7 @@ export class MissionPlanner {
 
   async ensure(mission: Mission): Promise<PlanOutcome> {
     const { store } = this.#deps;
-    const version = [...store.listVersions(mission.id)]
-      .sort((a, b) => a.ordinal - b.ordinal)
-      .find((v) => v.state !== 'achieved' && v.state !== 'parked');
+    const version = currentVersion(store.listVersions(mission.id));
     if (
       version === undefined ||
       (version.state !== 'locked' && version.state !== 'in_progress') ||
