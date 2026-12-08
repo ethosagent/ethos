@@ -268,6 +268,50 @@ describe('goal_propose_checks', () => {
     expect(drafts).toHaveLength(2);
   });
 
+  it('stores egress for an install test check (the signup-integration shape)', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'test',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm vitest run',
+            lockFiles: ['src/signup.test.ts'],
+            report: 'junit',
+            network: 'egress',
+          },
+        ],
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ kind: 'test', network: 'egress' });
+    if (res.ok) expect(JSON.parse(res.value).tier).toBe('T1');
+  });
+
+  it('upgrades an install test check that omitted network', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'test',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm vitest run',
+            lockFiles: ['src/signup.test.ts'],
+            report: 'junit',
+          },
+        ],
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ kind: 'test', network: 'egress' });
+  });
+
   it('required mode: a rubric-only draft warns it cannot auto-complete', async () => {
     const { tool } = setup('required');
     const res = await tool.execute({ checks: [], rubric: GOOD.rubric }, ctx('goal:g1:plan'));

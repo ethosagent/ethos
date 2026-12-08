@@ -8,9 +8,9 @@ import type { ExecutableCheck, VerifierSpec } from '@ethosagent/types';
  * (tier.ts: a command with egress is T1). Pinned by __tests__/install-network.test.ts and
  * tools-goals __tests__/propose-checks.test.ts.
  *
- * Limitation: `test` checks carry no `network` field (packages/types TestCheck), so an install inside
- * a `test` check cannot be upgraded here. Commands wrapped in `sh -c '...'` are not matched either:
- * quoted text is blanked so `echo "npm ci"` does not count.
+ * `test` checks carry an optional `network` too (packages/types TestCheck), upgraded the same way.
+ * Limitation: commands wrapped in `sh -c '...'` are not matched: quoted text is blanked so
+ * `echo "npm ci"` does not count.
  */
 
 const END = String.raw`(?=\s|$|[;&|)])`;
@@ -71,7 +71,7 @@ export function installsDependencies(run: string): boolean {
 }
 
 /**
- * Pure. Returns a spec where every `command` check that installs dependencies and has network absent
+ * Pure. Returns a spec where every `command` or `test` check that installs dependencies and has network absent
  * or `none` gets `network: 'egress'`, plus one note naming those checks (null when none changed).
  */
 export function grantInstallNetwork(spec: VerifierSpec): {
@@ -80,7 +80,12 @@ export function grantInstallNetwork(spec: VerifierSpec): {
 } {
   const ids: string[] = [];
   const checks = spec.checks.map((c): ExecutableCheck => {
-    if (c.kind !== 'command' || c.network === 'egress' || !installsDependencies(c.run)) return c;
+    if (
+      (c.kind !== 'command' && c.kind !== 'test') ||
+      c.network === 'egress' ||
+      !installsDependencies(c.run)
+    )
+      return c;
     ids.push(c.id);
     return { ...c, network: 'egress' };
   });

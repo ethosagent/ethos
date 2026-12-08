@@ -277,6 +277,10 @@ function readTest(v: Obj, path: string, c: Collector, id: string): TestCheck {
     lockFiles,
     report: report === 'exit_code' ? 'exit_code' : 'junit',
   };
+  if (v.network !== undefined) {
+    if (v.network === 'none' || v.network === 'egress') check.network = v.network;
+    else c.add(`${path}.network`, 'must be "none" or "egress"');
+  }
   if (check.report === 'junit') {
     check.minPassed = 1;
     if (v.minPassed !== undefined) {

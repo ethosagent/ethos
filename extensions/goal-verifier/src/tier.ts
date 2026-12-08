@@ -41,7 +41,10 @@ function checkTier(check: ExecutableCheck): ApprovalTier {
   ) {
     return 'T2';
   }
-  if (check.kind === 'http' || (check.kind === 'command' && check.network === 'egress')) {
+  if (
+    check.kind === 'http' ||
+    ((check.kind === 'command' || check.kind === 'test') && check.network === 'egress')
+  ) {
     return 'T1';
   }
   return 'T0';

@@ -258,7 +258,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
           image: lockedImages.image,
           run: c.run,
           env,
-          network: c.kind === 'command' && c.network === 'egress' ? 'bridge' : 'none',
+          network: c.network === 'egress' ? 'bridge' : 'none',
           lockedFiles,
         });
         return runSandboxed(ctx, c, plan, secretValues);

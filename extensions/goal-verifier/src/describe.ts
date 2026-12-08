@@ -32,6 +32,7 @@ export function describeCheck(c: ExecutableCheck): string[] {
   switch (c.kind) {
     case 'test':
       lines.push(c.run, `locks: ${c.lockFiles.join(', ') || 'none'}   report: ${c.report}`);
+      if (c.network === 'egress') lines.push('network: egress');
       if (c.minPassed !== undefined) lines.push(`min passed: ${c.minPassed}`);
       if (c.requiredTests?.length) lines.push(`requires: ${c.requiredTests.join(', ')}`);
       break;

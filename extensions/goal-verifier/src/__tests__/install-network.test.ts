@@ -100,6 +100,27 @@ describe('grantInstallNetwork', () => {
     expect(input.checks[0]).not.toHaveProperty('network');
   });
 
+  it('upgrades a test check that installs, and leaves one that only runs tests', () => {
+    const t = (id: string, run: string): ExecutableCheck => ({
+      id,
+      description: 'd',
+      kind: 'test',
+      run,
+      lockFiles: ['a.test.ts'],
+      report: 'junit',
+    });
+    const r = grantInstallNetwork(
+      spec(
+        t('t1', 'corepack enable && pnpm install --frozen-lockfile && pnpm test'),
+        t('t2', 'pnpm test'),
+      ),
+    );
+    expect(r.spec.checks[0]).toMatchObject({ kind: 'test', network: 'egress' });
+    expect(r.spec.checks[1]).not.toHaveProperty('network');
+    expect(r.note).toBe('check t1 installs dependencies, so its network was set to egress');
+    expect(classifyTier(r.spec)).toBe('T1');
+  });
+
   it('raises the tier from T0 to T1', () => {
     const input = spec(cmd('npm ci', { network: 'none' }));
     expect(classifyTier(input)).toBe('T0');

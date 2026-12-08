@@ -81,6 +81,7 @@ export const ExecutableCheckSchema = z.discriminatedUnion('kind', [
     run: z.string(),
     lockFiles: z.array(z.string()),
     report: z.enum(['junit', 'exit_code']),
+    network: z.enum(['none', 'egress']).optional(),
     minPassed: z.number().optional(),
     requiredTests: z.array(z.string()).optional(),
   }),

@@ -55,6 +55,8 @@ export interface TestCheck extends CheckBase {
   run: string;
   lockFiles: string[];
   report: 'junit' | 'exit_code';
+  /** Absent means `none`. A test that installs dependencies on the fresh checkout needs `egress`. */
+  network?: 'none' | 'egress';
   minPassed?: number;
   requiredTests?: string[];
 }
