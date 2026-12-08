@@ -64,6 +64,25 @@ describe('the bridge reserves a goal estimate before the goal exists', () => {
     expect(holds(h)).toHaveLength(1);
   });
 
+  it('stops at the first cap refusal: one refusal event pair per tick, and the run reports it', async () => {
+    // Day cap 1.5, $1 per goal: o1 starts, o2 is refused, o3 is not even tried (same estimate).
+    const { h } = hostWith(3, { caps: async () => ({ dayUsd: 1.5, globalDayUsd: 100 }) });
+    const out = await run(h);
+    expect(out.goals).toHaveLength(1);
+    expect(out.budgetRefused).toEqual({ code: 'day_cap', usd: 1, capUsd: 1.5, usedUsd: 1 });
+    expect(fyis(h).filter((c) => c === 'budget_refused_day_cap')).toHaveLength(1);
+    expect(fyis(h).filter((c) => c === 'budget_refused')).toHaveLength(1);
+    // Every later tick with the same refusal adds the same bounded pair, never one per item.
+    const again = await run(h);
+    expect(again.budgetRefused?.code).toBe('day_cap');
+    expect(fyis(h).filter((c) => c === 'budget_refused_day_cap')).toHaveLength(2);
+  });
+
+  it('reports no refusal when every goal starts', async () => {
+    const { h } = hostWith(1);
+    expect((await run(h)).budgetRefused).toBeUndefined();
+  });
+
   it('fails closed with no all-missions ceiling', async () => {
     const { h, goals } = hostWith(1, { caps: async () => ({ dayUsd: 10 }) });
     await run(h);

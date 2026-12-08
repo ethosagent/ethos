@@ -542,6 +542,7 @@ export class MissionRunner {
         const ran = await this.#deps.act.run(current, checked.charter);
         if (this.#stopped(signal)) return null;
         this.#deps.versions?.markStarted(current, ran);
+        facts.budget = ran.budgetRefused === undefined ? {} : { refused: ran.budgetRefused };
         // Verified commits land (level 2+), then a finished version is achieved. Neither failure
         // stops the tick: both are retried on the next one.
         try {

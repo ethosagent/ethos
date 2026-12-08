@@ -6,6 +6,7 @@ import type {
 } from '@ethosagent/types';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts } from '../retry-item';
+import type { ActBridgeResult } from '../act/bridge';
 import type { MissionAudit } from './audit';
 
 /**
@@ -19,6 +20,7 @@ export const BLOCKED_CODES = [
   'no_item_source',
   'posture_unknown',
   'budget_exhausted',
+  'goal_budget_refused',
   'all_items_parked',
   'item_failed',
   'ci_not_green_repeated',
@@ -81,6 +83,8 @@ export function blockedCopy(
         sentence: "Today's spending limit is used up.",
         fix: 'Wait until tomorrow, or raise `grant.spend.usd_per_day` in the mission file.',
       };
+    case 'goal_budget_refused':
+      return budgetRefusedCopy(detail);
     case 'all_items_parked':
       return {
         sentence: 'Every item in this version failed or was set aside.',
@@ -136,6 +140,58 @@ export function blockedCopy(
         sentence: 'Nothing has changed for several runs.',
         fix: `Run \`ethos missions show ${id}\` to see what it is waiting on, or \`ethos missions preflight ${id}\`.`,
       };
+  }
+}
+
+const money = (n: number): string => `$${Number(n.toFixed(2))}`;
+
+const MACHINE_LIMIT = '`ethos missions settings set maxUsdPerDay <n>`';
+
+/**
+ * Words for `goal_budget_refused`. `detail` is `<refusal code>\n<goal hold>\n<cap>\n<used>\n<usd_per_day>`
+ * (`BlockedTracker.observe`); an absent or odd one reads as the day cap with no numbers.
+ */
+function budgetRefusedCopy(detail?: string): { sentence: string; fix: string } {
+  const [code = 'day_cap', ...nums] = (detail ?? '').split('\n');
+  const [usd, cap, used, perDay] = nums.map((n) => Number(n));
+  const known = [usd, cap, used].every((n) => n !== undefined && Number.isFinite(n));
+  const hold = known ? money(usd as number) : 'its spending limit';
+  const left = known ? money(Math.max(0, (cap as number) - (used as number))) : 'too little';
+  const capped = known ? money(cap as number) : 'the limit';
+  const lower = 'or lower `grant.spend.usd_per_goal`';
+  switch (code) {
+    case 'total_cap':
+      return {
+        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of the mission's ${capped} total is left.`,
+        fix: `Raise \`grant.spend.usd_total\`, ${lower}, in the mission file (owner only).`,
+      };
+    case 'one_off_cap':
+      return {
+        sentence: `No goal can start: each goal sets aside ${hold}, which is over the ${capped} limit for one spend.`,
+        fix: `Raise \`grant.spend.one_off_max_usd\`, ${lower}, in the mission file (owner only).`,
+      };
+    case 'global_day_cap':
+      return {
+        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of the ${capped} all missions may spend today on this machine is left.`,
+        fix: `Raise the machine limit with ${MACHINE_LIMIT} (owner only), or lower \`grant.spend.usd_per_goal\` in the mission file.`,
+      };
+    case 'no_global_ceiling':
+      return {
+        sentence: 'No goal can start: this machine has no daily spending limit for missions set.',
+        fix: `Set one with ${MACHINE_LIMIT} (owner only).`,
+      };
+    default: {
+      // The machine limit (or this mission's share of it) is the binding one when it sits under the file's.
+      const machine = known && perDay !== undefined && Number.isFinite(perDay) && cap! < perDay;
+      return {
+        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of today's ${capped} is left.`,
+        fix: `Raise \`grant.spend.usd_per_day\`, ${lower}, in the mission file (owner only).${
+          machine
+            ? ` The machine limit also caps it: raise it with ${MACHINE_LIMIT} (owner only).`
+            : ''
+        }`,
+      };
+    }
   }
 }
 
@@ -243,6 +299,11 @@ export interface BlockedFacts {
     /** A goal in `needs_review` and why (`goal_needs_review`); absent: none is. */
     review?: { goalId: string; reason: string };
   };
+  /**
+   * What the goal starts saw: `refused` is the budget's refusal of a goal hold (`goal_budget_refused`);
+   * `{}` is a tick that started goals or had none refused, which ends it. Absent: not checked.
+   */
+  budget?: { refused?: NonNullable<ActBridgeResult['budgetRefused']> };
   /** Whether the merge asked CI and CI was not green. */
   land?: { ciNotGreen: boolean };
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
@@ -332,6 +393,8 @@ export class BlockedTracker {
       checks.push(['goal_no_checks', none]);
       checks.push(['goal_needs_review', facts.goal.review !== undefined]);
     }
+    const refused = facts.budget?.refused;
+    if (facts.budget !== undefined) checks.push(['goal_budget_refused', refused !== undefined]);
     if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
     checks.push(['tick_failed', facts.failed !== undefined]);
     for (const [code, holds] of checks) {
@@ -346,7 +409,11 @@ export class BlockedTracker {
             ? facts.failed
             : facts.goal?.review && code === 'goal_needs_review'
               ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
-              : undefined,
+              : refused && code === 'goal_budget_refused'
+                ? [refused.code, refused.usd, refused.capUsd, refused.usedUsd, perDay ?? ''].join(
+                    '\n',
+                  )
+                : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }

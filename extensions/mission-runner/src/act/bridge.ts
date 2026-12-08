@@ -4,6 +4,7 @@ import type {
   Mission,
   MissionActor,
   MissionBudgetCaps,
+  MissionBudgetRefusalCode,
   MissionCharter,
   MissionEvent,
   MissionStore,
@@ -207,6 +208,12 @@ export interface ActBridgeResult {
   /** Explorations left for the owner (non-YOLO, a condition failed). Nothing was written for them. */
   waiting: string[];
   goals: Array<{ itemId: string; goalId: string }>;
+  /**
+   * The budget refused the goal hold this run: the run stops at the first refusal (every goal
+   * holds the same estimate, so the rest would be refused the same way). `BlockedTracker` shows it
+   * as `goal_budget_refused`; pinned by `bridge-budget.test.ts`.
+   */
+  budgetRefused?: { code: MissionBudgetRefusalCode; usd: number; capUsd: number; usedUsd: number };
 }
 
 const DEFAULT_RECLAIM_MS = 5 * 60_000;
@@ -491,6 +498,13 @@ export class ActBridge {
       const maxCostUsd = this.#deps.estimateUsd(item, charter);
       let holdId = findGoalHold(store, mission.id, item.id)?.id;
       if (holdId === undefined) {
+        // Every goal holds the same estimate: once one is refused, the rest would be refused the
+        // same way, so they wait for the next tick without a refusal event each. An item that
+        // already has a hold (a retried claim) is not affected.
+        if (out.budgetRefused !== undefined) {
+          machine.releaseBacklogClaim(mission.id, item.id);
+          continue;
+        }
         const held = await budget.reserve({
           missionId: mission.id,
           actor,
@@ -504,6 +518,12 @@ export class ActBridge {
             `budget_refused_${held.code}`,
             `$${maxCostUsd} over $${held.capUsd} (used $${held.usedUsd})`,
           );
+          out.budgetRefused = {
+            code: held.code,
+            usd: maxCostUsd,
+            capUsd: held.capUsd,
+            usedUsd: held.usedUsd,
+          };
           continue;
         }
         holdId = held.reservation.id;

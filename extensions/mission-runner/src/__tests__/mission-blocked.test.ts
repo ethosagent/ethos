@@ -165,6 +165,52 @@ describe('blocked events: one case per code', () => {
     expect(r.opened().map((x) => x.p.code)).toEqual(['budget_exhausted']);
   });
 
+  it('goal_budget_refused: a day-cap refusal opens at once with the numbers and the fix, a started goal clears it', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ budget: { refused: { code: 'day_cap', usd: 10, capUsd: 10, usedUsd: 4.04 } } });
+    const open = r.opened();
+    expect(open.map((x) => x.p.code)).toEqual(['goal_budget_refused']);
+    expect(open[0]?.p.sentence).toBe(
+      "No goal can start: each goal sets aside $10, and only $5.96 of today's $10 is left.",
+    );
+    expect(open[0]?.p.fix).toBe(
+      'Raise `grant.spend.usd_per_day`, or lower `grant.spend.usd_per_goal`, in the mission file (owner only).',
+    );
+    const status = openBlockedOf(r.h.store.listEvents('m1'));
+    expect(status?.code).toBe('goal_budget_refused');
+    // The same refusal on the next tick is the same row.
+    r.observe({ budget: { refused: { code: 'day_cap', usd: 10, capUsd: 10, usedUsd: 4.04 } } });
+    expect(r.events()).toHaveLength(1);
+    // A tick that started a goal ends it.
+    r.observe({ budget: {} });
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['goal_budget_refused', false],
+      ['goal_budget_refused', true],
+    ]);
+    expect(openBlockedOf(r.h.store.listEvents('m1'))).toBeUndefined();
+  });
+
+  it('goal_budget_refused: names the machine ceiling only when it is the binding limit', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ budget: { refused: { code: 'day_cap', usd: 10, capUsd: 6, usedUsd: 0 } } });
+    expect(r.opened()[0]?.p.fix).toContain('ethos missions settings set maxUsdPerDay <n>');
+  });
+
+  it.each([
+    ['total_cap', 'usd_total'],
+    ['one_off_cap', 'one_off_max_usd'],
+    ['global_day_cap', 'maxUsdPerDay'],
+    ['no_global_ceiling', 'maxUsdPerDay'],
+  ] as const)('goal_budget_refused: a %s refusal names %s in the fix', (code, key) => {
+    const r = rig();
+    withItem(r);
+    r.observe({ budget: { refused: { code, usd: 10, capUsd: 20, usedUsd: 15 } } });
+    expect(r.opened().map((x) => x.p.code)).toEqual(['goal_budget_refused']);
+    expect(r.opened()[0]?.p.fix).toContain(key);
+  });
+
   it('v0_unlocked: the first version is still not locked on the second tick', () => {
     const r = rig({ v0State: 'scoped' });
     withItem(r);
