@@ -407,9 +407,9 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
     const judge = await probe('judge_family', () =>
       input.probes.hasCrossFamilyJudge(charter.personality),
     );
-    // From level 2 a mission verifies each version, and a judged check with no second-family judge
-    // can never pass: that stalls it, so it fails. Below level 2 it only warns.
-    const stalls = charter.level >= 2;
+    // Always a warning: a charter does not say whether its goals will have rubric items, so failing
+    // would block every single-family setup even when all checks are commands. The live blocked
+    // reason `verifier_unverifiable` (tell/blocked.ts) shows the case at run time with a fix.
     checks.push(
       'check' in judge
         ? judge.check
@@ -417,10 +417,9 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
           ? { id: 'judge_family', status: 'pass' }
           : {
               id: 'judge_family',
-              status: stalls ? 'fail' : 'warn',
-              ...(stalls ? { code: 'judge_single_family' } : {}),
+              status: 'warn',
               message:
-                'no judge from a different model family; rubric items will be "unverifiable"',
+                'no judge from a different model family; rubric items, if any, will be unverifiable, and the mission will show it while it runs',
               fix: 'add a judge from another model family to goals.verifier.judge.models in config.yaml (a modelRegistry alias, for example: goals.verifier.judge.models: gpt-review)',
             },
     );

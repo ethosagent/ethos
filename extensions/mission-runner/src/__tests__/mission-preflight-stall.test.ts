@@ -146,14 +146,16 @@ describe('preflight: the setup that would stall a mission', () => {
     expect(check(one, 'merge_path')).toBeUndefined();
   });
 
-  it('judge_family: a single-family judge fails at level 2 and only warns below it', async () => {
+  it('judge_family: a single-family judge warns at every level, never fails (verifier_unverifiable shows it live)', async () => {
     const single = probes({ hasCrossFamilyJudge: async () => false });
     const two = await run(charter(), single);
     expect(check(two, 'judge_family')).toMatchObject({
-      status: 'fail',
-      code: 'judge_single_family',
+      status: 'warn',
+      message:
+        'no judge from a different model family; rubric items, if any, will be unverifiable, and the mission will show it while it runs',
       fix: 'add a judge from another model family to goals.verifier.judge.models in config.yaml (a modelRegistry alias, for example: goals.verifier.judge.models: gpt-review)',
     });
+    expect(check(two, 'judge_family')).not.toHaveProperty('code');
     const one = await run(charter({ level: 1 }), single);
     expect(check(one, 'judge_family')?.status).toBe('warn');
   });

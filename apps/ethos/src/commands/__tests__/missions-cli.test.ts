@@ -432,7 +432,7 @@ describe('ethos missions preflight', () => {
     expect(line('workloads')).toContain('Fix: add goals to execution.sandbox.workloads');
     expect(line('verifier_mode')).toContain('Fix: set goals.verifier.mode: required');
     expect(line('merge_path')).toContain('Fix: add grant.git.remote');
-    expect(line('judge_family')).toMatch(/^FAIL/);
+    expect(line('judge_family')).toMatch(/^WARN/);
   });
 
   it('preflight does not save or tick: no mission appears', async () => {
