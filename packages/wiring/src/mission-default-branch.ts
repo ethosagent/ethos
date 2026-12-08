@@ -1,0 +1,29 @@
+import { type GitExec, isPlainBranchName } from '@ethosagent/tools-missions';
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * True when `sha` is on the default branch of the mission's granted bare repo `remote`: HEAD names
+ * the branch, its tip is read, and `merge-base --is-ancestor <sha> <tip>` exits 0. Every argv here is
+ * on the host-git allow-list (`remoteAllowed`, mission-host-git.ts: `symbolic-ref --short HEAD`,
+ * `rev-parse --verify refs/heads/<b>`, `merge-base --is-ancestor <sha> <sha>`), so a refusal is a
+ * `false`, never a guess. An empty repo (no default branch yet), an unreadable repo or a malformed
+ * `sha` is `false`. Pinned by `mission-version-verifier.test.ts` and `mission-land.test.ts`.
+ */
+export async function onDefaultBranch(
+  exec: GitExec,
+  missionId: string,
+  remote: string,
+  sha: string,
+): Promise<boolean> {
+  if (!SHA.test(sha)) return false;
+  const where = { cwd: remote, missionId, where: 'remote' } as const;
+  const git = (...a: string[]) => exec(['--git-dir', remote, ...a], where);
+  const head = await git('symbolic-ref', '--short', 'HEAD');
+  const branch = head.stdout.trim();
+  if (head.code !== 0 || !isPlainBranchName(branch)) return false;
+  const tip = await git('rev-parse', '--verify', `refs/heads/${branch}^{commit}`);
+  const tipSha = tip.stdout.trim();
+  if (tip.code !== 0 || !SHA.test(tipSha)) return false;
+  return (await git('merge-base', '--is-ancestor', sha, tipSha)).code === 0;
+}

@@ -40,6 +40,7 @@ import {
   questionMethods,
   type SendQuestionCard,
 } from './compose-missions-questions';
+import { buildThinkParts } from './compose-missions-think';
 import { createMissionTick } from './compose-missions-tick';
 import type {
   ComposeMissionsDeps,
@@ -347,7 +348,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           : {}),
       });
       const bridge = act.bridge;
+      const think = buildThinkParts({ view, audit, store, act, charters: service, deps });
       const asking = buildQuestionParts({
+        ...think.questions,
         view,
         audit,
         machine,
@@ -360,6 +363,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       });
       const runner = new MissionRunner({
         versions: asking.versions,
+        ...think.runner,
         ...(bridge
           ? {
               act: {

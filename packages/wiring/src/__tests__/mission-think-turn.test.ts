@@ -1,0 +1,154 @@
+// P3: the Think turn is a no-tools turn on the owning personality, held against the mission budget
+// and settled at the turn's actual cost. Enforcers: `createMissionThinkTurn` (the hold, the drain,
+// `roomAudience`, `toolsetExclude`) and `firstJsonBlock` (the answer is data, parsed later by zod).
+
+import type { AgentEvent } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import {
+  createMissionThinkTurn,
+  firstJsonBlock,
+  THINK_HOLD_USD,
+  type ThinkTurnInput,
+} from '../mission-think-turn';
+
+const INPUT: ThinkTurnInput = {
+  missionId: 'm1',
+  personalityId: 'engineer',
+  kind: 'plan',
+  versionId: 'v0',
+  text: 'draft a plan',
+};
+
+function rig(
+  events: AgentEvent[] | (() => AgentEvent[]),
+  o: { refuse?: string; reserved?: string[]; throwAt?: number } = {},
+) {
+  const runs: Array<{ text: string; opts: Record<string, unknown> }> = [];
+  const state = { drained: false };
+  const holds: string[] = [...(o.reserved ?? [])];
+  const calls: string[] = [];
+  const turn = createMissionThinkTurn({
+    loop: {
+      run: (text, opts) => {
+        runs.push({ text, opts: opts as unknown as Record<string, unknown> });
+        const list = typeof events === 'function' ? events() : events;
+        return (async function* () {
+          for (const [i, e] of list.entries()) {
+            if (o.throwAt === i) throw new Error('loop blew up');
+            yield e;
+          }
+          state.drained = true;
+        })();
+      },
+    },
+    registeredTools: () => ['read_file', 'mcp__srv__lookup'],
+    budget: {
+      reserve: async (input) => {
+        calls.push(`reserve:${input.id}:${input.usd}`);
+        if (o.refuse !== undefined) {
+          return { ok: false, code: o.refuse, capUsd: 1, usedUsd: 1 } as never;
+        }
+        holds.push(input.id ?? '');
+        return { ok: true, reservation: { id: input.id } } as never;
+      },
+      settle: (id, usd) => {
+        calls.push(`settle:${id}:${usd}`);
+        return null;
+      },
+      release: (id) => {
+        calls.push(`release:${id}`);
+        return null;
+      },
+    },
+    store: { listReservations: () => holds.map((id) => ({ id })) as never },
+  });
+  return { turn, runs, state, calls };
+}
+
+const answer = (json: string): AgentEvent[] => [
+  { type: 'text_delta', text: 'Here you go.\n```json\n' },
+  { type: 'text_delta', text: `${json}\n\`\`\`` },
+  { type: 'usage', inputTokens: 10, outputTokens: 5, estimatedCostUsd: 0.01 },
+  { type: 'usage', inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0.02 },
+  { type: 'done', text: `Here you go.\n\`\`\`json\n${json}\n\`\`\``, turnCount: 1 },
+];
+
+describe('createMissionThinkTurn', () => {
+  it('offers no tool, passes roomAudience private, keeps memory out and names the session', async () => {
+    const r = rig(answer('{"items":[]}'));
+    expect(await r.turn(INPUT)).toEqual({ items: [] });
+    expect(r.runs).toHaveLength(1);
+    expect(r.runs[0]?.text).toBe('draft a plan');
+    expect(r.runs[0]?.opts).toMatchObject({
+      roomAudience: 'private',
+      initiator: 'system',
+      personalityId: 'engineer',
+      skipMemoryPrefetch: true,
+      toolsetOverride: [],
+      toolsetExclude: ['read_file', 'mcp__srv__lookup'],
+      sessionKey: 'mission:m1:think:plan:v0:a1',
+    });
+  });
+
+  it('drains the iterator to exhaustion', async () => {
+    const r = rig(answer('{}'));
+    await r.turn(INPUT);
+    expect(r.state.drained).toBe(true);
+  });
+
+  it('holds $0.50 first and settles at the summed usage cost', async () => {
+    const r = rig(answer('{}'));
+    await r.turn(INPUT);
+    expect(THINK_HOLD_USD).toBe(0.5);
+    expect(r.calls[0]).toBe('reserve:think-m1-plan-v0-1:0.5');
+    expect(r.calls[1]).toMatch(/^settle:think-m1-plan-v0-1:0\.03/);
+    expect(r.calls).toHaveLength(2);
+  });
+
+  it('numbers a second turn of the same kind and version from the holds already written', async () => {
+    const r = rig(answer('{}'), { reserved: ['think-m1-plan-v0-1'] });
+    await r.turn(INPUT);
+    expect(r.calls[0]).toBe('reserve:think-m1-plan-v0-2:0.5');
+    expect(r.runs[0]?.opts.sessionKey).toBe('mission:m1:think:plan:v0:a2');
+  });
+
+  it('a refused hold makes no model call', async () => {
+    const r = rig(answer('{}'), { refuse: 'day_cap' });
+    await expect(r.turn(INPUT)).rejects.toThrow('think_budget_day_cap');
+    expect(r.runs).toEqual([]);
+    expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5']);
+  });
+
+  it('garbage is unknown, not a throw: no code block, bad JSON, a bare object', async () => {
+    for (const text of ['no block here', '```json\n{nope\n```', '{"items":[]}']) {
+      const r = rig([
+        { type: 'text_delta', text },
+        { type: 'done', text, turnCount: 1 },
+      ]);
+      expect(await r.turn(INPUT)).toBeUndefined();
+    }
+  });
+
+  it('a tool call fails the turn closed, after the drain and the settle', async () => {
+    const r = rig([
+      { type: 'tool_start', toolCallId: 't1', toolName: 'read_file', args: {} },
+      ...answer('{}'),
+    ]);
+    await expect(r.turn(INPUT)).rejects.toThrow('think_tool_called');
+    expect(r.state.drained).toBe(true);
+    expect(r.calls.some((c) => c.startsWith('settle:'))).toBe(true);
+  });
+
+  it('a loop that throws releases the hold', async () => {
+    const r = rig(answer('{}'), { throwAt: 1 });
+    await expect(r.turn(INPUT)).rejects.toThrow('loop blew up');
+    expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5', 'release:think-m1-plan-v0-1']);
+  });
+});
+
+describe('firstJsonBlock', () => {
+  it('takes the first fenced block only', () => {
+    expect(firstJsonBlock('a\n```json\n{"a":1}\n```\nb\n```json\n{"a":2}\n```')).toEqual({ a: 1 });
+    expect(firstJsonBlock('```\n[1,2]\n```')).toEqual([1, 2]);
+  });
+});

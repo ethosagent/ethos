@@ -9,6 +9,7 @@ import {
   type MissionNotify,
   type MissionStateMachine,
   MissionVersions,
+  type MissionVersionsDeps,
   type OpenQuestion,
   parseMissionOwnerChannel,
   type QuestionDelivery,
@@ -54,6 +55,10 @@ export interface QuestionPartsDeps {
   ownerChannelOf: (missionId: string) => Promise<string | null>;
   notify: () => MissionNotify | undefined;
   sendCard: () => SendQuestionCard | undefined;
+  /** Writes the pre-mortem every version after v0 needs (`compose-missions-think.ts`); absent, such a version never locks. */
+  premortem?: MissionVersionsDeps['premortem'];
+  /** Runs a locked version's aggregate check for `achieve`; absent, no version is ever achieved. */
+  verifier?: MissionVersionsDeps['verifier'];
 }
 
 const FENCED = new Set(['slack', 'telegram', 'discord', 'whatsapp', 'email']);
@@ -147,6 +152,8 @@ export function buildQuestionParts(d: QuestionPartsDeps) {
     questions,
     constitution: d.constitution,
     atomic: d.atomic,
+    ...(d.premortem ? { premortem: d.premortem } : {}),
+    ...(d.verifier ? { verifier: d.verifier } : {}),
   });
   return { questions, versions };
 }

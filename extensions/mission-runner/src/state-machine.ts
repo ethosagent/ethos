@@ -14,6 +14,7 @@ import type {
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import { parkItem, settleParkedItem } from './backlog-moves';
+import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
 type MachineStore = Pick<
@@ -28,8 +29,7 @@ type MachineStore = Pick<
   | 'listEvents'
 >;
 
-/** Longest pause or stop message kept; a longer one is cut (the code carries the meaning). */
-export const MAX_REASON_CHARS = 500;
+export { MAX_REASON_CHARS };
 
 export interface MissionStateMachineDeps {
   /** The RAW store (not a view): the machine is the only holder of its row update. */
@@ -159,40 +159,6 @@ const MAX_EXTRA_BYTES = 4096;
 function mayLeave(code: MissionPauseCode | null, actor: MissionActor): boolean {
   if (isOwnerActor({ id: actor })) return true;
   return code === 'missions_disabled' && actor === 'system';
-}
-
-type Reason<C> = { code: C; message: string };
-
-/** First `MAX_REASON_CHARS` code points of `text`; never splits a surrogate pair. */
-function clip(text: string): string {
-  const points = Array.from(text);
-  const cut = points.length <= MAX_REASON_CHARS ? text : points.slice(0, MAX_REASON_CHARS).join('');
-  return cut.replace(LONE_SURROGATE, '\uFFFD');
-}
-
-/** A high surrogate without its low half, or a low one without its high half. */
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-
-/**
- * A reason with a valid code and a string message REDACTED first, then cut to `MAX_REASON_CHARS`
- * code points (cutting first would leave half a secret the redactor no longer recognises).
- * Throws before any event.
- */
-function checkReason<C extends string>(
-  reason: Reason<C> | null | undefined,
-  codes: Record<C, true>,
-  what: 'pause' | 'stop',
-  patterns: string[] | undefined,
-): Reason<C> | null | undefined {
-  if (reason === null || reason === undefined) return reason;
-  if (typeof reason !== 'object') throw new Error(`invalid_reason_code: ${what} reason`);
-  if (typeof reason.code !== 'string' || !Object.hasOwn(codes, reason.code)) {
-    throw new Error(`invalid_reason_code: ${what} code "${String(reason.code)}"`);
-  }
-  if (typeof reason.message !== 'string') {
-    throw new Error(`invalid_reason_message: ${what} message must be a string`);
-  }
-  return { code: reason.code, message: clip(redactString(reason.message, patterns)) };
 }
 
 /** `payload.backlogItemId` of a `backlog_item` event, or null when the payload is not that shape. */

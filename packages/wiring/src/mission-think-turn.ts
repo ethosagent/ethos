@@ -1,0 +1,115 @@
+import type { AgentLoop } from '@ethosagent/core';
+import type { MissionBudget } from '@ethosagent/mission-runner';
+import type { MissionActor, MissionStoreNoUpdate } from '@ethosagent/types';
+
+/** What a Think turn holds against the mission's budget before its model call (owner decision 7). */
+export const THINK_HOLD_USD = 0.5;
+/** A think hold that is never settled stops counting after this long. */
+const THINK_HOLD_TTL_MS = 30 * 60_000;
+
+export type ThinkTurnKind = 'plan' | 'premortem';
+
+export interface MissionThinkTurnDeps {
+  loop: Pick<AgentLoop, 'run'>;
+  /** Every tool the loop can run when a turn starts (built-ins, plugins and MCP); read at each turn. */
+  registeredTools: () => readonly string[];
+  budget: Pick<MissionBudget, 'reserve' | 'settle' | 'release'>;
+  store: Pick<MissionStoreNoUpdate, 'listReservations'>;
+  /** The per-turn timeout; default 120 s. */
+  timeoutMs?: number;
+}
+
+export interface ThinkTurnInput {
+  missionId: string;
+  personalityId: string;
+  kind: ThinkTurnKind;
+  versionId: string;
+  /** The user message: the prompt, with the charter text fenced as data. */
+  text: string;
+}
+
+/** A model answer is parsed from the first JSON code block of the turn's text; anything else is `undefined`. */
+const JSON_BLOCK = /```(?:json)?[ \t]*\r?\n([\s\S]*?)```/;
+
+export function firstJsonBlock(text: string): unknown {
+  const m = JSON_BLOCK.exec(text);
+  if (m?.[1] === undefined) return undefined;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * One Think turn: a plain `loop.run` on the owning personality with NO tools, like the report turn
+ * (`createMissionReportTurn`), so its SOUL.md and static prefix are the system prompt unchanged and
+ * the mission's charter text arrives only in the user message, fenced as data by the caller.
+ *
+ * - Hold: before the call `MissionBudget.reserve` holds `THINK_HOLD_USD` (id `think-<mission>-<kind>-
+ *   <version>-<n>`, n counted from the reservations already written), settled with the turn's summed
+ *   `usage.estimatedCostUsd`, released when the turn throws. A refused hold throws
+ *   `think_budget_<code>` and NO model call is made (`mission-think-turn.test.ts`).
+ * - Usage: this module never records usage. The loop's own meter (`usageMeter`) is the single owner
+ *   of the ledger row (`usage-no-double-count.test.ts`); the `usage` events are summed only to settle
+ *   the hold.
+ * - Audience and tools: `roomAudience: 'private'` is passed on every call (`audience-census.test.ts`);
+ *   `toolsetOverride: []` plus `toolsetExclude` of every registered tool offers none, `skipMemoryPrefetch`
+ *   keeps personality memory out of the prompt (MSN-002). A `tool_start` event fails the turn closed.
+ * - The iterator is drained to exhaustion; the first fenced JSON block is the answer, returned as
+ *   `unknown` for the caller's zod parse, never trusted here.
+ * Session key: `mission:<id>:think:<kind>:<version>:a<n>`; `mission:` keys feed no learner
+ * (`mission-report-turn.test.ts`, "report sessions feed no learner").
+ */
+export function createMissionThinkTurn(deps: MissionThinkTurnDeps) {
+  return async (input: ThinkTurnInput): Promise<unknown> => {
+    const base = `think-${input.missionId}-${input.kind}-${input.versionId}-`;
+    const n =
+      deps.store.listReservations(input.missionId).filter((r) => r.id.startsWith(base)).length + 1;
+    const holdId = `${base}${n}`;
+    const actor = `mission:${input.missionId}` as MissionActor;
+    const held = await deps.budget.reserve({
+      missionId: input.missionId,
+      actor,
+      usd: THINK_HOLD_USD,
+      ttlMs: THINK_HOLD_TTL_MS,
+      id: holdId,
+    });
+    if (!held.ok) throw new Error(`think_budget_${held.code}`);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), deps.timeoutMs ?? 120_000);
+    timer.unref?.();
+    let text = '';
+    let cost = 0;
+    let failed: string | null = null;
+    try {
+      for await (const e of deps.loop.run(input.text, {
+        sessionKey: `mission:${input.missionId}:think:${input.kind}:${input.versionId}:a${n}`,
+        roomAudience: 'private',
+        initiator: 'system',
+        personalityId: input.personalityId,
+        abortSignal: abort.signal,
+        // MSN-002: no personality memory in a mission turn's prompt.
+        skipMemoryPrefetch: true,
+        toolsetOverride: [],
+        toolsetExclude: [...deps.registeredTools()],
+      })) {
+        if (e.type === 'text_delta') text += e.text;
+        else if (e.type === 'usage') cost += e.estimatedCostUsd;
+        else if (e.type === 'tool_start') failed = 'think_tool_called';
+        else if (e.type === 'error') failed ??= `think_${e.code}`;
+        else if (e.type === 'done' && e.text !== '') text = e.text;
+      }
+    } catch (err) {
+      deps.budget.release(holdId, actor);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    deps.budget.settle(holdId, cost, actor);
+    if (failed !== null) throw new Error(failed);
+    return firstJsonBlock(text);
+  };
+}
+
+export type MissionThinkTurn = ReturnType<typeof createMissionThinkTurn>;

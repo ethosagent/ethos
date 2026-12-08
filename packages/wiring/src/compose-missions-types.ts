@@ -40,6 +40,7 @@ import type { WakeTurnPort } from './compose-missions-wake-drain';
 import type { DisposerStack } from './disposer-stack';
 import type { LazyInitiativeStore } from './initiatives';
 import type { MissionHostPorts } from './mission-act-wiring';
+import type { MissionThinkTurnDeps } from './mission-think-turn';
 
 // The public types of `composeMissions`. `compose-missions.ts` re-exports every name here, so
 // importers keep using `./compose-missions`.
@@ -56,8 +57,10 @@ export interface ComposeMissionsDeps {
     create(input: CreateGoalInput): { id: string };
     list: GoalStore['list'];
     findBySourceSession?: GoalStore['findBySourceSession'];
-    get(id: string): Pick<Goal, 'origin' | 'verificationLevel'> | null;
+    get(id: string): Pick<Goal, 'origin' | 'verificationLevel' | 'verifiedSha'> | null;
   };
+  /** The loop the Think turns (pre-mortem, version plan) run on; absent, a version never plans or locks past v0. */
+  thinkLoop?: Pick<MissionThinkTurnDeps, 'loop' | 'registeredTools'>;
   /**
    * The session row id to its key (`SessionStore.getSession`). The grant gate and the decider read
    * the hook payload's `sessionId`; without this a mission session cannot be told from any other, so

@@ -106,6 +106,7 @@ export function composeLoopMissions(
     | 'codingAgents'
     | 'sessionKeyOf'
     | 'gitExec'
+    | 'thinkLoop'
     | 'defaultSandboxProvider'
     | 'startGoal'
   >,
@@ -159,6 +160,10 @@ export function composeLoopMissions(
     startGoal: host.act.startGoal,
     sessionKeyOf: async (sessionId) => (await host.act.sessions.getSession(sessionId))?.key ?? null,
     gitExec: binding.gitExec,
+    thinkLoop: {
+      loop: host.loop,
+      registeredTools: () => host.tools.getAvailable().map((t) => t.name),
+    },
     isOwnerDm: (platform, chatId) => {
       const owner = host.outbox?.ownerTarget(platform);
       return owner !== undefined && owner === chatId;
