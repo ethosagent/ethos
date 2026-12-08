@@ -33,8 +33,9 @@ import { renderPreflight } from './missions-preflight';
 import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
 import { runSaveVerb } from './missions-save';
 import { runResumeClass, runUndoVerb } from './missions-undo';
+import { itemRowLines, runWatchVerb, type WatchDeps } from './missions-watch';
 
-// ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
+// ethos missions list | show <id> | watch <id> [--once] (missions-watch.ts) | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
 //               | idea <id> <itemId> (adopt | reject | retry) [--reason <text>]
 //               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id>
@@ -67,7 +68,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | redo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject | retry) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
+  'Usage: ethos missions (list | show <id> | watch <id> [--once] | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | redo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject | retry) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -94,7 +95,9 @@ export interface MissionsCommandDeps {
     | 'resumeClass'
     | 'enqueueWake'
   > &
-    Partial<Pick<MissionsRuntime, 'exportExtras'>>;
+    Partial<Pick<MissionsRuntime, 'exportExtras' | 'liveOf'>>;
+  /** Where `watch` prints while it runs, and what ends it (missions-watch.ts). */
+  watch?: Pick<WatchDeps, 'print' | 'signal' | 'sleep' | 'pollMs'>;
   storage: Storage;
   dataDir: string;
   env: MissionEnvironment;
@@ -393,6 +396,8 @@ export async function runMissionsCommand(
       if (m.state === 'paused') lines.push(`Paused: ${m.pausedReason ?? m.pausedReasonCode ?? ''}`);
       if (m.stopReason) lines.push(`Stopped: ${m.stopReason}`);
       lines.push(`Ideas: ${ideas.length} (${proposed} waiting for review)`);
+      const live = (await deps.missions.liveOf?.(m.id)) ?? null;
+      if (live !== null) lines.push(`Now: ${live.now.sentence}`, ...itemRowLines(live));
       const asked = await deps.missions.openQuestions(m.id);
       if (asked.length > 0) {
         lines.push(
@@ -413,9 +418,14 @@ export async function runMissionsCommand(
             options: q.options.map((o) => o.label),
           })),
           latestReport: latest,
+          now: live?.now ?? null,
+          work: live?.items ?? [],
         },
       };
     }
+
+    case 'watch':
+      return runWatchVerb(needId(), rest, { missions: deps.missions, ...deps.watch });
 
     case 'pause': {
       const missionId = needId();
@@ -758,6 +768,11 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     // The posture and the coding-agent check read this config (F5): without it no level 1 mission activates here.
     config,
   });
+  // `watch` runs until Ctrl-C: the signal ends its loop so the runtime is disposed below. Only `watch`
+  // takes SIGINT over; every other verb keeps the default exit.
+  const stop = new AbortController();
+  const onSigint = (): void => stop.abort();
+  if (args[0] === 'watch') process.once('SIGINT', onSigint);
   try {
     const out = await runMissionsCommand(args, {
       missions: standalone.missions,
@@ -765,6 +780,7 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
       dataDir,
       env,
       shellEnv: process.env,
+      watch: { print: (line) => console.log(line), signal: stop.signal },
     });
     // Awaited: a big export piped to `jq` is cut at the pipe buffer if the process exits first.
     if (out.raw !== undefined) await writeStdout(out.raw);
@@ -772,6 +788,7 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     else for (const line of out.lines) console.log(line);
     if (out.exitCode) process.exitCode = out.exitCode;
   } finally {
+    process.off('SIGINT', onSigint);
     await standalone.dispose();
   }
 }

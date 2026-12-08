@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ActionsPanel } from '../components/missions/ActionsPanel';
 import { CharterEditor } from '../components/missions/CharterEditor';
+import { MissionFeed } from '../components/missions/MissionFeed';
+import { NowLine } from '../components/missions/NowLine';
 import { QuestionsPanel } from '../components/missions/QuestionsPanel';
 import { StopConfirm } from '../components/missions/StopConfirm';
 import { WakesPanel } from '../components/missions/WakesPanel';
+import { WorkRows } from '../components/missions/WorkRows';
 import { LoadingState } from '../components/ui/LoadingState';
 import { PersonalityMark } from '../components/ui/PersonalityMark';
 import {
@@ -22,6 +25,7 @@ import {
   useMissionsSettings,
   useMissionTimeline,
 } from '../features/missions/api/queries';
+import { useMissionLive } from '../features/missions/api/useMissionLive';
 import { draftFromCharter } from '../features/missions/charter-form';
 import { ACTIVATE_RELOAD_TEXT, missionErrorText } from '../features/missions/conflict';
 import { eventSentence } from '../features/missions/event-sentence';
@@ -59,6 +63,7 @@ export function MissionDetail() {
   const { id = '' } = useParams<{ id: string }>();
   const detail = useMissionDetail(id);
   const timeline = useMissionTimeline(id);
+  const live = useMissionLive(id);
   const settings = useMissionsSettings();
   const control = useMissionControl();
   const decide = useIdeaDecide();
@@ -150,6 +155,7 @@ export function MissionDetail() {
           {mission.status.sentence}
         </span>
       </div>
+      {live.data ? <NowLine now={live.data.now} /> : null}
       {(mission.status.pausedClasses ?? []).map((p) => (
         <div key={p.class} className="mission-actions" data-mission-paused-class={p.class}>
           <button
@@ -235,6 +241,19 @@ export function MissionDetail() {
           ))}
         </div>
       ) : null}
+      {/* The web side of `ethos missions watch` (plan B3): live work rows and the mission feed. */}
+      <div className="mission-live" data-mission-verb="watch" data-mission-live>
+        {live.data ? (
+          <>
+            <WorkRows items={live.data.items} />
+            <MissionFeed rows={live.data.feed} />
+          </>
+        ) : (
+          <div className="mission-muted">
+            {live.error ? 'Live status is not available.' : 'Loading live status…'}
+          </div>
+        )}
+      </div>
       <div className="mission-actions mission-secondary">
         {mission.state === 'draft' && primary?.kind !== 'activate' ? (
           <button

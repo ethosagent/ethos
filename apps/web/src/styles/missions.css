@@ -220,3 +220,83 @@
 .mission-report-detail-body {
   white-space: pre-wrap;
 }
+
+/* Live status (plan B3): the now line, work rows and the feed. Dense rows, no cards; a semantic
+   colour only beside its ✓/✗/⏳ icon (DESIGN.md "Semantic colors"). */
+.mission-now {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.mission-tone-neutral {
+  color: var(--text-secondary);
+}
+.mission-tone-success {
+  color: var(--success);
+}
+.mission-tone-warning {
+  color: var(--warning);
+}
+.mission-tone-error {
+  color: var(--error);
+}
+.mission-live,
+.mission-work,
+.mission-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mission-live {
+  gap: 16px;
+}
+.mission-section-label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.mission-work-row,
+.mission-feed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.mission-work-title {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mission-work-phase {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.mission-work-reason {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.mission-work-link {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.mission-feed-sentence {
+  flex: 1;
+  color: var(--text-primary);
+}
+.mission-ethos-bug {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 13px;
+}

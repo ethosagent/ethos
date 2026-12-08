@@ -606,6 +606,7 @@ export const MISSION_CHARTER_FIELD_KEYS: readonly string[] = [
 export const MISSION_CLI_VERBS: readonly string[] = [
   'list',
   'show',
+  'watch',
   'pause',
   'activate',
   'resume',
