@@ -168,6 +168,9 @@ export const MissionCharterSchema = z
         // A host folder the docker box mounts read-write at /workspace/repo (G-MSN-WSFOLDER, ADR 0016).
         // Vetted on the host by `vetWorkspaceFolder` (wiring); the charter only says which folder.
         folder: z.string().min(1).optional(),
+        // The docker box's network (G-MSN-WSNET, ADR 0017). Absent reads as `open` (`workspaceNetworkOf`); `none`
+        // is the opt-out. A non-owner may not loosen `none` to `open` (`changedOwnerOnlyFields`).
+        network: z.enum(['none', 'open']).optional(),
       })
       .strict()
       .prefault({}),
@@ -572,6 +575,20 @@ export function canonicalJson(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
+const withoutNetwork = (w: unknown): unknown => {
+  if (typeof w !== 'object' || w === null) return w;
+  const { network: _network, ...rest } = w as Record<string, unknown>;
+  return rest;
+};
+
+/**
+ * The mission box's network (G-MSN-WSNET, ADR 0017): `workspace.network`, and `open` when the field is
+ * absent (the owner's default). Only `open` and `none` exist.
+ */
+export function workspaceNetworkOf(charter: Pick<MissionCharter, 'workspace'>): 'none' | 'open' {
+  return charter.workspace?.network ?? 'open';
+}
+
 /**
  * Fields a non-owner may not touch: every charter key outside `NON_OWNER_FREE_KEYS` that differs
  * from `before`, plus any change to `grant.hardline_allowed`. `before` is null for a new
@@ -586,6 +603,7 @@ export function changedOwnerOnlyFields(before: MissionCharter | null, after: Mis
   for (const k of keys) {
     if (NON_OWNER_FREE_KEYS.has(k)) continue;
     let was: unknown = before === null ? undefined : Reflect.get(before, k);
+    let now: unknown = Reflect.get(after, k);
     if (before === null && k === 'stop') was = after.stop;
     if (before === null && k === 'workspace' && after.workspace !== undefined) {
       // `workspace.folder` is owner-only even at creation (G-MSN-WSFOLDER, review 6 H1: a model actor must not
@@ -593,7 +611,20 @@ export function changedOwnerOnlyFields(before: MissionCharter | null, after: Mis
       const { folder: _folder, ...rest } = after.workspace;
       was = rest;
     }
-    if (canonicalJson(was) !== canonicalJson(Reflect.get(after, k))) out.push(k);
+    if (k === 'workspace') {
+      // `workspace.network` is judged on its own below (G-MSN-WSNET): only LOOSENING it is owner-only.
+      was = withoutNetwork(was);
+      now = withoutNetwork(now);
+      const loosened =
+        before !== null &&
+        workspaceNetworkOf(before) === 'none' &&
+        workspaceNetworkOf(after) === 'open';
+      if (loosened) {
+        out.push(k);
+        continue;
+      }
+    }
+    if (canonicalJson(was) !== canonicalJson(now)) out.push(k);
   }
   const hl = (c: MissionCharter | null) => canonicalJson(c?.grant.hardline_allowed ?? []);
   if (hl(before) !== hl(after)) out.push('grant.hardline_allowed');

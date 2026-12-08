@@ -220,6 +220,7 @@ export {
   type ParsedCharter,
   parseCharter,
   validateCharter,
+  workspaceNetworkOf,
 } from './charter';
 export {
   MissionCharterService,
