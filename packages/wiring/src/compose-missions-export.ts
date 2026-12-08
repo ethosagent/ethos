@@ -5,10 +5,14 @@ import type {
   EvidenceRow,
   Goal,
   GoalAttempt,
+  GoalStore,
   MissionBudgetCaps,
 } from '@ethosagent/types';
 import { capsOf } from './compose-missions-act';
 import type { MissionsReadView } from './compose-missions-types';
+
+// `MissionsRuntime.liveOf` is built beside the export extras (both read the view and the goal store).
+export { liveOfRuntime } from './compose-missions-live';
 
 // What `ethos missions export` (version 2) adds to the rows the read view already holds
 // (reservations, wakeups): the mission's effective caps and the goal attempts behind its backlog
@@ -16,11 +20,13 @@ import type { MissionsReadView } from './compose-missions-types';
 // (`SQLiteUsageLedger`) has no read by session key; `scripts/compare-mission-runs.mjs` says
 // "not in export" for them.
 
-/** The goal store's reads the export needs (`SQLiteGoalStore` implements all three). */
+/** The goal store's reads the export and the live view need (`SQLiteGoalStore` implements all of them). */
 export interface MissionGoalAudit {
-  get(id: string): Pick<Goal, 'status'> | null;
+  get(id: string): (Pick<Goal, 'status'> & Partial<Pick<Goal, 'errorText'>>) | null;
   getAttempts(goalId: string): GoalAttempt[];
   listEvidence(goalId: string): EvidenceRow[];
+  /** The newest structural event (`MissionsRuntime.liveOf`); absent, the live view shows no attempt number. */
+  latestEventOf?: GoalStore['latestEventOf'];
 }
 
 export interface MissionExportCheck {

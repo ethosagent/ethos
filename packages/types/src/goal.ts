@@ -260,6 +260,11 @@ export interface GoalStore {
   ): void;
   appendEvent(goalId: string, eventType: GoalEventType, payload: Record<string, unknown>): void;
   getEvents(goalId: string): GoalEvent[];
+  /**
+   * The newest event of `goalId` whose type is one of `types` (by `seq`), or null. Optional (additive):
+   * a store without it is read with `getEvents`. The mission page's goal phase reads it every poll.
+   */
+  latestEventOf?(goalId: string, types: readonly GoalEventType[]): GoalEvent | null;
   saveAttempt(attempt: Omit<GoalAttempt, 'id'>): GoalAttempt;
   updateAttempt(
     goalId: string,

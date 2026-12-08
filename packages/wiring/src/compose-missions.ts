@@ -36,7 +36,7 @@ import {
 } from './compose-missions-act';
 import { createBreakerPass } from './compose-missions-breaker';
 import { initiativeDigestTime } from './compose-missions-digest-time';
-import { exportExtrasOf } from './compose-missions-export';
+import { exportExtrasOf, liveOfRuntime } from './compose-missions-export';
 import { findingToIdea } from './compose-missions-ideas';
 import { createAssertMayAct } from './compose-missions-may-act';
 import {
@@ -723,6 +723,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     enqueueWake: wake.enqueue,
     recentWakes: wake.recent,
     exportExtras: exportExtrasOf(guarded, inert, build, readConstitution, deps.goalAudit),
+    liveOf: liveOfRuntime(guarded, inert, build, readConstitution, deps),
     ...questionMethods({
       guarded,
       disposed: () => disposed,

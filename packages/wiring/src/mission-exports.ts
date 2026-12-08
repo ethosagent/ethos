@@ -3,6 +3,10 @@
 export { buildMissionCard, type MissionCardInput } from '@ethosagent/gateway';
 export {
   type FyiSummary,
+  GOAL_PHASE_WORDS,
+  GOAL_PHASES,
+  type GoalPhase,
+  itemSentence,
   JUDGE_NONE_TEXT,
   LEVEL_LABELS,
   type ListLocalReportsInput,
@@ -11,6 +15,9 @@ export {
   MAX_AVAILABLE_LEVEL,
   type MissionChange,
   MissionCharterSchema,
+  type MissionFeedRow,
+  type MissionLive,
+  type MissionLiveItem,
   type MissionRuntimeView,
   type MissionStatus,
   type MissionStatusInput,

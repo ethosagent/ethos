@@ -319,7 +319,37 @@ export {
   missionReportIsEmpty,
   renderMissionFacts,
 } from './tell/facts';
+export {
+  BUDGET_MILESTONES,
+  type FeedCaps,
+  type FeedCategory,
+  type FeedTone,
+  itemSentence,
+  type MissionFeedRow,
+  missionFeedOf,
+  type NowLine,
+  nowLineOf,
+} from './tell/feed';
+export {
+  ACTIVE_PHASES,
+  GOAL_PHASE_WORDS,
+  GOAL_PHASES,
+  type GoalPhase,
+  goalPhaseOf,
+  type ItemPhase,
+  type ItemRole,
+  itemRoleOf,
+  STRUCTURAL_GOAL_EVENTS,
+} from './tell/goal-phase';
 export { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
+export {
+  LIVE_FEED_LIMIT,
+  LIVE_ITEMS_LIMIT,
+  type MissionLive,
+  type MissionLiveInput,
+  type MissionLiveItem,
+  missionLiveOf,
+} from './tell/live';
 export {
   type ListLocalReportsInput,
   LOCAL_INBOX_DEFAULT_LIMIT,

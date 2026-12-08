@@ -9,6 +9,7 @@ import type {
   MissionChange,
   MissionGoalPort,
   MissionIdeaPort,
+  MissionLive,
   MissionNotify,
   MissionPosturePorts,
   MissionReportTurnPort,
@@ -81,6 +82,8 @@ export interface ComposeMissionsDeps {
      * A goal's events also carry the needs_review reason the YOLO approver reports (read-only).
      */
     getEvents: GoalStore['getEvents'];
+    /** The newest structural event of a goal (`MissionsRuntime.liveOf`); absent, `getEvents` is scanned. */
+    latestEventOf?: GoalStore['latestEventOf'];
     /** A goal's review rows: who accepted which attempt, and by which surface (`LandableReads`). */
     listReviews: GoalVerificationStore['listReviews'];
     /** A goal's attempts and its lock: the verdict, threshold and attempt count the gate and a YOLO review decision read (read-only). */
@@ -294,6 +297,12 @@ export interface MissionsRuntime {
    * with check results, judge votes and evidence rows. Reads only; `null` while missions are off.
    */
   exportExtras(missionId: string): Promise<MissionExportExtras | null>;
+  /**
+   * One mission's live view (plan B1, `missionLiveOf`): the now line, each work item's goal phase and the
+   * mission-level feed, with a digest. Reads only; `null` while missions are off or when the mission does
+   * not exist. The web's `/sse/missions/:id/live` and `ethos missions watch` poll it.
+   */
+  liveOf(missionId: string): Promise<MissionLive | null>;
   /** The mission's wake-ups, newest first (reads only; empty while missions are off). */
   recentWakes(missionId: string): Promise<WakeSummary[]>;
   /**

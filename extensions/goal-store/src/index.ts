@@ -21,6 +21,7 @@ import type {
 
 import { GoalAlreadyLockedError, GoalStatusChangedError } from './errors';
 import { newAttemptId, newEvidenceId, newGoalId, stableStringify } from './ids';
+import { latestEventOf } from './latest-event';
 import {
   type DraftRow,
   type EvidenceDbRow,
@@ -316,6 +317,10 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       .prepare('SELECT * FROM goal_events WHERE goal_id = ? ORDER BY seq ASC')
       .all(goalId) as GoalEventRow[];
     return rows.map(rowToEvent);
+  }
+
+  latestEventOf(goalId: string, types: readonly GoalEventType[]): GoalEvent | null {
+    return latestEventOf(this.db, goalId, types);
   }
 
   saveAttempt(attempt: Omit<GoalAttempt, 'id'>): GoalAttempt {
