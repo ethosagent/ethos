@@ -17,6 +17,16 @@ const readmitFor = (o: {
     ? { readmitContainedExec: 'mission-goal' as const }
     : {};
 
+const HOST_FS_NAMES: ReadonlySet<string> = new Set(HOST_FS_TOOLS);
+
+/** The channel exclusion for an origin; a mission goal also never lists the host file tools. */
+const excludeFor = (origin: GoalOrigin | undefined): string[] | undefined => {
+  const channelExclude = goalToolsetExclude(origin);
+  return isMissionOrigin(origin)
+    ? [...new Set([...(channelExclude ?? []), ...HOST_FS_TOOLS])]
+    : channelExclude;
+};
+
 // Interactive tools that break goal autonomy: a fire-and-forget goal run has no user to answer
 // them, so a call would hang the run forever. Stripped from the goal session's effective toolset.
 // Extend this set as new interactive tools land.
@@ -41,10 +51,7 @@ export function createGoalAttempt(deps: {
     );
     // A mission goal never lists the host file tools (L3): `MissionActBinding.toolset` strips them
     // from a declared toolset, and this exclusion covers a personality that declares none (all tools).
-    const channelExclude = goalToolsetExclude(o.origin);
-    const toolsetExclude = isMissionOrigin(o.origin)
-      ? [...new Set([...(channelExclude ?? []), ...HOST_FS_TOOLS])]
-      : channelExclude;
+    const toolsetExclude = excludeFor(o.origin);
     return deps.loop.run(firstMessage, {
       sessionKey,
       // Derived from the goal's origin on every attempt (`goalRoomAudience`):
@@ -98,10 +105,7 @@ export function createGoalPlan(deps: {
         toolsetOverride.push('terminal');
       }
     }
-    const channelExclude = goalToolsetExclude(o.origin);
-    const toolsetExclude = mission
-      ? [...new Set([...(channelExclude ?? []), ...HOST_FS_TOOLS])]
-      : channelExclude;
+    const toolsetExclude = excludeFor(o.origin);
     return deps.loop.run(firstMessage, {
       sessionKey,
       // Same derivation as `createGoalAttempt`; a shared planning turn also loses
@@ -119,5 +123,3 @@ export function createGoalPlan(deps: {
     });
   };
 }
-
-const HOST_FS_NAMES: ReadonlySet<string> = new Set(HOST_FS_TOOLS);

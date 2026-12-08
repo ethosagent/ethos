@@ -47,6 +47,8 @@ export function createPlanRepoGuard(boxes: Pick<MissionBoxes, 'managerFor'>): Pl
   const git = (missionId: string, key: string, args: string[]) =>
     run(missionId, key, ['git', '-C', MISSION_REPO_DIR, ...args]);
   const nul = (s: string): string[] => s.split('\0').filter((p) => p !== '');
+  const listUntracked = (missionId: string, key: string) =>
+    git(missionId, key, ['ls-files', '-o', '--exclude-standard', '-z']);
 
   async function read(missionId: string, key: string): Promise<PlanRepoState | null> {
     const head = await git(missionId, key, ['rev-parse', '--verify', 'HEAD^{commit}']);
@@ -54,7 +56,7 @@ export function createPlanRepoGuard(boxes: Pick<MissionBoxes, 'managerFor'>): Pl
     const ref = await git(missionId, key, ['symbolic-ref', '-q', 'HEAD']);
     const stash = await git(missionId, key, ['stash', 'create']);
     const status = await git(missionId, key, ['status', '--porcelain', '-z', '-uall']);
-    const untracked = await git(missionId, key, ['ls-files', '-o', '--exclude-standard', '-z']);
+    const untracked = await listUntracked(missionId, key);
     if (stash.code !== 0 || status.code !== 0 || untracked.code !== 0) return null;
     return {
       head: head.stdout.trim(),
@@ -83,7 +85,7 @@ export function createPlanRepoGuard(boxes: Pick<MissionBoxes, 'managerFor'>): Pl
       }
       const reset = await git(missionId, key, ['reset', '-q', '--hard', before.head]);
       if (reset.code !== 0) return fail;
-      const now = await git(missionId, key, ['ls-files', '-o', '--exclude-standard', '-z']);
+      const now = await listUntracked(missionId, key);
       if (now.code !== 0) return fail;
       const made = nul(now.stdout).filter((p) => !before.untracked.includes(p));
       if (made.length > 0) {

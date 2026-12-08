@@ -164,6 +164,20 @@ function markerOf(dir: string): string | null {
   }
 }
 
+interface FolderEnvDeps {
+  stateDir: string;
+  home?: string;
+  verifyRoot?: string;
+}
+
+/** The vet's environment: `home` defaults to the user's home dir, `verifyRoot` to `verifyRootOf(stateDir)`. */
+const folderEnv = (d: FolderEnvDeps, gitRemote: string | undefined): WorkspaceFolderEnv => ({
+  home: d.home ?? homedir(),
+  stateDir: d.stateDir,
+  gitRemote,
+  verifyRoot: d.verifyRoot ?? verifyRootOf(d.stateDir),
+});
+
 export interface MissionWorkspaceLookup {
   /** `MissionActRuntime.missionOfGoalKey`: the mission a `goal:<id>` workspace key belongs to. */
   missionOfGoalKey(key: string): { missionId: string; goalId: string } | null;
@@ -190,11 +204,7 @@ export interface MissionWorkspaceMounts {
  * what docker binds. A refusal throws, so no docker process starts. Built before the sandbox runtime and
  * bound after the mission runtime, like the grant gate. Pinned by `__tests__/mission-workspace-mounts.test.ts`.
  */
-export function createMissionWorkspaceMounts(d: {
-  stateDir: string;
-  home?: string;
-  verifyRoot?: string;
-}): MissionWorkspaceMounts {
+export function createMissionWorkspaceMounts(d: FolderEnvDeps): MissionWorkspaceMounts {
   let lookup: MissionWorkspaceLookup | undefined;
   return {
     bind: (l) => {
@@ -208,12 +218,7 @@ export function createMissionWorkspaceMounts(d: {
       const r = vetWorkspaceFolder(
         wanted.folder,
         mission.missionId,
-        {
-          home: d.home ?? homedir(),
-          stateDir: d.stateDir,
-          gitRemote: wanted.gitRemote,
-          verifyRoot: d.verifyRoot ?? verifyRootOf(d.stateDir),
-        },
+        folderEnv(d, wanted.gitRemote),
         // Box creation claims; a restore (`o.claim === false`) only re-vets (review 6 M2).
         { claim: o?.claim !== false },
       );
@@ -227,23 +232,11 @@ export function createMissionWorkspaceMounts(d: {
  * `PreflightProbes.workspaceFolder`: the vet in its read-only mode (`claim: false`). `home` defaults to the
  * user's home dir and `verifyRoot` to `verifyRootOf(stateDir)`, the same dir the verify checkouts use.
  */
-export function createWorkspaceFolderProbe(d: {
-  stateDir: string;
-  home?: string;
-  verifyRoot?: string;
-}): NonNullable<PreflightProbes['workspaceFolder']> {
+export function createWorkspaceFolderProbe(
+  d: FolderEnvDeps,
+): NonNullable<PreflightProbes['workspaceFolder']> {
   return async (folder, o) => {
-    const r = vetWorkspaceFolder(
-      folder,
-      o.missionId,
-      {
-        home: d.home ?? homedir(),
-        stateDir: d.stateDir,
-        gitRemote: o.gitRemote,
-        verifyRoot: d.verifyRoot ?? verifyRootOf(d.stateDir),
-      },
-      { claim: false },
-    );
+    const r = vetWorkspaceFolder(folder, o.missionId, folderEnv(d, o.gitRemote), { claim: false });
     return r.ok ? { ok: true } : { ok: false, code: r.code, message: r.message, fix: r.fix };
   };
 }

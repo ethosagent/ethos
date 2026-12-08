@@ -38,9 +38,11 @@ const BUNDLE_SCRIPT =
   'git bundle create "$f" "refs/heads/$1" >&2; ' +
   `[ "$(wc -c < "$f")" -le ${MAX_BUNDLE_BYTES} ] || exit ${TOO_LARGE_EXIT}; base64 < "$f"`;
 
-const CLONE_SCRIPT =
-  'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
-  'git clone -q -b main "$f" "$1"; git -C "$1" remote remove origin';
+/** The seed scripts' shared head: the base64 bundle on stdin is decoded to a temp file `$f`. */
+const BUNDLE_TO_FILE =
+  'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ';
+
+const CLONE_SCRIPT = `${BUNDLE_TO_FILE}git clone -q -b main "$f" "$1"; git -C "$1" remote remove origin`;
 
 /**
  * G-MSN-WSFOLDER, a mounted folder: the repo is made by `git init` in the folder with the container's
@@ -61,7 +63,7 @@ const MOUNTED_INIT_SCRIPT =
   'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"; ' +
   'git clean -q -fdx -e "$1"';
 const MOUNTED_CLONE_SCRIPT =
-  'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
+  BUNDLE_TO_FILE +
   `${MOUNTED_INIT_SCRIPT}; git fetch -q "$f" refs/heads/main; git reset -q --hard FETCH_HEAD`;
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
