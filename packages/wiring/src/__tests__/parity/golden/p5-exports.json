@@ -3302,6 +3302,8 @@
       "MissionVerb": "type",
       "MissionVersions": "value",
       "MissionVersionsDeps": "type",
+      "NETWORK_RESTRICTION_TEXT": "value",
+      "NetworkRestriction": "type",
       "OpenQuestion": "type",
       "PAUSE_CODES": "value",
       "ParsedCharter": "type",

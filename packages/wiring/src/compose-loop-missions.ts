@@ -53,6 +53,7 @@ import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
 import { defaultVerificationOf } from './mission-verified-sha';
 import { createMissionWakeTurn } from './mission-wake-turn';
+import { missionNetworkOpen, missionNetworkRestrictionOf } from './mission-workspace-network';
 import { toRoutingConfig } from './resolve-execution-posture';
 import { containedInSandbox } from './sandbox-workload-router';
 
@@ -132,6 +133,14 @@ export function composeLoopMissions(
   // The host docker binding for a `local` deploy, only for a docker sandbox provider with `docker` on
   // the fixed PATH (`bindLocalDeployPorts`); a host that passes `ports.deploy` keeps its own.
   const egressCeiling = resolveSandbox(host.act.executionSandbox).egressAllow;
+  // G-MSN-WSNET (review M1): explicit restrictions (the egress ceiling, the personality's empty allow list) win
+  // over the open default. ONE decision (`missionNetworkOpen`) feeds the box (`binding.bind` below) and the deploy.
+  const networkRestrictionOf = missionNetworkRestrictionOf({
+    personalityIdOf: async (missionId) =>
+      (await runtime.open()).view.getMission(missionId)?.personalityId,
+    personalities: host.act.personalities,
+    ceiling: egressCeiling,
+  });
   const localDeploy =
     base.ports?.deploy === undefined
       ? bindLocalDeployPorts({
@@ -145,8 +154,11 @@ export function composeLoopMissions(
             personalityIdOf: async (missionId) =>
               (await runtime.open()).view.getMission(missionId)?.personalityId,
             personalities: host.act.personalities,
-            ownerOpenOf: async (missionId) =>
-              (await binding.workspaceNetworkOf(missionId)) === 'open',
+            ownerOpenOf: (missionId) =>
+              missionNetworkOpen(
+                { workspaceNetworkOf: binding.workspaceNetworkOf, networkRestrictionOf },
+                missionId,
+              ),
             ...(egressCeiling !== undefined ? { ceiling: egressCeiling } : {}),
           }),
         })
@@ -227,7 +239,7 @@ export function composeLoopMissions(
       ...(ctx?.jobId !== undefined ? { jobId: ctx.jobId } : {}),
       toolName: '',
     });
-  binding.bind(runtime.act, host.act.jobs, containedFor);
+  binding.bind(runtime.act, host.act.jobs, containedFor, networkRestrictionOf);
   // The tick's landing calls `git_push` and `git_merge` through the SAME gate (with the same
   // containment answer) and the same tools a goal's own turn would use.
   landCall = createLandCaller({

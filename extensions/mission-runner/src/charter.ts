@@ -410,7 +410,8 @@ export function checkCharterAgainstConstitution(
   return out;
 }
 
-type Widenable = Pick<MissionCharter, 'level' | 'mode' | 'grant'>;
+type Widenable = Pick<MissionCharter, 'level' | 'mode' | 'grant'> &
+  Partial<Pick<MissionCharter, 'workspace'>>;
 /** Baseline for a new mission: nothing granted. */
 export const EMPTY_BASELINE: Widenable = { level: 0, mode: 'standard', grant: {} };
 
@@ -468,6 +469,10 @@ export function describeWidening(before: Widenable, after: Widenable): string[] 
   }
   if (widerSpend(beforeSpend, afterSpend)) out.push('grant.spend');
   if (widerHardline(before.grant, after.grant)) out.push('grant.hardline_allowed');
+  // G-MSN-WSNET (review L2): `workspace.network` none -> open (or absent, which reads as open) loosens the box.
+  if (workspaceNetworkOf(before) === 'none' && workspaceNetworkOf(after) === 'open') {
+    out.push('workspace.network');
+  }
   return out;
 }
 
@@ -538,6 +543,13 @@ export function describeCharterDiff(before: Widenable, after: Widenable): Charte
     const a: unknown = Reflect.get(after.grant, k);
     if (canonicalJson(b) === canonicalJson(a)) continue;
     rows.push({ label: GRANT_LABELS[k] ?? k, before: plainGrant(k, b), after: plainGrant(k, a) });
+  }
+  if (workspaceNetworkOf(before) !== workspaceNetworkOf(after)) {
+    rows.push({
+      label: 'Box network',
+      before: workspaceNetworkOf(before),
+      after: workspaceNetworkOf(after),
+    });
   }
   const allowed = new Set((after.grant.hardline_allowed ?? []).map((h) => h.class));
   return {

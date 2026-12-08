@@ -230,6 +230,8 @@ export {
   type SaveCharterResult,
 } from './charter-service';
 export {
+  NETWORK_RESTRICTION_TEXT,
+  type NetworkRestriction,
   type PreflightCheck,
   type PreflightCheckId,
   type PreflightInput,

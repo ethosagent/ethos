@@ -59,6 +59,41 @@ describe('preflight: workspace_network', () => {
   });
 });
 
+describe('preflight: a restriction closes an open box (review M1)', () => {
+  const restricted = (r: 'ceiling' | 'personality' | undefined): PreflightProbes => ({
+    ...fakeProbes(),
+    networkRestriction: async () => r,
+  });
+
+  it.each([
+    ['ceiling', 'egress ceiling'],
+    ['personality', 'safety.network'],
+  ] as const)(
+    'an open charter restricted by the %s says the box has no network',
+    async (why, text) => {
+      const r = await run(yamlWith(docker), restricted(why));
+      const c = check(r, 'workspace_network');
+      expect(c).toMatchObject({ status: 'warn', code: 'workspace_network' });
+      expect(c?.message).toContain('has no network because');
+      expect(c?.message).toContain(text);
+      expect(c?.message).toContain('package installs fail');
+      expect(c?.fix).toContain('takes effect when the box next starts');
+      expect(check(r, 'workspace_network_open')).toBeUndefined();
+      expect(r.ok).toBe(true);
+    },
+  );
+
+  it('an explicit none keeps its own wording even when a restriction applies', async () => {
+    const r = await run(yamlWith({ ...docker, network: 'none' }), restricted('ceiling'));
+    expect(check(r, 'workspace_network')?.message).toContain('no network: package installs');
+  });
+
+  it('no restriction keeps the open warning', async () => {
+    const r = await run(yamlWith(docker), restricted(undefined));
+    expect(check(r, 'workspace_network_open')).toMatchObject({ status: 'warn' });
+  });
+});
+
 describe('preflight: no network rows off docker', () => {
   it.each(['e2b', 'daytona', 'local'])('adds none for provider %s', async (provider) => {
     const r = await run(yamlWith({ provider, coding_agent: 'ethos' }));

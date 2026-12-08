@@ -58,7 +58,24 @@ export interface PreflightProbes {
   ): Promise<WorkspaceFolderVerdict | null>;
   /** The granted `host:port`s the personality's network policy blocks; empty when none. `null`: cannot tell. */
   networkBlocked?(personalityId: string, hosts: readonly string[]): Promise<string[] | null>;
+  /**
+   * What closes a docker box's network whatever the charter says (G-MSN-WSNET, ADR 0017, explicit restrictions
+   * win): the operator's egress ceiling or the personality's `safety.network`. `undefined`: nothing, or this
+   * host cannot tell.
+   */
+  networkRestriction?(personalityId: string): Promise<NetworkRestriction | undefined>;
 }
+
+/** What restricts a mission box's network beyond the charter: the operator egress ceiling or the personality policy. */
+export type NetworkRestriction = 'ceiling' | 'personality';
+
+/** The wording for a `NetworkRestriction`: `who` is plain text (Runs-on), `key` the config key (preflight, in backticks). */
+export const NETWORK_RESTRICTION_TEXT: Readonly<
+  Record<NetworkRestriction, { who: string; key: string }>
+> = {
+  ceiling: { who: "the operator's egress ceiling", key: 'execution.sandbox.egress.allow' },
+  personality: { who: "the personality's network policy", key: 'safety.network' },
+};
 
 export type WorkspaceFolderVerdict =
   | { ok: true }

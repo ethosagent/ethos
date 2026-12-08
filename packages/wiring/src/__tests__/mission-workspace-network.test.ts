@@ -4,12 +4,18 @@
 import type { SandboxSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { createMissionWorkspaceMounts } from '../mission-workspace-folder';
+import {
+  missionNetworkRestrictionOf,
+  type NetworkRestriction,
+  networkRestrictionOf,
+} from '../mission-workspace-network';
 
 const spec = (workspaceKey: string): SandboxSpec =>
   ({ workspaceKey, template: 't', cpu: 1, memoryMb: 512, tags: {} }) as unknown as SandboxSpec;
 
 const networks: Record<string, 'none' | 'open' | undefined> = {};
 const asked: string[] = [];
+const restrictions: Record<string, NetworkRestriction | undefined> = {};
 const bound = () => {
   const m = createMissionWorkspaceMounts({ stateDir: '/nonexistent-state' });
   m.bind({
@@ -23,6 +29,7 @@ const bound = () => {
       asked.push(missionId);
       return networks[missionId];
     },
+    networkRestrictionOf: async (missionId) => restrictions[missionId],
   });
   return m;
 };
@@ -73,7 +80,90 @@ describe('createMissionWorkspaceMounts: networkOpenFor', () => {
       workspaceNetworkOf: async () => {
         throw new Error('charter store down');
       },
+      networkRestrictionOf: async () => undefined,
     });
     expect(await m.networkOpenFor(spec('goal:g1'))).toBe(false);
+  });
+});
+
+describe('networkOpenFor: explicit restrictions win over the open default (review M1)', () => {
+  it('is false when the operator ceiling or the personality policy restricts the mission', async () => {
+    networks['m-g1'] = 'open';
+    networks['m-g2'] = undefined;
+    restrictions['m-g1'] = 'ceiling';
+    restrictions['m-g2'] = 'personality';
+    const m = bound();
+    expect(await m.networkOpenFor(spec('goal:g1'))).toBe(false);
+    expect(await m.networkOpenFor(spec('goal:g2'))).toBe(false);
+    delete restrictions['m-g1'];
+    delete restrictions['m-g2'];
+    expect(await bound().networkOpenFor(spec('goal:g1'))).toBe(true);
+  });
+
+  it('is false when the restriction lookup throws', async () => {
+    const m = createMissionWorkspaceMounts({ stateDir: '/nonexistent-state' });
+    m.bind({
+      missionOfGoalKey: () => ({ missionId: 'm1', goalId: 'g1' }),
+      workspaceFolderOf: async () => undefined,
+      workspaceNetworkOf: async () => 'open',
+      networkRestrictionOf: async () => {
+        throw new Error('personality store down');
+      },
+    });
+    expect(await m.networkOpenFor(spec('goal:g1'))).toBe(false);
+  });
+});
+
+describe('networkOpenFor: a throwing goal-key lookup is closed (review L4)', () => {
+  it('is false when missionOfGoalKey throws', async () => {
+    const m = createMissionWorkspaceMounts({ stateDir: '/nonexistent-state' });
+    m.bind({
+      missionOfGoalKey: () => {
+        throw new Error('backlog view gone');
+      },
+      workspaceFolderOf: async () => undefined,
+      workspaceNetworkOf: async () => 'open',
+      networkRestrictionOf: async () => undefined,
+    });
+    expect(await m.networkOpenFor(spec('goal:g1'))).toBe(false);
+  });
+});
+
+describe('networkRestrictionOf', () => {
+  it('names the operator ceiling when it is set and has no wildcard', () => {
+    expect(networkRestrictionOf({ ceiling: ['github.com'] })).toBe('ceiling');
+    expect(networkRestrictionOf({ ceiling: [] })).toBe('ceiling');
+    expect(networkRestrictionOf({ ceiling: ['*'] })).toBeUndefined();
+    expect(networkRestrictionOf({})).toBeUndefined();
+  });
+
+  it('names the personality only for an explicit empty allow list', () => {
+    expect(networkRestrictionOf({ policy: { allow: [] } })).toBe('personality');
+    expect(networkRestrictionOf({ policy: { allow: ['a.com'] } })).toBeUndefined();
+    expect(networkRestrictionOf({ policy: { deny: ['a.com'] } })).toBeUndefined();
+    expect(networkRestrictionOf({ policy: undefined })).toBeUndefined();
+  });
+
+  it('the ceiling is reported first when both restrict', () => {
+    expect(networkRestrictionOf({ ceiling: ['a.com'], policy: { allow: [] } })).toBe('ceiling');
+  });
+});
+
+describe('missionNetworkRestrictionOf', () => {
+  const personalities = {
+    get: (id: string) =>
+      id === 'closed' ? ({ id, safety: { network: { allow: [] } } } as never) : ({ id } as never),
+  };
+  it('reads the mission personality policy and the ceiling; an unknown personality is unrestricted', async () => {
+    const of = (pid: string | undefined, ceiling?: string[]) =>
+      missionNetworkRestrictionOf({
+        personalityIdOf: async () => pid,
+        personalities,
+        ...(ceiling ? { ceiling } : {}),
+      })('m1');
+    expect(await of('closed')).toBe('personality');
+    expect(await of('plain')).toBeUndefined();
+    expect(await of(undefined)).toBeUndefined();
+    expect(await of('plain', ['x.com'])).toBe('ceiling');
   });
 });

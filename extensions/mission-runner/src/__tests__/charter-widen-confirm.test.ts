@@ -69,3 +69,40 @@ describe('widening an existing mission needs the owner to confirm, with the diff
     expect(!r.ok && r.code).toBe('widening_requires_owner');
   });
 });
+
+// G-MSN-WSNET (review L2): `workspace.network: none` -> open (or absent, which reads as open) loosens the box,
+// so the owner confirms it with the diff. Enforcer: `describeWidening` (charter.ts).
+describe('loosening workspace.network needs the owner to confirm', () => {
+  const docker = (network?: 'none' | 'open') =>
+    base({ workspace: { provider: 'docker', ...(network ? { network } : {}) } });
+
+  it.each([
+    ['open', 'none -> open'],
+    [undefined, 'none -> absent'],
+  ] as const)('%s (%s) is a widening and is refused without confirmWiden', async (to, _label) => {
+    const { service } = makeService();
+    await service.save({ yaml: docker('none'), actor: OWNER });
+    const r = await service.save({ yaml: docker(to), actor: OWNER });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe('widening_needs_confirmation');
+    expect(r.diff?.widens).toEqual(['workspace.network']);
+  });
+
+  it('saves with confirmWiden', async () => {
+    const { service } = makeService();
+    await service.save({ yaml: docker('none'), actor: OWNER });
+    const r = await service.save({ yaml: docker('open'), actor: OWNER, confirmWiden: true });
+    expect(r.ok && r.diff.widens).toEqual(['workspace.network']);
+  });
+
+  it('closing the network, or leaving it open, needs no confirm', async () => {
+    const { service } = makeService();
+    await service.save({ yaml: docker('open'), actor: OWNER });
+    expect((await service.save({ yaml: docker('none'), actor: OWNER })).ok).toBe(true);
+    expect((await service.save({ yaml: docker(), actor: OWNER, confirmWiden: true })).ok).toBe(
+      true,
+    );
+    expect((await service.save({ yaml: docker('open'), actor: OWNER })).ok).toBe(true);
+  });
+});

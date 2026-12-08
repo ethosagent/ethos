@@ -266,6 +266,7 @@ export class MissionCharterService {
                 ? 'standard'
                 : 'yolo',
             grant: prev.charter.grant,
+            ...(prev.charter.workspace !== undefined ? { workspace: prev.charter.workspace } : {}),
           }
         : { level: existing.level, mode: existing.mode, grant: {} };
     }

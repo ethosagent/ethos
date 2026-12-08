@@ -18,7 +18,7 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
+import { type EthosConfig, resolveGoalVerifier, resolveSandbox } from '@ethosagent/config';
 import { validateMissions } from '@ethosagent/constitution';
 import {
   CLAUDE_CODE_ACP_RUNNER_NAME,
@@ -73,6 +73,7 @@ import { createLazyInitiativeStore } from './initiatives';
 import { createMissionPosturePorts } from './mission-act-wiring';
 import { createLazyGoalAudit } from './mission-goal-audit';
 import { createWorkspaceFolderProbe } from './mission-workspace-folder';
+import { networkRestrictionOf } from './mission-workspace-network';
 import { providerCredentialStatus, providerEntries } from './model-test';
 import { toRoutingConfig } from './resolve-execution-posture';
 import { BUILTIN_SANDBOX_PROVIDERS, isOffered } from './sandbox-builtins';
@@ -358,6 +359,12 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
             ...(deps.homeDir !== undefined ? { home: deps.homeDir } : {}),
           }),
     ...(deps.initiativeSaved ? { initiativeSaved: deps.initiativeSaved } : {}),
+    // G-MSN-WSNET (review M1): the restriction the box's open default yields to; the same function the box asks.
+    networkRestriction: async (personalityId) =>
+      networkRestrictionOf({
+        ceiling: resolveSandbox((await deps.config())?.executionSandbox).egressAllow,
+        policy: deps.personalities.get(personalityId)?.safety?.network,
+      }),
     networkBlocked: async (personalityId, hosts) => {
       const personality = deps.personalities.get(personalityId);
       return personality === undefined ? null : blockedHosts(personality.safety?.network, hosts);
@@ -382,6 +389,9 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
     },
     defaultSandboxProvider,
     judge: judgeFor,
+    ...(probes.networkRestriction !== undefined
+      ? { networkRestriction: probes.networkRestriction }
+      : {}),
   };
   return { probes, runtime, defaultSandboxProvider };
 }

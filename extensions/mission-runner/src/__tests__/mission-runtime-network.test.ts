@@ -32,6 +32,35 @@ describe('Runs on: Network', () => {
     expect(none.line.endsWith(' · Network: none')).toBe(true);
   });
 
+  it.each([
+    ['ceiling', "the operator's egress ceiling"],
+    ['personality', "the personality's network policy"],
+  ] as const)(
+    'an open charter closed by the %s says none and why (review M1)',
+    async (why, who) => {
+      const v = await resolveMissionRuntime(
+        { ...ports(), networkRestriction: async () => why },
+        { personalityId: 'engineer', charter: { workspace: { provider: 'docker' } } },
+      );
+      expect(v.network).toEqual({ value: 'none', source: 'default', restrictedBy: why });
+      expect(v.line.endsWith(` · Network: none (restricted by ${who})`)).toBe(true);
+    },
+  );
+
+  it('a restriction shows nothing off docker, and an explicit none keeps its own line', async () => {
+    const withRestriction = { ...ports(), networkRestriction: async () => 'ceiling' as const };
+    const e2b = await resolveMissionRuntime(withRestriction, {
+      personalityId: 'engineer',
+      charter: { workspace: { provider: 'e2b' } },
+    });
+    expect(e2b.network).toBeNull();
+    const none = await resolveMissionRuntime(withRestriction, {
+      personalityId: 'engineer',
+      charter: { workspace: { provider: 'docker', network: 'none' } },
+    });
+    expect(none.line.endsWith(' · Network: none')).toBe(true);
+  });
+
   it('comes after the code part when there is one', async () => {
     const v = await resolveMissionRuntime(ports(), {
       personalityId: 'engineer',

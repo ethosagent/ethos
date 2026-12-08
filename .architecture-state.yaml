@@ -250,8 +250,8 @@ register_anchors:
 
   G-MSN-CHARTER:
     - { path: extensions/mission-runner/src/charter-service.ts, line: 172, contains: "private async saveLocked(input: SaveCharterInput)" }
-    - { path: extensions/mission-runner/src/charter-service.ts, line: 478, contains: "async load(missionId: string)" }
-    - { path: extensions/mission-runner/src/charter-service.ts, line: 499, contains: "async revalidate(missionId: string" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 479, contains: "async load(missionId: string)" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 500, contains: "async revalidate(missionId: string" }
 
   G-MSN-SURFACE:
     - { path: apps/web-api/src/middleware/dual-auth.ts, line: 132, contains: "missions: {" }
@@ -319,7 +319,7 @@ register_anchors:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 294, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 300, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
@@ -344,10 +344,11 @@ register_anchors:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 252, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
   G-MSN-WSNET:
-    - { path: extensions/mission-runner/src/charter.ts, line: 600, contains: "export function changedOwnerOnlyFields" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 612, contains: "export function changedOwnerOnlyFields" }
     - { path: extensions/execution-sandbox/src/egress.ts, line: 227, contains: "export function ownerOpenEgress" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 123, contains: "export function networkFor" }
-    - { path: packages/wiring/src/mission-workspace-network.ts, line: 21, contains: "export function createNetworkOpenFor" }
+    - { path: packages/wiring/src/mission-workspace-network.ts, line: 36, contains: "export function networkRestrictionOf" }
+    - { path: packages/wiring/src/mission-workspace-network.ts, line: 71, contains: "export function createNetworkOpenFor" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and

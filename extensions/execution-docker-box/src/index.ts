@@ -60,6 +60,7 @@ import {
   MANAGED_LABEL,
   MANAGED_VALUE,
   mountsArgs,
+  networkModeArgs,
   runArgs,
   STOP_GRACE_SEC,
   WRITE_SCRIPT,
@@ -121,8 +122,9 @@ export interface DockerBoxDeps {
    * G-MSN-WSNET: whether the owner opted this box into the default network, asked for each `create`. Wiring
    * answers `true` only for a mission goal box whose charter does not say `workspace.network: none`. `true`
    * replaces the spec's plan with `ownerOpenEgress()` (the bridge; the metadata floor is NOT enforced). A throw
-   * refuses the create before any docker process. A restore does not re-ask: a box keeps the network it was
-   * created with until it is recreated.
+   * refuses the create before any docker process. A restore asks again and refuses a bridged box when the answer
+   * is now false (the normal path recreates it closed); a running box keeps its network until it stops
+   * (`__tests__/restore-network.test.ts`).
    */
   ownerOpenNetwork?: (spec: SandboxSpec) => Promise<boolean> | boolean;
 }
@@ -410,6 +412,30 @@ export function createDockerBoxProvider(
           throw refuse(
             'the box folder does not match the mission workspace folder as vetted now; recreate the box',
           );
+        }
+      }
+      // `docker start` also keeps the network the box was created with (ADR 0017, review M2): ask the owner
+      // decision again and refuse a bridged box that is now closed, so the normal path recreates it closed.
+      // Pinned by __tests__/restore-network.test.ts.
+      if (deps.ownerOpenNetwork !== undefined) {
+        const refuse = (why: string) =>
+          new SandboxProviderError('unknown', false, `restore refused: ${why}`);
+        let open: boolean;
+        try {
+          open = await deps.ownerOpenNetwork(spec);
+        } catch (err) {
+          throw refuse(
+            `workspace network refused: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (!open) {
+          const n = await call(networkModeArgs(name));
+          if (n.exitCode !== 0) throw failure(n, 'docker inspect (network)');
+          if (n.stdout.toString('utf8').trim() !== 'none') {
+            throw refuse(
+              'the box network is open but the mission network is now closed; recreate the box',
+            );
+          }
         }
       }
       const r = await call(['start', name]);

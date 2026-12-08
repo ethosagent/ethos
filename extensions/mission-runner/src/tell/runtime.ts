@@ -1,6 +1,7 @@
 import type { MissionCharter } from '@ethosagent/types';
 import { BUILTIN_CODING_AGENT } from '../act/posture';
 import { workspaceNetworkOf } from '../charter';
+import { NETWORK_RESTRICTION_TEXT, type NetworkRestriction } from '../preflight';
 
 /**
  * The "Runs on" line of a mission (plan missions DT27, "The mission page shows what it runs on"):
@@ -39,6 +40,8 @@ export interface MissionRuntimePorts {
   defaultSandboxProvider(): Promise<string | undefined>;
   /** The cross-family judge the verifier would pick for this personality, or null. */
   judge(personalityId: string): Promise<{ alias: string; family: string } | null>;
+  /** What closes a docker box's network whatever the charter says (G-MSN-WSNET); absent or `undefined` for nothing. */
+  networkRestriction?(personalityId: string): Promise<NetworkRestriction | undefined>;
 }
 
 export interface MissionRuntimeView {
@@ -52,7 +55,12 @@ export interface MissionRuntimeView {
   /** The charter's `workspace.folder`, as written: the host folder the box mounts, live (G-MSN-WSFOLDER). Null when unset. */
   codeFolder: string | null;
   /** The docker box's network and whether the charter said so (G-MSN-WSNET); null for any other provider. */
-  network: { value: 'none' | 'open'; source: 'charter' | 'default' } | null;
+  network: {
+    value: 'none' | 'open';
+    source: 'charter' | 'default';
+    /** Set when the charter's `open` is closed by the egress ceiling or the personality policy (explicit restrictions win). */
+    restrictedBy?: NetworkRestriction;
+  } | null;
   /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <folder> (live)" with a workspace folder, else " · Code: <remote> (clone it to see the code)" with a git grant */
   line: string;
 }
@@ -79,7 +87,15 @@ export function renderRunsOnLine(
         : [`Code: ${view.codeAt} (clone it to see the code)`]),
     ...(view.network === null || view.network === undefined
       ? []
-      : [`Network: ${view.network.value}${view.network.source === 'default' ? ' (default)' : ''}`]),
+      : [
+          `Network: ${view.network.value}${
+            view.network.restrictedBy !== undefined
+              ? ` (restricted by ${NETWORK_RESTRICTION_TEXT[view.network.restrictedBy].who})`
+              : view.network.source === 'default'
+                ? ' (default)'
+                : ''
+          }`,
+        ]),
   ].join(' · ');
 }
 
@@ -131,11 +147,17 @@ export async function resolveMissionRuntime(
   const codeAt = input.charter?.grant?.git?.remote ?? null;
   const codeFolder = workspace?.folder ?? null;
   // `workspace.network` governs only the docker box, so no other provider shows a network.
+  const charterNetwork = workspaceNetworkOf({ workspace });
+  const restrictedBy =
+    sandbox.provider === 'docker' && charterNetwork === 'open'
+      ? await ports.networkRestriction?.(input.personalityId).catch(() => undefined)
+      : undefined;
   const network: MissionRuntimeView['network'] =
     sandbox.provider === 'docker'
       ? {
-          value: workspaceNetworkOf({ workspace }),
+          value: restrictedBy === undefined ? charterNetwork : 'none',
           source: workspace?.network === undefined ? 'default' : 'charter',
+          ...(restrictedBy !== undefined ? { restrictedBy } : {}),
         }
       : null;
   const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder, network };

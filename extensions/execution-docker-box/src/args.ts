@@ -240,4 +240,13 @@ export const inspectArgs = (name: string): string[] => [
 export const MOUNTS_FORMAT = '{{json .Mounts}}';
 export const mountsArgs = (name: string): string[] => ['inspect', '--format', MOUNTS_FORMAT, name];
 
+/** The network the box was created on (`{{.HostConfig.NetworkMode}}`): what a restore compares with the owner's decision. */
+export const NETWORK_MODE_FORMAT = '{{.HostConfig.NetworkMode}}';
+export const networkModeArgs = (name: string): string[] => [
+  'inspect',
+  '--format',
+  NETWORK_MODE_FORMAT,
+  name,
+];
+
 export const WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"';

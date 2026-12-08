@@ -50,7 +50,12 @@ describe('workspace.network: only loosening is owner-only', () => {
     expect(!loosen.ok && loosen.code).toBe('owner_required');
     const absent = await chat(docker);
     expect(!absent.ok && absent.code).toBe('owner_required');
-    const ownerOpen = await service.save({ yaml: y({ ...docker, network: 'open' }), actor: OWNER });
+    // Loosening is a widening (review L2): the owner confirms it.
+    const ownerOpen = await service.save({
+      yaml: y({ ...docker, network: 'open' }),
+      actor: OWNER,
+      confirmWiden: true,
+    });
     expect(ownerOpen.ok, JSON.stringify(ownerOpen)).toBe(true);
     const tighten = await chat({ ...docker, network: 'none' });
     expect(tighten.ok, JSON.stringify(tighten)).toBe(true);

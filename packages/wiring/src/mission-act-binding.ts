@@ -31,6 +31,7 @@ import {
   verifyRootOf,
 } from './mission-verify-workspace';
 import type { MissionWorkspaceMounts } from './mission-workspace-folder';
+import type { MissionNetworkLookup } from './mission-workspace-network';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 type RunPlan = NonNullable<GoalRunnerConfig['runPlan']>;
@@ -99,6 +100,11 @@ export interface MissionActBinding {
     act: MissionActRuntime,
     jobs: AcpAttemptJobs | undefined,
     contained?: MissionContained,
+    /**
+     * G-MSN-WSNET (review M1): what closes a mission's docker network beyond its charter (`missionNetworkRestrictionOf`).
+     * `composeLoopMissions` always passes it; absent reads as "nothing restricts" (a test seam).
+     */
+    networkRestrictionOf?: MissionNetworkLookup['networkRestrictionOf'],
   ): void;
 }
 
@@ -424,12 +430,13 @@ export function createMissionActBinding(deps: {
           refuseMissionFetch('mission_act_unbound: the mission runtime is not up yet')
         )(url, opts);
     },
-    bind: (runtime, backgroundJobs, containedIn) => {
+    bind: (runtime, backgroundJobs, containedIn, networkRestrictionOf) => {
       act = runtime;
       deps.workspaceMounts?.bind({
         missionOfGoalKey: (key) => runtime.missionOfGoalKey(key),
         workspaceFolderOf: (missionId) => runtime.workspaceFolderOf(missionId),
         workspaceNetworkOf: (missionId) => runtime.workspaceNetworkOf(missionId),
+        networkRestrictionOf: networkRestrictionOf ?? (async () => undefined),
       });
       jobs = backgroundJobs;
       contained = containedIn ?? (() => false);

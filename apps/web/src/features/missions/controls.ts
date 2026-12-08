@@ -51,7 +51,7 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
     'workspace.network',
     'Box network',
     'text',
-    'open (the default) lets the box reach the internet so npm and pip installs work, including the cloud metadata address; none cuts it off. Only you can change none to open.',
+    'open (the default) lets the box reach the internet so npm and pip installs work, including the cloud metadata address; none cuts it off. Only you can change none to open, and you confirm it. A change takes effect when the box next starts (a running box keeps its network until it stops). An egress ceiling or a personality network policy that blocks everything keeps the box closed.',
   ),
   c('versions', 'Versions', 'json', 'A list of { id, done_when }. At least one.'),
   c('initiatives', 'Initiatives', 'json', 'Initiative ids this mission takes over, as a list.'),

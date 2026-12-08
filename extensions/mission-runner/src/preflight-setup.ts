@@ -1,6 +1,11 @@
 import type { MissionCharter } from '@ethosagent/types';
 import { workspaceNetworkOf } from './charter';
-import type { PreflightCheck, PreflightCheckId, PreflightInput } from './preflight';
+import {
+  NETWORK_RESTRICTION_TEXT,
+  type PreflightCheck,
+  type PreflightCheckId,
+  type PreflightInput,
+} from './preflight';
 
 /**
  * The machine settings the setup checks read (`PreflightProbes.setupSettings`). Wiring fills them
@@ -293,9 +298,26 @@ async function workspaceFolderChecks(
  * network and the metadata address; an explicit `none` warns about the other cost, failing package installs.
  * Both are warnings: the owner chose the value or the default, and neither stops the mission.
  */
-function workspaceNetworkChecks(charter: MissionCharter, input: PreflightInput): PreflightCheck[] {
+async function workspaceNetworkChecks(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck[]> {
   const provider = charter.workspace?.provider ?? input.defaultSandboxProvider;
   if (provider !== FOLDER_PROVIDER) return [];
+  // Explicit restrictions win over the open default (review M1): the box is closed whatever the charter says.
+  const why = await input.probes.networkRestriction?.(charter.personality).catch(() => undefined);
+  if (workspaceNetworkOf(charter) === 'open' && why !== undefined) {
+    const t = NETWORK_RESTRICTION_TEXT[why];
+    return [
+      {
+        id: 'workspace_network',
+        status: 'warn',
+        code: 'workspace_network',
+        message: `The box has no network because ${t.who} (\`${t.key}\`) restricts it; package installs fail.`,
+        fix: `to let the box reach the internet, lift the restriction in \`${t.key}\`; a change takes effect when the box next starts (a running box keeps its network until it stops)`,
+      },
+    ];
+  }
   if (workspaceNetworkOf(charter) === 'none') {
     return [
       {
@@ -304,7 +326,7 @@ function workspaceNetworkChecks(charter: MissionCharter, input: PreflightInput):
         code: 'workspace_network',
         message:
           'the box has no network: package installs (npm, pip) and downloads fail, so a mission that needs packages cannot build',
-        fix: 'if the mission needs packages, set workspace.network: open in the charter (or remove the line, open is the default); only the owner can loosen it',
+        fix: 'if the mission needs packages, set workspace.network: open in the charter (or remove the line, open is the default); only the owner can loosen it, and a change takes effect when the box next starts (a running box keeps its network until it stops)',
       },
     ];
   }
@@ -357,7 +379,7 @@ export async function setupChecks(
 ): Promise<PreflightCheck[]> {
   const out = await charterChecks(charter, input);
   out.push(...(await workspaceFolderChecks(charter, input)));
-  out.push(...workspaceNetworkChecks(charter, input));
+  out.push(...(await workspaceNetworkChecks(charter, input)));
   if (charter.level >= 1) out.push(await thinkPortsCheck(input));
   if (charter.level >= 1) {
     const probe = input.probes.setupSettings;

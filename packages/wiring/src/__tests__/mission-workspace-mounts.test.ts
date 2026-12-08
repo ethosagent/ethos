@@ -44,6 +44,7 @@ const bound = () => {
       return folder === undefined ? undefined : { folder };
     },
     workspaceNetworkOf: async () => undefined,
+    networkRestrictionOf: async () => undefined,
   });
   return m;
 };
