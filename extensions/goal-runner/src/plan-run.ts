@@ -49,6 +49,8 @@ export async function drainPlanStream(
   controller: AbortController,
   sessionKey: string,
   prompt: string,
+  /** Spend of the earlier tries of this plan phase, so the budget cap sees the running total. */
+  priorUsd = 0,
 ): Promise<PlanStreamResult> {
   let planText = '';
   let accumulated = '';
@@ -66,7 +68,8 @@ export async function drainPlanStream(
     ...(goal.personalityId ? { personalityId: goal.personalityId } : {}),
     ...(goal.userId ? { userId: goal.userId } : {}),
   })) {
-    if (planError !== undefined) continue;
+    // After an error only `usage` is still read: a failed try's spend counts toward the cap.
+    if (planError !== undefined && event.type !== 'usage') continue;
     switch (event.type) {
       case 'text_delta':
         accumulated += event.text;
@@ -78,7 +81,7 @@ export async function drainPlanStream(
           outputTokens: event.outputTokens,
           estimatedCostUsd: event.estimatedCostUsd,
         });
-        if (deps.ws.overBudget(goal, costUsd)) {
+        if (deps.ws.overBudget(goal, priorUsd + costUsd)) {
           controller.abort();
         }
         break;
@@ -120,7 +123,7 @@ export async function drainPlanStreamWithRetry(
   let text = '';
   let message = prompt;
   for (let retries = 0; ; retries++) {
-    const r = await drainPlanStream(deps, goal, controller, sessionKey, message);
+    const r = await drainPlanStream(deps, goal, controller, sessionKey, message, spentUsd);
     spentUsd += r.costUsd;
     deps.onSpend(spentUsd);
     text += r.accumulated;

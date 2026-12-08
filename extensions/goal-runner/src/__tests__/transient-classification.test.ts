@@ -45,6 +45,18 @@ describe('isTransientError: Responses API mid-stream failures', () => {
     ).toBe(true);
   });
 
+  it.each(['context_overflow', 'invalid_request', 'tool_error', ''])(
+    'a stream-error message under code %j is not retried through the stream path',
+    (code) => {
+      expect(isTransientError('Codex Responses API stream error: no detail', code)).toBe(false);
+      expect(isTransientError('stream ended without response.completed', code)).toBe(false);
+    },
+  );
+
+  it('a non-llm_error code still falls through to the existing regex logic', () => {
+    expect(isTransientError('slow down', 'rate_limit')).toBe(true);
+  });
+
   it('keeps existing rate-limit behaviour and never retries aborts', () => {
     expect(
       isTransientError('Codex Responses API stream error (rate_limit_exceeded): slow', 'llm_error'),

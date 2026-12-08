@@ -74,7 +74,9 @@ const SERVER_SIDE_CODES = new Set(['server_error', 'internal_error', 'internal',
  * Transient iff the stream failure carries no vendor code (`stream error: no detail`), a code in
  * `SERVER_SIDE_CODES`, or a code `TRANSIENT_ERROR_RE` already treats as transient (rate limits).
  * Any other code (invalid_request_error, context_length_exceeded, insufficient_quota, ...) is not,
- * whatever its detail text says. Pinned by `__tests__/transient-classification.test.ts`.
+ * whatever its detail text says. Applied only when the event's `code` is `llm_error` (checked in
+ * `isTransientError`); any other code falls through to the regex logic. Pinned by
+ * `__tests__/transient-classification.test.ts`.
  */
 function streamFailureTransient(error: string): boolean | undefined {
   // A stream cut off before `response.completed` (transport.ts) carries no vendor code.
@@ -89,8 +91,12 @@ function streamFailureTransient(error: string): boolean | undefined {
 export function isTransientError(error: string, code: string): boolean {
   // Aborts are deliberate; watcher terminations are safety decisions. Never retry.
   if (code === 'aborted' || code.startsWith('watcher_')) return false;
-  const stream = streamFailureTransient(error);
-  if (stream !== undefined) return stream;
+  // Only an `llm_error` carries a provider stream failure; the same words under another code
+  // (context_overflow, ...) are not the provider's transient fault.
+  if (code === 'llm_error') {
+    const stream = streamFailureTransient(error);
+    if (stream !== undefined) return stream;
+  }
   return TRANSIENT_ERROR_RE.test(code) || TRANSIENT_ERROR_RE.test(error);
 }
 

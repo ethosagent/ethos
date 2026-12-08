@@ -871,7 +871,7 @@ export class GoalRunner {
             : {}),
           ...(goal.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
         })) {
-          if (transientRetryError || fatalError !== undefined) continue;
+          if ((transientRetryError || fatalError !== undefined) && event.type !== 'usage') continue;
           // Coalesce text deltas into turn-grained checkpoints — never per-delta.
           if (event.type !== 'text_delta') flushText();
 
