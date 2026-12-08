@@ -18,6 +18,8 @@ const facts = (over: Partial<MissionReportFacts> = {}): MissionReportFacts => ({
   next: [],
   plannedBuilds: [],
   suggestions: [],
+  eventCount: 0,
+  lastEventId: '',
   ...over,
 });
 

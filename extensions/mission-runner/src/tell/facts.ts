@@ -37,6 +37,13 @@ export interface MissionReportFacts {
   plannedBuilds: string[];
   /** New `suggestion` events (brief options), one per option key. Counts as a fact. */
   suggestions: string[];
+  /**
+   * How many events the window held and the id of its last one. Never rendered or counted as news:
+   * they only enter `missionFactsKey`, so two windows that read alike but hold different events are
+   * not taken for a repeat.
+   */
+  eventCount: number;
+  lastEventId: string;
 }
 
 /**
@@ -59,6 +66,8 @@ const FactsSchema = z.object({
   next: z.array(z.string()),
   plannedBuilds: z.array(z.string()).default([]),
   suggestions: z.array(z.string()).default([]),
+  eventCount: z.number().default(0),
+  lastEventId: z.string().default(''),
 });
 
 /** Reads a stored `facts_json`; `null` when it is not valid facts (a retry then fails the row). */
@@ -90,7 +99,8 @@ export function missionReportIsEmpty(facts: MissionReportFacts): boolean {
 
 /**
  * A hash of what a report says: the facts with the period stripped, so two windows with the same
- * news compare equal. `MissionReporter.#open` uses it under `on_change` to skip a repeat
+ * news compare equal, but not two windows with the same words and different events (the window's
+ * event count and last event id are in the hash, so a genuine repeat is reported). `MissionReporter.#open` uses it under `on_change` to skip a repeat
  * (`mission-report-on-change.test.ts`).
  */
 export function missionFactsKey(facts: MissionReportFacts): string {
@@ -259,5 +269,7 @@ export function collectMissionFacts(
       const key = payloadOf(e).key;
       return typeof key === 'string' ? key : e.id;
     }),
+    eventCount: events.length,
+    lastEventId: events.at(-1)?.id ?? '',
   };
 }

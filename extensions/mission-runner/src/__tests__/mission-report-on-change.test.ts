@@ -26,7 +26,7 @@ describe('Tell: cadence.report on_change (D19)', () => {
     expect(s.reports()).toHaveLength(2);
   });
 
-  it('a report whose facts equal the last sent one is stored skipped_empty and not sent', async () => {
+  it('the same line shipped again in a later period is a new event and is reported (review 3, L5)', async () => {
     const s = await reporterSetup({ cadence: { report: 'on_change' } });
     s.at(0, '01:00');
     await s.reporter.maybeReport(s.row(), s.charter);
@@ -35,17 +35,14 @@ describe('Tell: cadence.report on_change (D19)', () => {
     s.at(0, '03:00');
     await s.reporter.maybeReport(s.row(), s.charter);
     expect(s.sent).toHaveLength(2);
-    // The same line again in a later period: the report would read the same, so it is not sent.
+    // The same words again, but a second event: a genuine repeat, so it is not suppressed.
     s.at(0, '03:30');
     s.shipped('Opened PR 1');
     s.at(0, '04:00');
     await s.reporter.maybeReport(s.row(), s.charter);
-    expect(s.turns).toHaveLength(2);
-    expect(s.sent).toHaveLength(2);
-    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'sent', 'skipped_empty']);
-    // New facts report again.
-    s.at(0, '04:30');
-    s.shipped('Opened PR 2');
+    expect(s.sent).toHaveLength(3);
+    expect(s.reports().map((r) => r.state)).toEqual(['sent', 'sent', 'sent']);
+    // Nothing new: stored skipped_empty and not sent.
     s.at(0, '05:00');
     await s.reporter.maybeReport(s.row(), s.charter);
     expect(s.sent).toHaveLength(3);
