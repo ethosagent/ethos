@@ -29,17 +29,28 @@ export interface ThinkTurnInput {
   text: string;
 }
 
-/** A model answer is parsed from the first JSON code block of the turn's text; anything else is `undefined`. */
-const JSON_BLOCK = /```(?:json)?[ \t]*\r?\n([\s\S]*?)```/;
+/** Any fenced block, whatever its info string (a model may tag its JSON `typescript` or nothing). */
+const FENCED_BLOCK = /```[^\n]*\r?\n([\s\S]*?)```/g;
 
-export function firstJsonBlock(text: string): unknown {
-  const m = JSON_BLOCK.exec(text);
-  if (m?.[1] === undefined) return undefined;
+function tryParse(s: string): unknown {
   try {
-    return JSON.parse(m[1]);
+    return JSON.parse(s);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A model answer is the parsed value of the FIRST fenced block (any language tag, or none) whose body
+ * parses as JSON; failing that, the whole trimmed text as JSON; anything else is `undefined`. The
+ * value is still validated by the caller's zod schema (`mission-think-turn.test.ts`, "firstJsonBlock").
+ */
+export function firstJsonBlock(text: string): unknown {
+  for (const m of text.matchAll(FENCED_BLOCK)) {
+    const v = tryParse(m[1] ?? '');
+    if (v !== undefined) return v;
+  }
+  return tryParse(text.trim());
 }
 
 /**

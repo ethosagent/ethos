@@ -124,8 +124,8 @@ describe('createMissionThinkTurn', () => {
     expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5']);
   });
 
-  it('garbage is unknown, not a throw: no code block, bad JSON, a bare object', async () => {
-    for (const text of ['no block here', '```json\n{nope\n```', '{"items":[]}']) {
+  it('garbage is unknown, not a throw: no code block, bad JSON', async () => {
+    for (const text of ['no block here', '```json\n{nope\n```', '```ts\nconst a = 1;\n```']) {
       const r = rig([
         { type: 'text_delta', text },
         { type: 'done', text, turnCount: 1 },
@@ -226,5 +226,26 @@ describe('firstJsonBlock', () => {
   it('takes the first fenced block only', () => {
     expect(firstJsonBlock('a\n```json\n{"a":1}\n```\nb\n```json\n{"a":2}\n```')).toEqual({ a: 1 });
     expect(firstJsonBlock('```\n[1,2]\n```')).toEqual([1, 2]);
+  });
+
+  it('reads a block fenced with another language tag (seen live: typescript)', () => {
+    expect(firstJsonBlock('Plan:\n```typescript\n{"items":[1]}\n```')).toEqual({ items: [1] });
+  });
+
+  it('reads an untagged fence', () => {
+    expect(firstJsonBlock('```\n{"a":1}\n```')).toEqual({ a: 1 });
+  });
+
+  it('reads bare JSON when no fenced block parses', () => {
+    expect(firstJsonBlock('  {"items":[]}\n')).toEqual({ items: [] });
+  });
+
+  it('skips a first block that is not JSON and takes the next that parses', () => {
+    expect(firstJsonBlock('```bash\nls -la\n```\n```json\n{"a":2}\n```')).toEqual({ a: 2 });
+  });
+
+  it('is undefined for garbage', () => {
+    expect(firstJsonBlock('no json here')).toBeUndefined();
+    expect(firstJsonBlock('```ts\nconst a = 1;\n```')).toBeUndefined();
   });
 });
