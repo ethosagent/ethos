@@ -68,7 +68,11 @@ export function specOf(over: Partial<SandboxSpec> = {}): SandboxSpec {
 
 export function providerWith(
   handler?: Handler,
-  extra: { requireDigest?: boolean; workspaceMount?: DockerBoxDeps['workspaceMount'] } = {},
+  extra: {
+    requireDigest?: boolean;
+    workspaceMount?: DockerBoxDeps['workspaceMount'];
+    ownerOpenNetwork?: DockerBoxDeps['ownerOpenNetwork'];
+  } = {},
 ): ReturnType<typeof fakeDocker> & { provider: ReturnType<typeof createDockerBoxProvider> } {
   const d = fakeDocker(handler);
   const provider = createDockerBoxProvider(

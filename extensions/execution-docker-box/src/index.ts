@@ -12,8 +12,9 @@
 //   /workspace/repo, the box's git dir stays outside it), no docker socket, no `--privileged`, no
 //   `--cap-add`: "never mounts anything" (no folder) and "workspace folder mount" (one folder).
 // - `--cap-drop ALL` and `no-new-privileges`, memory, swap, cpu and pids limits: the cases of that name.
-// - Egress block is `--network none`, open is the bridge; allow-lists and deny entries are refused:
-//   "maps egress block to network none ...", "refuses egress ...".
+// - Egress block is `--network none`; the bridge only for the owner opt-in plan (`ownerOpenEgress`, set when
+//   `ownerOpenNetwork` answers true: G-MSN-WSNET, `__tests__/workspace-network.test.ts`). Every other open
+//   plan, allow-lists and deny entries are refused: "maps egress block to network none ...", "refuses egress ...".
 // - Every argv is an array with no shell; a caller string is one argv word: "passes cwd, per-call
 //   env and stdin ...", "writeFile ... never in the script"; refusals in `__tests__/abuse.test.ts`.
 // - Only containers labelled `ethos.sandbox=managed` are exec'd in, listed, stopped or removed:
@@ -32,6 +33,7 @@ import {
   ensureWorkspaceRoot,
   explicitTemplate,
   matchesTags,
+  ownerOpenEgress,
   SANDBOX_WORKSPACE_ROOT,
 } from '@ethosagent/execution-sandbox';
 import type {
@@ -115,6 +117,14 @@ export interface DockerBoxDeps {
     spec: SandboxSpec,
     o?: { claim: boolean },
   ) => Promise<{ hostPath: string } | undefined> | { hostPath: string } | undefined;
+  /**
+   * G-MSN-WSNET: whether the owner opted this box into the default network, asked for each `create`. Wiring
+   * answers `true` only for a mission goal box whose charter does not say `workspace.network: none`. `true`
+   * replaces the spec's plan with `ownerOpenEgress()` (the bridge; the metadata floor is NOT enforced). A throw
+   * refuses the create before any docker process. A restore does not re-ask: a box keeps the network it was
+   * created with until it is recreated.
+   */
+  ownerOpenNetwork?: (spec: SandboxSpec) => Promise<boolean> | boolean;
 }
 
 export { BOX_GIT_DIR, BOX_REPO_DIR } from './args';
@@ -268,10 +278,20 @@ export function createDockerBoxProvider(
           `workspace folder refused: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+      let boxSpec = spec;
+      try {
+        if (await deps.ownerOpenNetwork?.(spec)) boxSpec = { ...spec, egress: ownerOpenEgress() };
+      } catch (err) {
+        throw new SandboxProviderError(
+          'unknown',
+          false,
+          `workspace network refused: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       const args = runArgs({
         name,
         image,
-        spec,
+        spec: boxSpec,
         requireDigest,
         ...(mount ? { mountSource: mount.hostPath } : {}),
       });

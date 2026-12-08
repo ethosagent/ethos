@@ -2,6 +2,7 @@
 // so these run without a daemon (the live check is provider.docker.test.ts).
 import type { SandboxHandle } from '@ethosagent/types';
 import { SandboxProviderError } from '@ethosagent/types';
+import { ownerOpenEgress } from '@ethosagent/execution-sandbox';
 import { describe, expect, it } from 'vitest';
 import { DOCKER_BOX_CAPABILITIES, DockerRunError } from '../index';
 import { drain, fail, NAME, ok, providerWith, specOf } from './helpers';
@@ -114,15 +115,23 @@ describe('create', () => {
     expect(a[a.indexOf('--pids-limit') + 1]).toBe('512');
   });
 
-  it('maps egress block to network none and open to the default bridge', async () => {
+  it('maps egress block to network none and the owner open plan to the default bridge', async () => {
     const block = providerWith();
     await block.provider.create(specOf({ egress: { mode: 'block', honoured: true } }));
     const b = block.calls[0]?.args ?? [];
     expect(b[b.indexOf('--network') + 1]).toBe('none');
     const open = providerWith();
-    await open.provider.create(specOf({ egress: { mode: 'open', honoured: true } }));
+    await open.provider.create(specOf({ egress: ownerOpenEgress() }));
     const o = open.calls[0]?.args ?? [];
     expect(o[o.indexOf('--network') + 1]).toBe('bridge');
+  });
+
+  it('refuses an open plan that is not the owner opt-in (docker cannot deny the metadata floor)', async () => {
+    const { provider, calls } = providerWith();
+    await expect(
+      provider.create(specOf({ egress: { mode: 'open', honoured: true } })),
+    ).rejects.toMatchObject({ code: 'unsupported' });
+    expect(calls).toEqual([]);
   });
 
   it.each(['allowHosts', 'allowCidrs'] as const)(

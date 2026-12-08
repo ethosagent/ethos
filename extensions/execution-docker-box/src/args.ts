@@ -3,7 +3,7 @@
 // always its own argv word (or, for the file write, a positional parameter of a fixed script).
 // Pinned by `__tests__/provider.test.ts` (exact argv) and `__tests__/abuse.test.ts` (refusals).
 
-import { SANDBOX_WORKSPACE_ROOT } from '@ethosagent/execution-sandbox';
+import { isOwnerOpenEgress, SANDBOX_WORKSPACE_ROOT } from '@ethosagent/execution-sandbox';
 import type { EgressPlan, SandboxSpec } from '@ethosagent/types';
 import { SandboxProviderError } from '@ethosagent/types';
 
@@ -115,10 +115,14 @@ export function envWords(env: Readonly<Record<string, string>>): string[] {
   return words;
 }
 
-/** `none` for block, the default bridge for open; a plan this provider cannot enforce is refused, never widened. */
+/**
+ * `none` for block; the default bridge ONLY for the owner opt-in plan (`ownerOpenEgress`, G-MSN-WSNET). Any
+ * other plan this provider cannot enforce, an open one included (it cannot deny the metadata floor), is
+ * refused, never widened. Pinned by `__tests__/workspace-network.test.ts` and `provider.test.ts`.
+ */
 export function networkFor(egress: EgressPlan): 'none' | 'bridge' {
   if (egress.mode === 'block') return 'none';
-  if (egress.mode === 'open' && (egress.deny ?? []).length === 0) return 'bridge';
+  if (isOwnerOpenEgress(egress)) return 'bridge';
   throw new SandboxProviderError(
     'unsupported',
     false,
