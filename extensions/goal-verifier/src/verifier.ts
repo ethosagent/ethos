@@ -46,8 +46,8 @@
 //       or over-cap `docker cp`, our own result, P26) stays unverifiable, workspace or no cause fails; pinned by "P25 ...",
 //       "I-C ..." and "R3-1 exit %s with a null report ...".
 //   - worker-added or changed test infrastructure parks the attempt WHEN THE LOCK STAGES A FILE ... `detectTestInfraChanges` ->
-//       flag `test_infra_changed` (`lock.payload.lockedFiles.length > 0`, or a `non-canonical path:` reason) ->
-//       `buildVerdict` review (`TAMPER_FLAGS`); .git paths do not trip it. With no locked file it is the informational
+//       flag `test_infra_changed` (a locked file that is not a plain doc, `isPlainDoc`, or a `non-canonical path:` reason) ->
+//       `buildVerdict` review (`TAMPER_FLAGS`); .git paths do not trip it. With no locked file (or only docs) it is the informational
 //       flag `infra_changed`, which is not in `TAMPER_FLAGS` and never parks the attempt. Pinned by "R6 conftest added...",
 //       "R6 locked test edited parks for review", "git noise is not test_infra_changed" and verifier-infra-changed.test.ts.
 //   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
@@ -210,6 +210,10 @@ export { MAX_JUDGE_EVIDENCE_CHARS } from './rubric-judge';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 type Cause = 'workspace' | 'limit' | 'infra';
+
+/** A plain doc (`*.md`, `*.txt`, README*, LICENSE*) anchors nothing: test infrastructure cannot forge it. */
+const PLAIN_DOC_RE = /(^|\/)(README|LICENSE)[^/]*$|\.(md|txt)$/i;
+const isPlainDoc = (path: string): boolean => PLAIN_DOC_RE.test(path);
 
 function causeOf(err: unknown): Cause {
   return err instanceof SandboxInspectionError ? err.setupCause : 'infra';
@@ -478,9 +482,11 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
             );
           }
           if (infra.length > 0) {
-            // Tamper only when the lock stages a file: with none, there is no locked output a patched runner could forge
-            // against a reviewer's expectation. A non-canonical path stays tamper (it hides what changed).
-            const anchored = ctx.lock.payload.lockedFiles.length > 0;
+            // Tamper only when the lock stages a non-doc file: with none, there is no locked output a patched runner
+            // could forge against a reviewer's expectation, and a locked README or LICENSE cannot be forged through
+            // test infrastructure. A non-canonical path stays tamper (it hides what changed).
+            // Enforcer: isPlainDoc below; pinned by verifier-infra-changed.test.ts (README.md lock is infra_changed).
+            const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));
             const tamper = anchored || infra.some((r) => r.startsWith('non-canonical path:'));
             flags.push(tamper ? 'test_infra_changed' : 'infra_changed');
           }

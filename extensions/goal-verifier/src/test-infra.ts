@@ -177,7 +177,7 @@ export function globMatches(glob: string, path: string): boolean {
  * Pinned by test-infra.test.ts "P27 ..." and verifier-package-json.test.ts "E4", "P27 ...".
  *
  * Consequence (P27): a goal whose worker adds or bumps a dependency fails `test_infra_changed` when the
- * lock stages at least one locked file (`verifyLocked`, verifier.ts: `lock.payload.lockedFiles.length`).
+ * lock stages at least one non-doc locked file (`verifyLocked`, verifier.ts: `isPlainDoc`).
  * With no locked file the verifier flags `infra_changed` instead, which is not a tamper flag; a
  * `non-canonical path:` reason stays tamper either way. This function reports reasons only.
  *

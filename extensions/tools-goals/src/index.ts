@@ -102,8 +102,9 @@ const CHECKS_DESC =
   "(test | command | http | sql | file) and the kind's fields, e.g. " +
   '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
   '{ id, kind: "command", description, run, stdout: { op: "contains", value } }. ' +
-  'lockFiles lists only files that already exist and that the goal must not change (existing tests or fixtures); ' +
-  'never lock a file the goal will create, such as a lockfile in a new project.';
+  'lockFiles lists only existing test files or fixtures that a check runs and the goal must not change; ' +
+  'never lock README or docs just to satisfy validation, and never lock a file the goal will create, such as a ' +
+  'lockfile in a new project; a test check may lock nothing when its tests are written by this goal.';
 const RUBRIC_DESC =
   'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
   '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.';
@@ -483,7 +484,8 @@ const NO_JUDGE_NOTE =
 /**
  * A lock is built from files read out of the workspace when the checks are approved, so a `lockFiles` path the
  * goal will create (a lockfile in a new project) can never be locked. Removes each path that is not in `present`
- * from its test or command check; one note per path. Pure.
+ * from its test or command check; one note per path. Pure. A test check may be left with none: spec.ts readTest
+ * accepts an absent or empty `lockFiles` (pinned by propose-checks-lockfiles.test.ts).
  */
 function dropMissingLockFiles(
   spec: VerifierSpec,

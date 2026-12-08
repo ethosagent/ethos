@@ -74,6 +74,52 @@ describe('infra_changed vs test_infra_changed', () => {
     expect(r.decision).toBe('converged');
   });
 
+  const addDependency = () => {
+    sandbox.manifests = [
+      {
+        sha256: 'm1',
+        gitHead: null,
+        listing: serializeListing([
+          { path: 'package.json', type: 'f', mode: '644', size: '1', digest: 'd' },
+        ]),
+      },
+    ];
+    fake().files.set('package.json', pkg());
+  };
+  const bump = () => {
+    fake().files.set('package.json', pkg({ dependencies: { left: '2.0.0' } }));
+    sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
+  };
+
+  it('a lock that stages only README.md plus a dependency add is infra_changed, not tamper', async () => {
+    addDependency();
+    const goal = await baselined(spec([STRONG]), { lockedPaths: ['README.md'] });
+    bump();
+    const r = await verifyOnce(goal);
+    expect(r.flags).toContain('infra_changed');
+    expect(r.flags ?? []).not.toContain('test_infra_changed');
+    expect(r.decision).toBe('converged');
+  });
+
+  it('adversarial: a locked test file plus a package.json change stays test_infra_changed', async () => {
+    addDependency();
+    const goal = await baselined(spec([STRONG]), { lockedPaths: ['tests/a.test.ts'] });
+    bump();
+    const r = await verifyOnce(goal);
+    expect(r.flags).toContain('test_infra_changed');
+    expect(r.decision).toBe('review');
+  });
+
+  it('a test check with no lockFiles plus a dependency add is infra_changed', async () => {
+    addDependency();
+    sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
+    const goal = await baselined(spec([{ ...TEST, lockFiles: [] }]), { lockedPaths: [] });
+    bump();
+    const r = await verifyOnce(goal);
+    expect(r.flags).toContain('infra_changed');
+    expect(r.flags ?? []).not.toContain('test_infra_changed');
+  });
+
   it('adversarial: a test check plus a new conftest.py is test_infra_changed', async () => {
     sandbox.results.set('t1', runResult({ junit: JUNIT_OK }));
     sandbox.diffResult = { text: '', changedPaths: ['tests/conftest.py'], truncated: false };

@@ -261,11 +261,8 @@ function readTest(v: Obj, path: string, c: Collector, id: string): TestCheck {
   const run = readRun(v, path, c);
   const lockFiles =
     v.lockFiles === undefined ? [] : readPathList(v.lockFiles, `${path}.lockFiles`, c);
-  if (lockFiles.length === 0 && v.lockFiles !== undefined && Array.isArray(v.lockFiles)) {
-    c.add(`${path}.lockFiles`, 'must list at least one file');
-  } else if (v.lockFiles === undefined) {
-    c.add(`${path}.lockFiles`, 'is required and must list at least one file');
-  }
+  // lockFiles is optional: a test check that locks nothing runs tests the goal writes, the same trust as a
+  // `command` check running `npm test`. Pinned by spec.test.ts rows "test check with no lockFiles is valid".
   const report = v.report;
   if (report !== 'junit' && report !== 'exit_code')
     c.add(`${path}.report`, 'must be "junit" or "exit_code"');

@@ -91,7 +91,13 @@ export const rows: Array<[string, unknown, string | null]> = [
   ],
   ['lockFiles dotdot', spec([testCheck({ lockFiles: ['a/../../b'] })]), 'checks[0].lockFiles[0]'],
   ['lockFiles glob', spec([testCheck({ lockFiles: ['src/*.test.ts'] })]), 'checks[0].lockFiles[0]'],
-  ['test check needs lockFiles', spec([testCheck({ lockFiles: [] })]), 'checks[0].lockFiles'],
+  ['test check with an empty lockFiles is valid', spec([testCheck({ lockFiles: [] })]), null],
+  ['test check with no lockFiles is valid', spec([testCheck({ lockFiles: undefined })]), null],
+  [
+    'test check with a non-array lockFiles is invalid',
+    spec([testCheck({ lockFiles: 'a.test.ts' })]),
+    'checks[0].lockFiles',
+  ],
   [
     'env plain value',
     spec([{ id: 'c', description: 'd', kind: 'command', run: 'x', env: { DSN: 'plain' } }]),

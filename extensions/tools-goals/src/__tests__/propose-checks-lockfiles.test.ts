@@ -97,15 +97,16 @@ describe('goal_propose_checks lockFiles', () => {
     expect(drafts[0]?.spec.checks[0]).not.toHaveProperty('lockFiles', ['fixtures/new.json']);
   });
 
-  it('a test check whose every lockFile is missing is refused, naming the file and the rule', async () => {
+  it('a test check whose every lockFile is missing is kept with no lockFiles', async () => {
     const { tool, drafts } = setup(existing());
     const res = await tool.execute({ checks: [testCheck(['package-lock.json'])] }, ctx);
-    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
-    if (!res.ok) {
-      expect(res.error).toContain('package-lock.json');
-      expect(res.error).toContain('only files that exist now can be locked');
-    }
-    expect(drafts).toHaveLength(0);
+    expect(res.ok).toBe(true);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({
+      id: 'e2e-suite',
+      kind: 'test',
+      lockFiles: [],
+    });
   });
 
   it('leaves lockFiles unchanged when the workspace cannot be read (null or a throw)', async () => {
