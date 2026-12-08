@@ -21,10 +21,19 @@ import {
 import type { GoalVerifierPort } from './verifier-port';
 import type { GoalWorkspaceHooks } from './workspace-port';
 
+/**
+ * The cost to write onto a goal that ends `failed`, only when something was spent. `onGoalEnded`
+ * settles a mission goal's budget hold with `goal.costUsd`, and a null cost settles the WHOLE hold
+ * (mission-runner `createOnGoalEnded`). Pinned by `__tests__/planning.test.ts` (c2, c3, c4).
+ */
+export const spent = (costUsd: number): { costUsd?: number } => (costUsd > 0 ? { costUsd } : {});
+
 export interface PlanStreamResult {
   planText: string;
   accumulated: string;
   planError: string | undefined;
+  /** The sum of the turn's `usage` events. */
+  costUsd: number;
 }
 
 export async function drainPlanStream(
@@ -83,7 +92,7 @@ export async function drainPlanStream(
         break;
     }
   }
-  return { planText, accumulated, planError };
+  return { planText, accumulated, planError, costUsd };
 }
 
 /** What `runPlanningPhase` uses of the runner: its stores and ports, and its bound status/lease closures. */
@@ -140,8 +149,10 @@ export async function runPlanningPhase<C extends AbortController>(
     });
   }
 
+  // What the planning turn spent is written onto the failed goal (`spent`).
+  let planCostUsd = 0;
   const finalizeFailed = (errorText: string): false => {
-    if (d.setStatus(controller, goal.id, 'failed', { errorText })) {
+    if (d.setStatus(controller, goal.id, 'failed', { errorText, ...spent(planCostUsd) })) {
       d.notify.fireGoalFailed(goal, errorText, '');
     }
     cleanupInjector?.();
@@ -154,7 +165,12 @@ export async function runPlanningPhase<C extends AbortController>(
   let planError: string | undefined;
 
   try {
-    ({ planText, accumulated, planError } = await drainPlanStream(
+    ({
+      planText,
+      accumulated,
+      planError,
+      costUsd: planCostUsd,
+    } = await drainPlanStream(
       { store: d.store, ws: d.ws, runPlan },
       goal,
       controller,

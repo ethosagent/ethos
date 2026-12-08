@@ -31,7 +31,7 @@ import {
 } from './draft-checks';
 import { GoalHookEmitter } from './goal-hooks';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
-import { runPlanningPhase } from './plan-run';
+import { runPlanningPhase, spent } from './plan-run';
 import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
 import {
   classifyFailure,
@@ -992,6 +992,7 @@ export class GoalRunner {
           const written = this.setStatus(controller, goal.id, 'failed', {
             errorText: fatalError,
             outputPartial: accumulated || output,
+            ...spent(costUsd),
           });
           if (written) this.notify.fireGoalFailed(goal, fatalError, accumulated || output);
           cleanupInjector?.();
@@ -1050,11 +1051,9 @@ export class GoalRunner {
           }
           // Recovery exhausted → terminal failure (owner decision: fail, don't ask).
           const errorText = recoveryExhaustedText(stopCause, recoveryCount);
-          const partial = accumulated || output;
-          if (
-            this.setStatus(controller, goal.id, 'failed', { errorText, outputPartial: partial })
-          ) {
-            this.notify.fireGoalFailed(goal, errorText, partial);
+          const failed = { errorText, outputPartial: accumulated || output, ...spent(costUsd) };
+          if (this.setStatus(controller, goal.id, 'failed', failed)) {
+            this.notify.fireGoalFailed(goal, errorText, failed.outputPartial);
           }
           cleanupInjector?.();
           this.release(goal.id, controller);
@@ -1088,6 +1087,7 @@ export class GoalRunner {
       const written = this.setStatus(controller, goal.id, 'failed', {
         errorText: msg,
         outputPartial: accumulated || output,
+        ...spent(costUsd),
       });
       if (written) this.notify.fireGoalFailed(goal, msg, accumulated || output);
       cleanupInjector?.();

@@ -118,6 +118,13 @@ describe('the goal end settles its hold', () => {
     expect(h.store.listBacklog('m1')[0]?.state).toBe('done');
   });
 
+  it('a failed goal settles at what it spent, not the whole hold (live: $1 hold, $0.021 spent)', async () => {
+    const { h } = hostWith(1);
+    const goalId = (await run(h)).goals[0]?.goalId ?? '';
+    ended(h)({ id: goalId, origin: 'mission:m1', costUsd: 0.021 }, 'failed', null);
+    expect(holds(h)).toMatchObject([{ state: 'spent', spentUsd: 0.021 }]);
+  });
+
   it('settles the whole hold when the cost is unknown, and never twice', async () => {
     const { h } = hostWith(1);
     const goalId = (await run(h)).goals[0]?.goalId ?? '';
