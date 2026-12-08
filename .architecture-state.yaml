@@ -307,7 +307,7 @@ register_anchors:
 
   G-MSN-GITREPO:
     - { path: extensions/tools-missions/src/git.ts, line: 243, contains: "await deps.bundleOf(" }
-    - { path: packages/wiring/src/mission-git-transfer.ts, line: 83, contains: "export function createBundleTransfer" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 99, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
     - { path: packages/wiring/src/mission-host-git.ts, line: 212, contains: "export function createHostGitExec" }
@@ -324,8 +324,8 @@ register_anchors:
 
   G-MSN-VERIFY:
     - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 160, contains: "export function withMissionWorkspace" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 36, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 198, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 68, contains: "export function defaultVerificationOf" }
     - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
@@ -335,7 +335,7 @@ register_anchors:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
     - { path: extensions/mission-runner/src/think/version-plan.ts, line: 62, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
-    - { path: extensions/mission-runner/src/act/land.ts, line: 51, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 54, contains: "export class MissionLander" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 47, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
