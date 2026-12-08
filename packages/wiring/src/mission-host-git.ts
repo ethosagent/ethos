@@ -20,9 +20,10 @@ import { type DockerSpawn, inBox, MISSION_REPO_DIR, runHostProcess } from './mis
  * - "Only the allow-listed subcommands run, on the granted remote or the staging repo": `allowed`,
  *   `remoteAllowed`, `stagingAllowed`; "refuses everything else without spawning". No `config`,
  *   `gc`, `hook`, `-c core.*`, `notes add`; the only `-c` is `transfer.fsckObjects=true` on a fetch.
- * - "The verify checkout is exactly three commands": under `<verifyRoot>/<mission>/<goal>` (G-MSN-VERIFY),
- *   `--git-dir <dir>/.git` with `init`, `fetch <staging> refs/incoming/<branch>` or
- *   `--work-tree <dir> checkout -q -f --detach <sha>` (`verifyAllowed`); no `-c`, no other source.
+ * - "The verify checkout is exactly four commands": under `<verifyRoot>/<mission>/<goal>` (G-MSN-VERIFY),
+ *   `--git-dir <dir>/.git` with `init`, `fetch <staging> refs/incoming/<branch>`,
+ *   `--work-tree <dir> checkout -q -f --detach <sha>` or `read-tree <40-hex sha>` (no -u, no -m, no
+ *   other flag) (`verifyAllowed`); no `-c`, no other source.
  * - "`where: 'remote'` never reaches the box": `createMissionGitExec`, "sends where:remote to the host".
  * - "The push is create-only": `--force-with-lease=refs/heads/<b>:` (the empty expected value means
  *   "the ref must not exist"); `stagingAllowed` accepts no other push form.
@@ -169,10 +170,12 @@ function stagingAllowed(a: readonly string[], missionDir: string, remote: string
 }
 
 const GOAL_DIR = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const READ_TREE_SHA = /^[0-9a-f]{40}$/;
 
 /**
- * The three commands that materialize one goal's verified commit under `<verifyRoot>/<mission>/<goal>`
- * (`materializeGoalCommit`): init, a fetch of one staging ref, a detached forced checkout of a sha.
+ * The four commands that materialize one goal's verified commit under `<verifyRoot>/<mission>/<goal>`
+ * (`materializeGoalCommit`): init, a fetch of one staging ref, a detached forced checkout of a sha, and
+ * `read-tree <sha>` (the index with zeroed stat data).
  * `gitDir` must be exactly `<verifyRoot>/<mission>/<goal>/.git`; the work tree is that goal dir.
  */
 function verifyAllowed(
@@ -187,6 +190,9 @@ function verifyAllowed(
   const goal = gitDir.slice(prefix.length, -'/.git'.length);
   if (!GOAL_DIR.test(goal) || goal === '..' || goal === '.') return false;
   if (a[0] === 'init') return a.length === 1;
+  // Rewrites the index with zeroed stat data (no -u, no -m, no work-tree): the checkout is then
+  // byte-identical whenever it is made. Exactly this shape, a 40-hex sha.
+  if (a[0] === 'read-tree') return a.length === 2 && READ_TREE_SHA.test(a[1] ?? '');
   if (a[0] === 'fetch') {
     return a.length === 3 && a[1] === staging && branchOf(a[2] ?? '', 'refs/incoming/') !== null;
   }

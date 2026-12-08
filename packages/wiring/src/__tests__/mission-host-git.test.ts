@@ -219,6 +219,31 @@ describe('createHostGitExec verify commands (G-MSN-VERIFY, G-MSN-GITHOST)', () =
     expect(spawned.map((s) => s.args)).toEqual([init, fetch, checkout]);
   });
 
+  it('accepts read-tree <40-hex sha> as the fourth command and nothing shaped like it', async () => {
+    const { host, spawned } = rig();
+    const readTree = ['--git-dir', GD, 'read-tree', SHA];
+    expect(await host('m1', readTree)).toMatchObject({ code: 0 });
+    expect(spawned.map((s) => s.args)).toEqual([readTree]);
+
+    const refused: string[][] = [
+      ['--git-dir', GD, 'read-tree', '-u', SHA],
+      ['--git-dir', GD, 'read-tree', '-m', SHA],
+      ['--git-dir', GD, 'read-tree', '--reset', SHA],
+      ['--git-dir', GD, 'read-tree', SHA, SHA],
+      ['--git-dir', GD, 'read-tree', 'main'],
+      ['--git-dir', GD, 'read-tree', SHA.slice(0, 39)],
+      ['--git-dir', GD, 'read-tree', SHA.toUpperCase()],
+      ['--git-dir', GD, 'read-tree'],
+      ['--git-dir', GD, '--work-tree', D, 'read-tree', SHA],
+      ['--git-dir', GD, '-c', 'core.hooksPath=/tmp/evil', 'read-tree', SHA],
+      ['--git-dir', `${VROOT}/m2/g1/.git`, 'read-tree', SHA],
+    ];
+    for (const argv of refused) {
+      expect(await host('m1', argv), argv.join(' ')).toMatchObject({ code: 126 });
+    }
+    expect(spawned).toHaveLength(1);
+  });
+
   it('refuses another goal dir shape, escapes, -c, other sources and other forms', async () => {
     const { host, spawned } = rig();
     const swap = (argv: string[], from: string, to: string) =>

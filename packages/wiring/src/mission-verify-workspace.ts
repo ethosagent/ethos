@@ -23,8 +23,10 @@ import { type HostGit, isSha } from './mission-host-git';
  *   directory (lstat, never a symlink) owned by this uid with no group/other write bit, else
  *   `materialize_failed` and nothing is removed or created through it (`isPrivateDir`, `chainTo`;
  *   pinned by mission-verify-workspace.test.ts "refuses a symlinked <mission> dir" / "group-writable").
- * - "The host runs three fixed git commands": init, fetch of `refs/incoming/<branch>` from staging,
- *   detached forced checkout of that sha; `verifyAllowed` in mission-host-git.ts refuses any other.
+ * - "The host runs four fixed git commands": init, fetch of `refs/incoming/<branch>` from staging,
+ *   detached forced checkout of that sha, `read-tree <sha>`; `verifyAllowed` in mission-host-git.ts
+ *   refuses any other. The reflog is then removed, so a rebuild of the same sha lists the same bytes
+ *   (pinned by mission-verify-workspace.test.ts "a second apart").
  * Limitations: verify dirs are never garbage-collected (the OS may purge a cache dir, which only costs a
  * re-materialize: every call recreates its dir); a fresh checkout has no `node_modules` (the
  * checks install their own deps); the checkout may hold symlinks that point out of it, which the
@@ -171,6 +173,8 @@ export function createMaterializer(
         ['--git-dir', gitDir, 'init'],
         ['--git-dir', gitDir, 'fetch', d.stagingDirOf(missionId), `refs/incoming/${branch}`],
         ['--git-dir', gitDir, '--work-tree', dir, 'checkout', '-q', '-f', '--detach', sha],
+        // Zeroes the index's stat data (no -u): the same sha lists the same bytes, however long apart.
+        ['--git-dir', gitDir, 'read-tree', sha],
       ];
       for (const argv of steps) {
         const r = await d.host(missionId, argv);
@@ -179,6 +183,8 @@ export function createMaterializer(
           return fail('checkout_failed');
         }
       }
+      // The reflog holds timestamps: the baseline listing includes `.git` and must not differ per rebuild.
+      rmSync(join(gitDir, 'logs'), { recursive: true, force: true });
       return { ok: true, sha, dir };
     } catch {
       if (vetted) rmSync(dir, { recursive: true, force: true });

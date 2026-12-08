@@ -310,10 +310,10 @@ register_anchors:
     - { path: packages/wiring/src/mission-git-transfer.ts, line: 83, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
-    - { path: packages/wiring/src/mission-host-git.ts, line: 206, contains: "export function createHostGitExec" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 76, contains: "function remoteAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 131, contains: "function stagingAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 178, contains: "function verifyAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 212, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 77, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 132, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 181, contains: "function verifyAllowed" }
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
@@ -323,7 +323,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
-    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 125, contains: "export function createMaterializer" }
+    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 134, contains: "export function withMissionWorkspace" }
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 36, contains: "export function defaultVerificationOf" }
     - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }

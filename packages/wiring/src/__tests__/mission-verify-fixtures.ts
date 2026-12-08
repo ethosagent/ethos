@@ -27,7 +27,7 @@ const walk = (root: string): ManifestEntry[] => {
   const out: ManifestEntry[] = [];
   const visit = (dir: string) => {
     for (const name of readdirSync(dir)) {
-      if (name === '.git') continue;
+      // `.git` is listed, as the listing contract requires (extensions/goal-verifier manifest-listing.ts).
       const p = join(dir, name);
       if (statSync(p).isDirectory()) visit(p);
       else {

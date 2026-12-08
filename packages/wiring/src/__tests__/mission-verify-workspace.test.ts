@@ -1,14 +1,16 @@
 // G-MSN-VERIFY: `materializeGoalCommit` puts the exact committed HEAD of a goal's box workspace on the
 // host under <state>/missions/<m>/verify/<goal>, over REAL git (the rig of mission-git-host-e2e.test.ts).
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBundleTransfer } from '../mission-git-transfer';
 import { createMaterializer, verifyDirOf } from '../mission-verify-workspace';
@@ -51,6 +53,28 @@ describe('materializeGoalCommit', () => {
     writeFileSync(join(dir(), 'stray.txt'), 'x');
     expect(await make()({ missionId: 'm1', goalId: 'g1' })).toMatchObject({ ok: true, sha });
     expect(existsSync(join(dir(), 'stray.txt'))).toBe(false);
+  });
+
+  // The baseline listing includes `.git` (manifest-listing.ts), so the same sha must materialize to the
+  // same bytes however long apart: `rmSync(<gitDir>/logs)` and `read-tree <sha>` in `createMaterializer`.
+  it('materializes the same sha to the same .git-inclusive listing, a second apart', async () => {
+    const listing = (): string =>
+      JSON.stringify(
+        readdirSync(dir(), { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e) => {
+            const p = join(e.parentPath, e.name);
+            return [relative(dir(), p), createHash('sha256').update(readFileSync(p)).digest('hex')];
+          })
+          .sort(),
+      );
+    expect(await make()({ missionId: 'm1', goalId: 'g1' })).toMatchObject({ ok: true, sha });
+    const first = listing();
+    expect(first).toContain('.git/index');
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(await make()({ missionId: 'm1', goalId: 'g1' })).toMatchObject({ ok: true, sha });
+    expect(listing()).toBe(first);
+    expect(existsSync(join(dir(), '.git', 'logs'))).toBe(false);
   });
 
   it('refuses a dirty tree (tracked change or untracked file) and leaves no dir', async () => {
