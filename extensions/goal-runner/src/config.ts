@@ -139,6 +139,9 @@ export interface GoalRunnerConfig {
       userId?: string;
       /** `Goal.origin` — see `runAttempt`. */
       origin?: GoalOrigin;
+      /** ADR 0015 (G-MSN-EXEC): as on `runAttempt`; set only by `MissionActBinding.wrapPlan` (wiring),
+       *  so a mission goal's planning turn can look at the repo in the box. The runner never sets it. */
+      containedExec?: true;
     },
   ) => AsyncGenerator<AgentEvent>;
   /** Judge for acceptance checks that carry no `command`. Production wiring

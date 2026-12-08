@@ -77,8 +77,7 @@ import { buildCredentialCheck } from './credential-check';
 import { cwdReachWarning } from './cwd-reach-warning';
 import type { DisposerStack } from './disposer-stack';
 import { composeFirstContact } from './first-contact';
-import { createGoalAttempt } from './goal-attempt';
-import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
+import { createGoalAttempt, createGoalPlan } from './goal-attempt';
 import { composeLoopGoalVerification } from './goal-verification-loop';
 import type {
   CreateAgentLoopOptions,
@@ -1706,23 +1705,14 @@ export async function buildAgentLoop(
         toolset: infra.missionAct.toolset,
       }),
     ),
-    runPlan: (sessionKey, firstMessage, o) => {
-      const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const readOnlyToolset = goalVerification.planToolset(ptoolset);
-      const toolsetExclude = goalToolsetExclude(o.origin);
-      return loop.run(firstMessage, {
-        sessionKey,
-        // Same derivation as `runAttempt`; a shared planning turn also loses
-        // `memory_read`/`session_list_by_date` from its read-only set.
-        roomAudience: goalRoomAudience(o.origin ?? '', roomPrivateChats),
-        initiator: 'system',
-        abortSignal: o.abortSignal,
-        ...(o.personalityId ? { personalityId: o.personalityId } : {}),
-        ...(o.userId ? { userId: o.userId } : {}),
-        toolsetOverride: readOnlyToolset,
-        ...(toolsetExclude ? { toolsetExclude } : {}),
-      });
-    },
+    runPlan: infra.missionAct.wrapPlan(
+      createGoalPlan({
+        loop,
+        personalities,
+        privateChats: roomPrivateChats,
+        planToolset: (t) => goalVerification.planToolset(t),
+      }),
+    ),
   });
   // Lease-gated (GoalRunner.recoverOrphans → SQLiteGoalStore.interruptStale):
   // interrupts only goals whose runner stopped heartbeating, so building this

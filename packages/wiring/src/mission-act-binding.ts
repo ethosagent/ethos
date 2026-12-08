@@ -31,6 +31,12 @@ import {
 } from './mission-verify-workspace';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
+type RunPlan = NonNullable<GoalRunnerConfig['runPlan']>;
+
+/** Appended to a boxed mission goal turn's prompt: the host file tools are not offered, the shell is. */
+const BOX_NOTE =
+  'Sandbox: the repository is at /workspace/repo inside your sandbox. Read and write files with the ' +
+  'terminal tool (cat, sed -n, printf or tee, git); the host file tools are not available.';
 
 /**
  * What the loop host needs from the mission Act path BEFORE the missions runtime exists: the ACP
@@ -57,6 +63,11 @@ export interface MissionActBinding {
   toolset(origin: GoalOrigin | undefined, base: string[] | undefined): string[] | undefined;
   /** `GoalRunnerConfig.runAttempt`: a mission goal runs on its item's engine; every other goal runs `native`. */
   wrapAttempt(native: RunAttempt): RunAttempt;
+  /**
+   * `GoalRunnerConfig.runPlan`: a mission goal's planning turn gets the same box proof as its attempts
+   * (ADR 0015, `containedExec`) so it can read the repo with the shell; every other goal plans as before.
+   */
+  wrapPlan(native: RunPlan): RunPlan;
   /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
   readonly boxes: MissionBoxes;
   readonly gitExec: GitExec;
@@ -197,6 +208,78 @@ export function createMissionActBinding(deps: {
     return materializer({ missionId: mission.missionId, goalId: mission.goalId });
   };
 
+  type Resolved = NonNullable<Awaited<ReturnType<MissionActRuntime['runnerFor']>>>;
+
+  /** The runner of the mission goal a session key belongs to, or the error event to yield. */
+  async function resolveRunner(
+    runtime: MissionActRuntime,
+    goalId: string | null,
+  ): Promise<Resolved | AgentEvent> {
+    let runner = goalId === null ? null : await runtime.runnerFor(goalId);
+    // The bridge writes the goal's backlog link right after the goal; give a fast start a moment.
+    for (let i = 1; runner === null && goalId !== null && i < RESOLVE_TRIES; i++) {
+      await sleep(deps.resolveGapMs ?? RESOLVE_GAP_MS);
+      runner = await runtime.runnerFor(goalId);
+    }
+    return (
+      runner ??
+      errorEvent('this goal is a mission goal but no mission resolves', 'unresolved_session')
+    );
+  }
+
+  /**
+   * A native mission goal turn (an attempt or the planning turn): works in /workspace/repo of its
+   * box, so seed it from the host before the turn runs (a no-op for a mission with no box or a repo
+   * already there); fail closed. When the exec is in the box, set the readmit proof and tell the
+   * model where the repo is, since the host file tools are not offered.
+   */
+  async function* nativeTurn<O extends { personalityId?: string; containedExec?: true }>(
+    runtime: MissionActRuntime,
+    native: (sessionKey: string, firstMessage: string, o: O) => AsyncGenerator<AgentEvent>,
+    goalId: string | null,
+    [sessionKey, firstMessage, o]: [string, string, O],
+  ): AsyncGenerator<AgentEvent> {
+    const mission = goalId === null ? null : runtime.missionOfGoalKey(`goal:${goalId}`);
+    if (mission !== null) {
+      const seeded = await seedGoalWorkspace(
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
+      );
+      if (!seeded.ok) {
+        yield errorEvent(seeded.error, 'mission_seed_failed');
+        return;
+      }
+    }
+    // ADR 0015 (G-MSN-EXEC): the ONE setter of `containedExec` (for an attempt and a plan alike).
+    // `runnerFor` proved the goal's origin is mission:<id> and the runner is native; the box must
+    // also be where exec runs. Core re-checks the audience, key and memory gate
+    // (`admitsMissionContainedExec`) and the grant gate re-asks per call (`exec_not_contained`).
+    if (!contained(o.personalityId, sessionKey)) {
+      yield* native(sessionKey, firstMessage, o);
+      return;
+    }
+    yield* native(sessionKey, `${firstMessage}\n\n${BOX_NOTE}`, { ...o, containedExec: true });
+  }
+
+  async function* plan(native: RunPlan, args: Parameters<RunPlan>): AsyncGenerator<AgentEvent> {
+    if (act === undefined) {
+      yield errorEvent('the mission runtime is not up yet', 'mission_act_unbound');
+      return;
+    }
+    const goalId = goalOfSessionKey(args[0]);
+    const runner = await resolveRunner(act, goalId);
+    if ('type' in runner) {
+      yield runner;
+      return;
+    }
+    // An ACP goal still plans on the native loop, untouched: its attempt runs elsewhere.
+    if (runner.kind !== 'native') {
+      yield* native(...args);
+      return;
+    }
+    yield* nativeTurn(act, native, goalId, args);
+  }
+
   async function* attempt(
     native: RunAttempt,
     args: Parameters<RunAttempt>,
@@ -207,39 +290,13 @@ export function createMissionActBinding(deps: {
       return;
     }
     const goalId = goalOfSessionKey(sessionKey);
-    let runner = goalId === null ? null : await act.runnerFor(goalId);
-    // The bridge writes the goal's backlog link right after the goal; give a fast start a moment.
-    for (let i = 1; runner === null && goalId !== null && i < RESOLVE_TRIES; i++) {
-      await sleep(deps.resolveGapMs ?? RESOLVE_GAP_MS);
-      runner = await act.runnerFor(goalId);
-    }
-    if (runner === null) {
-      yield errorEvent('this goal is a mission goal but no mission resolves', 'unresolved_session');
+    const runner = await resolveRunner(act, goalId);
+    if ('type' in runner) {
+      yield runner;
       return;
     }
     if (runner.kind === 'native') {
-      // A native mission goal works in /workspace/repo of its box: seed it from the host before the
-      // turn runs (a no-op for a mission with no box or a repo already there); fail closed.
-      const mission = goalId === null ? null : act.missionOfGoalKey(`goal:${goalId}`);
-      if (mission !== null) {
-        const seeded = await seedGoalWorkspace(
-          { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
-          { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
-        );
-        if (!seeded.ok) {
-          yield errorEvent(seeded.error, 'mission_seed_failed');
-          return;
-        }
-      }
-      // ADR 0015 (G-MSN-EXEC): the ONE setter of `containedExec`. `runnerFor` proved the goal's
-      // origin is mission:<id> and the runner is native; the box must also be where exec runs.
-      // Core re-checks the audience, key and memory gate (`admitsMissionContainedExec`) and the
-      // grant gate re-asks per call (`exec_not_contained`).
-      yield* native(
-        sessionKey,
-        firstMessage,
-        contained(o.personalityId, sessionKey) ? { ...o, containedExec: true } : o,
-      );
+      yield* nativeTurn(act, native, goalId, args);
       return;
     }
     if (jobs === undefined) {
@@ -275,6 +332,10 @@ export function createMissionActBinding(deps: {
       (native) =>
       (...args) =>
         isMissionOrigin(args[2].origin) ? attempt(native, args) : native(...args),
+    wrapPlan:
+      (native) =>
+      (...args) =>
+        isMissionOrigin(args[2].origin) ? plan(native, args) : native(...args),
     boxes,
     gitExec,
     bundleOf,

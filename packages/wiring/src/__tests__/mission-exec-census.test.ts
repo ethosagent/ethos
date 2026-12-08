@@ -5,7 +5,9 @@
 //     (`agent-loop/audience.ts`, `agent-loop/stages/turn-setup.ts`) and the forwarder
 //     `goal-attempt.ts`;
 //   - `containedExec: true`: exactly one setter, `MissionActBinding.attempt` (`mission-act-binding.ts`).
-// `runPlan` (build-agent-loop.ts) has neither. The gate's tool list and core's must stay equal.
+// `runPlan` (build-agent-loop.ts) has neither: the planning turn gets the same proof through
+// `MissionActBinding.wrapPlan` (the same one setter) and `createGoalPlan` (goal-attempt.ts, the
+// same forwarder). The gate's tool list and core's must stay equal.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';

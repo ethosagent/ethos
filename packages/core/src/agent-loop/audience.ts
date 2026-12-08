@@ -140,8 +140,12 @@ export const MISSION_CONTAINED_EXEC_TOOLS: readonly string[] = [
   'lint',
 ];
 
-/** A native mission goal attempt's session key. A `:sub:` or `:job:` child never matches. */
-const MISSION_GOAL_ATTEMPT_KEY = /^goal:[^:]+:attempt-\d+$/;
+/**
+ * A native mission goal turn's session key: an attempt (`goal:<id>:attempt-<n>`) or the goal's planning
+ * turn (`goal:<id>:plan`), which looks at the repo in the box before it plans. A `:sub:` or `:job:`
+ * child never matches, nor does `plan-evil` or `planX`.
+ */
+const MISSION_GOAL_ATTEMPT_KEY = /^goal:[^:]+:(?:attempt-\d+|plan)$/;
 
 /**
  * Whether a turn may drop {@link MISSION_CONTAINED_EXEC_TOOLS} from its shared exclusion list: ALL

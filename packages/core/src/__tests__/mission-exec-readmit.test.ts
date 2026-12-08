@@ -80,9 +80,23 @@ describe('admitsMissionContainedExec', () => {
     ['a sub key', { sessionKey: `${GOAL_KEY}:sub:abc` }],
     ['a job key', { sessionKey: `${GOAL_KEY}:job:abc` }],
     ['a non-goal key', { sessionKey: 'cli:x' }],
-    ['a goal key with no attempt', { sessionKey: 'goal:g1:plan' }],
+    ['a goal key with no attempt number', { sessionKey: 'goal:g1:attempt-' }],
+    ['a plan key with a suffix', { sessionKey: 'goal:g1:plan-evil' }],
+    ['a plan key with a letter appended', { sessionKey: 'goal:g1:planX' }],
+    ['a plan key with a sub child', { sessionKey: 'goal:g1:plan:sub:abc' }],
+    ['a plan key with a job child', { sessionKey: 'goal:g1:plan:job:abc' }],
+    ['a plan key with no goal id', { sessionKey: 'goal::plan' }],
   ])('refuses %s', (_name, over) => {
     expect(admitsMissionContainedExec({ ...ok, ...over })).toBe(false);
+  });
+
+  it('admits a goal planning turn (goal:<id>:plan) with the same proofs, and only with them', () => {
+    const plan = { ...ok, sessionKey: 'goal:g1:plan' };
+    expect(admitsMissionContainedExec(plan)).toBe(true);
+    expect(admitsMissionContainedExec({ ...plan, flag: undefined })).toBe(false);
+    expect(admitsMissionContainedExec({ ...plan, roomAudience: 'private' })).toBe(false);
+    expect(admitsMissionContainedExec({ ...plan, incognitoLineage: true })).toBe(false);
+    expect(admitsMissionContainedExec({ ...plan, skipMemoryPrefetch: false })).toBe(false);
   });
 });
 
@@ -108,6 +122,26 @@ describe('RunOptions.readmitContainedExec in a real turn', () => {
     for (const name of ['memory_read', 'memory_write', 'session_list_by_date', 'process_start']) {
       expect(names).not.toContain(name);
     }
+  });
+
+  it('a mission goal planning turn (goal:<id>:plan) gets terminal; without the flag it does not', async () => {
+    const { loop, calls } = build();
+    await drain(loop.run('plan', { sessionKey: 'goal:g1:plan', ...MISSION_TURN }));
+    expect(calls[0]?.tools).toContain('terminal');
+    await drain(
+      loop.run('plan', {
+        sessionKey: 'goal:g2:plan',
+        roomAudience: 'shared',
+        skipMemoryPrefetch: true,
+      }),
+    );
+    for (const name of EXEC) expect(calls[1]?.tools).not.toContain(name);
+  });
+
+  it.each(['goal:g1:plan-evil', 'goal:g1:planX'])('%s still excludes terminal', async (key) => {
+    const { loop, calls } = build();
+    await drain(loop.run('plan', { sessionKey: key, ...MISSION_TURN }));
+    for (const name of EXEC) expect(calls[0]?.tools).not.toContain(name);
   });
 
   it('the readmitted terminal executes', async () => {
