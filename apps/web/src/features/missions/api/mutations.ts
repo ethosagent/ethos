@@ -71,6 +71,15 @@ export function useUndoAction() {
   });
 }
 
+/** Redo one undone push or merge (`missions.redo`, owner session only); every missions read is stale after, a refusal is a 409. */
+export function useRedoAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { actionId: string }) => rpc.missions.redo(input),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: missionsKeys.all() }),
+  });
+}
+
 /** Lift the circuit breaker's pause on one action class (`missions.resumeClass`); every missions read is stale after. */
 export function useResumeClass() {
   const qc = useQueryClient();

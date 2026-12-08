@@ -130,6 +130,7 @@ export const VERB_CONTROLS: Readonly<Record<string, { id: string; where: string 
   questions: { id: 'questions', where: 'Mission page, Questions panel (while one is open)' },
   answer: { id: 'answer', where: 'Mission page, Questions panel, option buttons and Skip' },
   undo: { id: 'undo', where: 'Mission page, Actions tab (an Undo on each reversible action)' },
+  redo: { id: 'redo', where: 'Mission page, Actions tab (a Redo on an undone push or merge)' },
   promote: { id: 'promote', where: 'Mission page, head (while the level is below the charter)' },
   demote: { id: 'demote', where: 'Mission page, head (while the level is above 0)' },
   event: {

@@ -116,6 +116,18 @@ function seeded(): QueryClient {
         undoable: true,
         createdAt: '2026-12-06T09:00:00.000Z',
       },
+      {
+        id: 'a2',
+        class: 'git_push',
+        target: 'git:/srv/repos/app.git',
+        state: 'undone',
+        parentActionId: null,
+        undoable: false,
+        redoable: true,
+        branch: 'mission/g_1',
+        sha: 'a'.repeat(40),
+        createdAt: '2026-12-06T08:00:00.000Z',
+      },
     ],
     charterLevel: 0,
   });
@@ -337,7 +349,10 @@ describe('missions parity: CLI verbs', () => {
 
   it('undo, promote and demote show only where they can apply', () => {
     expect(actionsDetailPage()).toContain('data-action-undo="a1"');
+    expect(actionsDetailPage()).toContain('data-action-redo="a2"');
+    expect(actionsDetailPage()).not.toContain('data-action-redo="a1"');
     expect(detailPage()).not.toContain('data-mission-verb="undo"');
+    expect(detailPage()).not.toContain('data-mission-verb="redo"');
     expect(demotableDetailPage()).toContain('data-mission-verb="demote"');
     expect(demotableDetailPage()).not.toContain('data-mission-verb="promote"');
     expect(promotableDetailPage()).toContain('data-mission-verb="promote"');

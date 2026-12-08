@@ -12,6 +12,7 @@ import {
   useIdeaDecide,
   useMissionControl,
   useMoveLevel,
+  useRedoAction,
   useResumeClass,
   useUndoAction,
 } from '../features/missions/api/mutations';
@@ -64,6 +65,7 @@ export function MissionDetail() {
   const questions = useMissionQuestions(id);
   const answer = useAnswerQuestion();
   const undo = useUndoAction();
+  const redo = useRedoAction();
   const level = useMoveLevel();
   const resumeClass = useResumeClass();
   const [params] = useSearchParams();
@@ -395,9 +397,20 @@ export function MissionDetail() {
       {tab === 'actions' ? (
         <ActionsPanel
           actions={actions}
-          pending={undo.isPending}
-          error={undo.error ? missionErrorText(undo.error, ACTIVATE_RELOAD_TEXT) : null}
-          onUndo={(actionId) => undo.mutate({ actionId })}
+          pending={undo.isPending || redo.isPending}
+          error={
+            undo.error || redo.error
+              ? missionErrorText(undo.error ?? redo.error, ACTIVATE_RELOAD_TEXT)
+              : null
+          }
+          onUndo={(actionId) => {
+            redo.reset();
+            undo.mutate({ actionId });
+          }}
+          onRedo={(actionId) => {
+            undo.reset();
+            redo.mutate({ actionId });
+          }}
         />
       ) : null}
       {tab === 'timeline' ? (
