@@ -141,7 +141,8 @@ export function composeLoopMissions(
             personalityIdOf: async (missionId) =>
               (await runtime.open()).view.getMission(missionId)?.personalityId,
             personalities: host.act.personalities,
-            ownerOpenOf: async (missionId) => (await binding.workspaceNetworkOf(missionId)) === 'open',
+            ownerOpenOf: async (missionId) =>
+              (await binding.workspaceNetworkOf(missionId)) === 'open',
             ...(egressCeiling !== undefined ? { ceiling: egressCeiling } : {}),
           }),
         })

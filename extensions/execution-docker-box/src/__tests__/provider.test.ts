@@ -1,8 +1,8 @@
 // Exact argv per method, and the hardening flags each pinned by one case. A fake `docker` answers,
 // so these run without a daemon (the live check is provider.docker.test.ts).
+import { ownerOpenEgress } from '@ethosagent/execution-sandbox';
 import type { SandboxHandle } from '@ethosagent/types';
 import { SandboxProviderError } from '@ethosagent/types';
-import { ownerOpenEgress } from '@ethosagent/execution-sandbox';
 import { describe, expect, it } from 'vitest';
 import { DOCKER_BOX_CAPABILITIES, DockerRunError } from '../index';
 import { drain, fail, NAME, ok, providerWith, specOf } from './helpers';

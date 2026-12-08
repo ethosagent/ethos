@@ -410,7 +410,8 @@ export function createMissionActBinding(deps: {
     bundleOf,
     materialize,
     workspaceNetworkOf: async (missionId) => {
-      if (act === undefined) throw new Error('mission_act_unbound: the mission runtime is not up yet');
+      if (act === undefined)
+        throw new Error('mission_act_unbound: the mission runtime is not up yet');
       return act.workspaceNetworkOf(missionId);
     },
     containedGoal: (goal) => contained(goal.personalityId, `goal:${goal.id}`),

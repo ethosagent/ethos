@@ -98,7 +98,11 @@ describe('bindLocalDeployPorts: workspaceOf carries the box egress', () => {
 });
 
 describe('boxEgressBlockedOf: an owner-open mission box (G-MSN-WSNET)', () => {
-  const ownerOpen = (o: { open: boolean | 'throws'; provider?: string; pid?: string | undefined }) =>
+  const ownerOpen = (o: {
+    open: boolean | 'throws';
+    provider?: string;
+    pid?: string | undefined;
+  }) =>
     boxEgressBlockedOf({
       boxes: {
         managerFor: async () =>

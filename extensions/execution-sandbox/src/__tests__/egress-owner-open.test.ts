@@ -22,14 +22,17 @@ describe('ownerOpenEgress', () => {
     expect(isOwnerOpenEgress({ mode: 'block', honoured: true })).toBe(false);
   });
 
-  it.each(flags)('egressPlan never yields it on %s, with or without a policy or ceiling', (flag) => {
-    const caps = { egress: flag };
-    for (const policy of [undefined, { allow: ['*'] }, { allow: ['a.com'] }, { allow: [] }]) {
-      for (const ceiling of [undefined, ['*'], ['a.com']]) {
-        expect(isOwnerOpenEgress(egressPlan(policy, caps, ceiling))).toBe(false);
+  it.each(flags)(
+    'egressPlan never yields it on %s, with or without a policy or ceiling',
+    (flag) => {
+      const caps = { egress: flag };
+      for (const policy of [undefined, { allow: ['*'] }, { allow: ['a.com'] }, { allow: [] }]) {
+        for (const ceiling of [undefined, ['*'], ['a.com']]) {
+          expect(isOwnerOpenEgress(egressPlan(policy, caps, ceiling))).toBe(false);
+        }
       }
-    }
-  });
+    },
+  );
 
   it('an open policy on an onoff provider still refuses (the metadata floor is not loosened)', () => {
     const p = egressPlan({ allow: ['*'] }, { egress: 'onoff' });

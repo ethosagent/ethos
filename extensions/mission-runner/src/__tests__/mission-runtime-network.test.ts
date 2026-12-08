@@ -35,7 +35,10 @@ describe('Runs on: Network', () => {
   it('comes after the code part when there is one', async () => {
     const v = await resolveMissionRuntime(ports(), {
       personalityId: 'engineer',
-      charter: { workspace: { provider: 'docker', folder: '~/w' }, grant: { git: { remote: '/g' } } },
+      charter: {
+        workspace: { provider: 'docker', folder: '~/w' },
+        grant: { git: { remote: '/g' } },
+      },
     });
     expect(v.line).toContain(' · Code: ~/w (live) · Network: open (default)');
   });

@@ -7,7 +7,11 @@ import { acceptanceWith, fakeProbes, OPEN_CONSTITUTION } from './fixtures';
 
 const yamlWith = (workspace: Record<string, unknown>) =>
   acceptanceWith((d) => (d.workspace = workspace));
-const run = (yaml: string, probes: PreflightProbes = fakeProbes(), defaultSandboxProvider?: string) =>
+const run = (
+  yaml: string,
+  probes: PreflightProbes = fakeProbes(),
+  defaultSandboxProvider?: string,
+) =>
   preflightMission({
     yaml,
     constitution: OPEN_CONSTITUTION,

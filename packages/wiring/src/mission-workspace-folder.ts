@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { PreflightProbes } from '@ethosagent/mission-runner';
 import { verifyRootOf } from './mission-verify-workspace';
+import { createNetworkOpenFor, type MissionNetworkLookup } from './mission-workspace-network';
 
 /**
  * G-MSN-WSFOLDER (docs/content/security/security-boundary/mission-guarantees-repo.md#g-msn-wsfolder, ADR 0016): the ONE
@@ -178,15 +179,13 @@ const folderEnv = (d: FolderEnvDeps, gitRemote: string | undefined): WorkspaceFo
   verifyRoot: d.verifyRoot ?? verifyRootOf(d.stateDir),
 });
 
-export interface MissionWorkspaceLookup {
+export interface MissionWorkspaceLookup extends MissionNetworkLookup {
   /** `MissionActRuntime.missionOfGoalKey`: the mission a `goal:<id>` workspace key belongs to. */
   missionOfGoalKey(key: string): { missionId: string; goalId: string } | null;
   /** The mission's `workspace.folder` (as written) and its granted git remote; `undefined` for no folder. */
   workspaceFolderOf(
     missionId: string,
   ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
-  /** The mission's CURRENT `workspace.network`; `undefined` when the charter does not say (reads as `open`). */
-  workspaceNetworkOf(missionId: string): Promise<'none' | 'open' | undefined>;
 }
 
 export interface MissionWorkspaceMounts {
@@ -233,15 +232,7 @@ export function createMissionWorkspaceMounts(d: FolderEnvDeps): MissionWorkspace
       if (!r.ok) throw new Error(`${r.code}: ${r.message}. Fix: ${r.fix}`);
       return { hostPath: r.path };
     },
-    networkOpenFor: async (spec) => {
-      const mission = lookup?.missionOfGoalKey(spec.workspaceKey) ?? null;
-      if (lookup === undefined || mission === null) return false;
-      try {
-        return (await lookup.workspaceNetworkOf(mission.missionId)) !== 'none';
-      } catch {
-        return false;
-      }
-    },
+    networkOpenFor: createNetworkOpenFor(() => lookup),
   };
 }
 
