@@ -122,7 +122,13 @@ export {
   type MissionActGuardDeps,
   type PostureResult,
 } from './act/guard';
-export { type LandPort, MissionLander, type MissionLanderDeps } from './act/land';
+export {
+  LAND_YOLO_ACCEPTED_OPTIONS,
+  type LandPort,
+  type LandYoloAcceptedPort,
+  MissionLander,
+  type MissionLanderDeps,
+} from './act/land';
 export { buildMilestoneMessage, renderFindings } from './act/milestone-context';
 export {
   judgeRecordingChecks,

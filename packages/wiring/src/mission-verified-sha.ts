@@ -1,7 +1,17 @@
 import type { GoalVerifierPort } from '@ethosagent/goal-runner';
-import { autoLandable } from '@ethosagent/mission-runner';
+import {
+  autoLandable,
+  type LandYoloAcceptedPort,
+  type MissionDecisionService,
+} from '@ethosagent/mission-runner';
 import type { PrMergeDeps } from '@ethosagent/tools-missions';
-import type { Goal, GoalStore, GoalVerificationStore, MissionAction } from '@ethosagent/types';
+import type {
+  Goal,
+  GoalReviewRowVia,
+  GoalStore,
+  GoalVerificationStore,
+  MissionAction,
+} from '@ethosagent/types';
 import { reviewFactsOf, thresholdOf } from './mission-review-facts';
 import type { MaterializeResult } from './mission-verify-workspace';
 
@@ -118,6 +128,71 @@ export function landableAt(
 ): boolean {
   if (!canRead(s)) return false;
   return humanAcceptedAt(s, goalId, sha) || autoAcceptedAt(s, goalId, sha, yoloNow);
+}
+
+/**
+ * The newest attempt of `goalId` that the mission accepted itself (`mission:auto` via `mission_yolo`) and whose
+ * `verify_done` recorded exactly `sha`, or null. The attempt the `land_yolo_accepted` question asks the owner
+ * about (`MissionLander`); "Land" writes a person's accept for it, which `humanAcceptedAt` then honours.
+ */
+export function yoloAcceptedAttempt(
+  s: Pick<LandableReads, 'listReviews' | 'getEvents'>,
+  goalId: string,
+  sha: string,
+): number | null {
+  if (typeof s.listReviews !== 'function' || typeof s.getEvents !== 'function') return null;
+  const atSha = new Set(
+    s
+      .getEvents(goalId)
+      .filter((e) => e.eventType === 'verify_done' && e.payload.sha === sha)
+      .map((e) => e.payload.attemptN),
+  );
+  const hit = s
+    .listReviews(goalId)
+    .filter(
+      (r) =>
+        r.kind === 'accept' &&
+        r.decidedBy === 'mission:auto' &&
+        r.via === 'mission_yolo' &&
+        r.attemptN !== null &&
+        atSha.has(r.attemptN),
+    )
+    .at(-1);
+  return hit?.attemptN ?? null;
+}
+
+/** The review-row `via` of an owner actor's answer: the web page, the CLI, or a chat card. */
+const viaOfActor = (actor: string): GoalReviewRowVia =>
+  actor === 'web:admin' ? 'web' : actor === 'cli' ? 'cli' : 'channel';
+
+/**
+ * The lander's `land_yolo_accepted` port (YOLO off only): the attempt to ask about (`yoloAcceptedAttempt`), the
+ * question service's `ask` / `ownerAnswerOf` (read per call: it is built after the lander), and the owner's "Land"
+ * as a person's `accept` row for that attempt, decided by the answering owner actor (never `mission:*`, since
+ * `decide` admits owners only), which `humanAcceptedAt` then honours. Pinned by mission-yolo-off-land-question.test.ts.
+ */
+export function createLandYoloAcceptedPort(
+  reads: Pick<LandableReads, 'listReviews' | 'getEvents'>,
+  record: GoalVerificationStore['recordReview'],
+  questions: () => Pick<MissionDecisionService, 'ask' | 'ownerAnswerOf'> | undefined,
+): LandYoloAcceptedPort {
+  const service = () => {
+    const q = questions();
+    if (q === undefined) throw new Error('missions_questions_unbound');
+    return q;
+  };
+  return {
+    attemptOf: (goalId, sha) => yoloAcceptedAttempt(reads, goalId, sha),
+    ask: (input) => service().ask(input),
+    ownerAnswerOf: (missionId, key) => service().ownerAnswerOf(missionId, key),
+    acceptAsPerson: (goalId, attemptN, actor) =>
+      record(goalId, attemptN, {
+        kind: 'accept',
+        note: 'landed by the owner after YOLO turned off (land_yolo_accepted)',
+        decidedBy: actor,
+        via: viaOfActor(actor),
+      }),
+  };
 }
 
 /** True when a person accepted (not `mission:*`) an attempt of `goalId` whose `verify_done` recorded `sha`. */

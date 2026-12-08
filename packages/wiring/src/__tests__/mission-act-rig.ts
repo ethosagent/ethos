@@ -106,7 +106,8 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
       ...(opts.githubTokens ? { githubTokens: opts.githubTokens } : {}),
     },
     {
-      loop: (opts.loop ?? {}) as AgentLoop,
+      // The loop's hook registry is where `composeLoopMissions` registers `goal_awaiting_human` (settleGoal).
+      loop: { ...(opts.loop ?? {}), hooks } as unknown as AgentLoop,
       tools: {
         register: (t) => void tools.set(t.name, t),
         getAvailable: () => [...tools.values()],

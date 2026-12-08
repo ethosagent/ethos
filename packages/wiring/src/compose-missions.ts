@@ -10,8 +10,10 @@ import {
   type MissionBriefAdoptPort,
   MissionCharterService,
   type MissionDecisionService,
+  type MissionGoalApprover,
   type MissionGoalPort,
   type MissionIdeaPort,
+  type MissionLander,
   type MissionNotify,
   type MissionPosturePorts,
   MissionReporter,
@@ -21,7 +23,6 @@ import {
   parseCharter,
   type ReportLock,
   type RevalidateResult,
-  resolveMissionCodingAgent,
 } from '@ethosagent/mission-runner';
 import { missionsDbPath, SQLiteMissionStore } from '@ethosagent/mission-store';
 import type { Constitution, MissionActor, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
@@ -36,11 +37,13 @@ import { createBreakerPass } from './compose-missions-breaker';
 import { initiativeDigestTime } from './compose-missions-digest-time';
 import { exportExtrasOf } from './compose-missions-export';
 import { findingToIdea } from './compose-missions-ideas';
+import { createAssertMayAct } from './compose-missions-may-act';
 import {
   buildQuestionParts,
   questionMethods,
   type SendQuestionCard,
 } from './compose-missions-questions';
+import { createSettleRuntime } from './compose-missions-settle';
 import { buildThinkParts } from './compose-missions-think';
 import { createMissionTick } from './compose-missions-tick';
 import type {
@@ -68,6 +71,7 @@ export type {
   MissionsSaveInput,
   MissionsSaveResult,
   MissionsTickReport,
+  SoonResult,
 } from './compose-missions-types';
 
 const failed = (code: string, message: string) => ({ ok: false, code, message }) as const;
@@ -165,6 +169,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     charters: MissionCharterService;
     act: ActParts;
     questions: MissionDecisionService;
+    lander: MissionLander | undefined;
+    goalApprover: MissionGoalApprover | undefined;
     atomic: <T>(fn: () => T) => T;
     close(): void;
   }
@@ -347,7 +353,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           : {}),
       });
       const bridge = act.bridge;
-      const think = buildThinkParts({ view, audit, store, act, charters: service, deps });
+      const think = buildThinkParts({
+        view,
+        audit,
+        store,
+        act,
+        charters: service,
+        deps,
+        questions: () => built?.questions,
+      });
       const asking = buildQuestionParts({
         ...think.questions,
         view,
@@ -407,6 +421,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         charters: service,
         act,
         questions: asking.questions,
+        lander: think.runner.lander,
+        goalApprover: think.runner.goalApprover,
         atomic: (fn) => store.atomic(fn),
         close: () => store.close(),
       };
@@ -554,42 +570,21 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
 
   const busy = (message: string) => failed('missions_busy', message);
 
-  /**
-   * Throws `posture_*` or `coding_agent_unknown` when a level 1+ mission may not be (re)activated:
-   * its posture is not a sandbox (or no posture port is wired: `posture_unchecked`) or no registered
-   * runner has its coding agent. A mission with no readable charter is left to the revalidation that
-   * follows activation. Enforcer of "L1 with a local posture is refused at transition"; pinned by
-   * `compose-missions-posture.test.ts`.
-   * Limitation: this runs only on a move TO `active` (activate, resume). A level raise on an active
-   * mission, a charter save and a kill-switch resume do not pass through it; the tick covers them
-   * (`MissionRunner.#actingRefusal`: 'the tick pauses an active mission whose posture turned local',
-   * `mission-posture.test.ts`; 'save refuses an unregistered runner; activation and the tick
-   * re-check it', `compose-missions-posture.test.ts`) and so does the per-call guard
-   * (`MissionActGuard.check`, `mission-act-guard.test.ts`): a tick of delay, not an unchecked act.
-   */
-  async function assertMayAct(missionId: string): Promise<void> {
-    const b = build();
-    const row = b.view.getMission(missionId);
-    if (row === null || row.level < 1) return;
-    const charter = await b.charters.load(missionId);
-    if (charter === null) return;
-    const posture = posturePort
-      ? await posturePort(row, charter)
-      : { ok: false as const, code: 'posture_unchecked' };
-    if (!posture.ok) {
-      throw new Error(
-        `${posture.code}: mission ${missionId} at level ${row.level} acts only inside a sandbox`,
-      );
-    }
-    if (deps.codingAgents) {
-      const agent = resolveMissionCodingAgent(charter, deps.codingAgents);
-      if (!agent.ok) {
-        throw new Error(
-          `${agent.code}: the "${agent.name}" runner is not registered for mission ${missionId}`,
-        );
-      }
-    }
-  }
+  /** `settleGoal` and `landNow` (A3): the write lock now or a retry, never a wait (`compose-missions-settle.ts`). */
+  const settling = createSettleRuntime(deps, {
+    built: build,
+    readConstitution,
+    guarded,
+    inert,
+    disposed: () => disposed,
+  });
+
+  /** `posture_*` / `coding_agent_unknown` before a level 1+ mission moves to `active` (`compose-missions-may-act.ts`). */
+  const assertMayAct = createAssertMayAct({
+    built: build,
+    posture: posturePort,
+    codingAgents: deps.codingAgents,
+  });
 
   const wake = createWakeRuntime({
     built: () => build(),
@@ -724,6 +719,8 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     setQuestionCardSender(next) {
       sendQuestionCard = next;
     },
+    settleGoal: settling.settleGoal,
+    landNow: settling.landNow,
     enqueueWake: wake.enqueue,
     recentWakes: wake.recent,
     exportExtras: exportExtrasOf(guarded, inert, build, readConstitution, deps.goalAudit),
@@ -749,10 +746,12 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
       codingAgents: deps.codingAgents,
       posture: posturePorts,
       defaultSandboxProvider: deps.defaultSandboxProvider,
+      onGoalCompleted: (missionId) => void runtime.landNow(missionId),
     }),
     dispose() {
       disposed = true;
       disposeController.abort();
+      settling.dispose();
       disposal ??= (async () => {
         // Entry points that started before the flag keep running; wait until none is left.
         while (inflight.size > 0) await Promise.allSettled([...inflight]);

@@ -1,4 +1,4 @@
-import type { MissionEvent } from '@ethosagent/types';
+import type { MissionActor, MissionEvent } from '@ethosagent/types';
 
 // How a question or FYI event is stored and read back (plan missions, Task 2.6a). Split out of
 // `questions.ts` (size gate); that service is the only writer of these payloads.
@@ -114,6 +114,29 @@ export const verdictOf = (e: MissionEvent): Verdict => {
 /** The rows that close a question: an owner's answer or skip, or YOLO's default (`auto_closed`). */
 export const isClosing = (v: Verdict): boolean =>
   v.code === 'answered' || v.code === 'skipped' || v.code === 'auto_closed';
+
+/**
+ * The owner's answer to the newest QUESTION (never an FYI) in `events` whose key is `key` (already clipped): the
+ * option index and the actor who chose it (`decide` admits owner actors only, so never `mission:*`). Null when no
+ * such question exists, it is unanswered, or it was skipped. `MissionDecisionService.ownerAnswerOf` reads it.
+ */
+export function ownerAnswerIn(
+  events: readonly MissionEvent[],
+  key: string,
+): { option: number; actor: MissionActor } | null {
+  const question = events.filter((e) => e.kind === 'question' && parse(e)?.key === key).at(-1);
+  if (question === undefined) return null;
+  const row = events.find(
+    (e) => e.kind === 'decision' && e.parentId === question.id && verdictOf(e).code === 'answered',
+  );
+  if (row === undefined) return null;
+  try {
+    const option = (JSON.parse(row.payloadJson) as { option?: unknown }).option;
+    return typeof option === 'number' ? { option, actor: row.actor } : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The payload fields an answer and an override share. */
 export const choicePayload = (index: number, chosen: QuestionOption) => ({

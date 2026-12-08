@@ -653,6 +653,7 @@ export class ActBridge {
             outcome: charter.outcome,
             item,
             backlog: store.listBacklog(mission.id),
+            events: store.listEvents(mission.id),
           }),
           origin: actor,
           userId: this.#deps.ownerUserId(mission, charter),

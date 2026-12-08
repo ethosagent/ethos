@@ -233,13 +233,13 @@ register_anchors:
     - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 121, contains: "export class MissionAutoDecider" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 212, contains: "#allow(d: AutoDecision)" }
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 288, contains: "async ask(input: AskInput)" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 294, contains: "async ask(input: AskInput)" }
     - { path: extensions/mission-runner/src/charter.ts, line: 376, contains: "'yolo_not_allowed'" }
 
   G-MSN-APPROVE:
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 650, contains: "takeApproval(missionId: string" }
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 299, contains: "const tooLong" }
-    - { path: extensions/mission-runner/src/tell/questions.ts, line: 215, contains: "const seesFullText" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 656, contains: "takeApproval(missionId: string" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 305, contains: "const tooLong" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 216, contains: "const seesFullText" }
     - { path: extensions/mission-runner/src/act/approval-text.ts, line: 15, contains: "export const argsShaOf" }
     - { path: extensions/mission-runner/src/act/approval-text.ts, line: 26, contains: "const argText" }
 
@@ -327,10 +327,10 @@ register_anchors:
 
   G-MSN-VERIFY:
     - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 293, contains: "export function withMissionWorkspace" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 164, contains: "export function defaultVerificationOf" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 71, contains: "export function autoAcceptedAt" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 113, contains: "export function landableAt" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 368, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 239, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 81, contains: "export function autoAcceptedAt" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 123, contains: "export function landableAt" }
     - { path: packages/wiring/src/mission-review-facts.ts, line: 45, contains: "export function reviewFactsOf" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 244, contains: "export function autoLandable" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 138, contains: "export function yoloReviewPolicy" }
@@ -344,8 +344,8 @@ register_anchors:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
     - { path: extensions/mission-runner/src/think/version-plan.ts, line: 63, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
-    - { path: extensions/mission-runner/src/act/land.ts, line: 87, contains: "export class MissionLander" }
-    - { path: extensions/mission-runner/src/act/land.ts, line: 139, contains: "const names = [base" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 118, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 170, contains: "const names = [base" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 286, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:

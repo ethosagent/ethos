@@ -17,7 +17,7 @@ import type {
   MissionEvent,
   VerifierSpec,
 } from '@ethosagent/types';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   composeLoopGoalVerification,
   type LoopGoalVerificationInput,
@@ -225,12 +225,25 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     const { sha, goal } = await runTheGoal(w);
     expect(store.listBacklog('m1')[0]?.state).toBe('done');
 
-    // Tick 2: the tick itself pushes the branch, merges it through git_merge, and achieves v0.
-    expect(git(g.bare, 'branch', '--list')).toBe('');
-    const second = await r.rt.tick();
-    expect(second.result?.missions[0]?.outcome).toBe('acted');
+    // A3: the goal's end lands it with NO tick (`onGoalEnded(completed)` → `MissionsRuntime.landNow`): the
+    // branch is pushed and merged through the real git_merge gate.
+    await vi.waitFor(() => expect(git(g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha), {
+      timeout: 10_000,
+      interval: 50,
+    });
     expect(git(g.bare, 'rev-parse', `refs/heads/mission/${goal.id}`)).toBe(sha);
-    expect(git(g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+    expect(store.getVersion('m1', 'v0')?.state).not.toBe('achieved');
+
+    // Tick 2: nothing left to land; it achieves v0.
+    const second = await vi.waitFor(
+      async () => {
+        const t = await r.rt.tick();
+        expect(t.result?.missions[0]?.outcome).toBe('acted');
+        return t;
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    expect(second.result?.missions[0]?.outcome).toBe('acted');
     const classes = store
       .listActions('m1')
       .filter((a) => a.state === 'done')

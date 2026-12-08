@@ -1,6 +1,7 @@
 import {
   type MissionAudit,
   type MissionCharterService,
+  type MissionDecisionService,
   MissionGoalApprover,
   MissionLander,
   MissionPlanner,
@@ -16,7 +17,7 @@ import { branchTipOf, onDefaultBranch } from './mission-default-branch';
 import { planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionThinkTurn } from './mission-think-turn';
 import { tickLockState } from './mission-tick-lock';
-import { landableAt } from './mission-verified-sha';
+import { createLandYoloAcceptedPort, landableAt } from './mission-verified-sha';
 import { createVersionVerifier } from './mission-version-verifier';
 
 // The Think half of the production Think to Act path, composed (plan missions, `think-act-design`):
@@ -35,6 +36,8 @@ export interface ThinkPartsDeps {
     ComposeMissionsDeps,
     'goalStore' | 'thinkLoop' | 'gitExec' | 'landTool' | 'goalApproval'
   >;
+  /** The question service, built after these parts (`buildQuestionParts`): read per call by the lander. */
+  questions?: () => Pick<MissionDecisionService, 'ask' | 'ownerAnswerOf'> | undefined;
 }
 
 export interface ThinkParts {
@@ -97,6 +100,7 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
       landableAt(deps.goalStore, goalId, sha, await yoloOf(missionId)),
   });
   const { gitExec, landTool } = deps;
+  const recordReview = deps.goalStore.recordReview?.bind(deps.goalStore);
   // The lander needs the box (to find the coder's branch), the host git and a tool caller; without
   // all three nothing lands, and a level 2 version is never achieved (the verifier wants the merge).
   const lander =
@@ -114,6 +118,11 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
             call: landTool,
             yoloOf,
           },
+          ...(recordReview !== undefined && d.questions !== undefined
+            ? {
+                yoloAccepted: createLandYoloAcceptedPort(deps.goalStore, recordReview, d.questions),
+              }
+            : {}),
         });
   return {
     questions: { ...(premortem ? { premortem } : {}), verifier },

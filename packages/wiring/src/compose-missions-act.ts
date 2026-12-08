@@ -414,6 +414,11 @@ export interface ActRuntimeDeps {
   codingAgents: CodingAgentRegistry | undefined;
   posture: MissionPosturePorts | undefined;
   defaultSandboxProvider: (() => Promise<string | undefined>) | undefined;
+  /**
+   * Called after a mission goal ended `completed` and its item was settled (`MissionsRuntime.landNow`), so its
+   * verified commit lands without waiting for the tick. Fire and forget: it never throws into the goal runner.
+   */
+  onGoalCompleted?: (missionId: string) => void;
 }
 
 /**
@@ -585,7 +590,9 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     onGoalEnded: (goal, status, level) => {
       // Only a mission's goal opens the ledger; every other goal ends without a read.
       if (!isMissionOrigin(goal.origin)) return;
-      return d.built().act.onGoalEnded(goal, status, level);
+      const settled = d.built().act.onGoalEnded(goal, status, level);
+      if (status === 'completed') d.onGoalCompleted?.(goal.origin.slice('mission:'.length));
+      return settled;
     },
     network: createMissionNetwork({
       built: () => {

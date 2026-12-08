@@ -154,7 +154,7 @@ function rig(opts: { inBox?: boolean } = {}): Rig {
       disposers: stack,
     },
     {
-      loop: {} as AgentLoop,
+      loop: { hooks } as unknown as AgentLoop,
       tools: {
         register: (t) => void tools.set(t.name, t),
         getAvailable: () => [...tools.values()],

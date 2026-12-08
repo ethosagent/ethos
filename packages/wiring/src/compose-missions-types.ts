@@ -81,6 +81,11 @@ export interface ComposeMissionsDeps {
     /** A goal's attempts and its lock: the verdict, threshold and attempt count the gate and a YOLO review decision read (read-only). */
     getAttempts: GoalStore['getAttempts'];
     getLock: GoalVerificationStore['getLock'];
+    /**
+     * Writes a person's review row: the owner's "Land" answer to `land_yolo_accepted` (`MissionLander`). Absent,
+     * that question is never asked and a YOLO-accepted goal left unmerged when YOLO turned off stays `yolo_off`.
+     */
+    recordReview?: GoalVerificationStore['recordReview'];
   };
   /**
    * Runs `git_push` or `git_merge` for a goal's synthetic `goal:<id>:land` session through the grant
@@ -164,6 +169,11 @@ export interface ComposeMissionsDeps {
   timeZone?: () => string;
   /** How long a write path (save, revalidate, transition) waits for the mission write lock. Default 15 s. */
   writeLockWaitMs?: number;
+  /**
+   * When `settleGoal` and `landNow` try the write lock again after finding it busy (they never wait on it).
+   * Default `SETTLE_RETRY_MS` (2, 5, 10 and 20 s); after the last one the tick takes over. Test seam.
+   */
+  settleRetryMs?: readonly number[];
   /** Reads of the goal store for `exportExtras`. Absent: a mission with goal-linked items exports `goals: null`. */
   goalAudit?: () => Promise<MissionGoalAudit | undefined>;
   /** Test seam for the level cap (`MAX_AVAILABLE_LEVEL`); production code leaves it unset. */
@@ -220,6 +230,9 @@ export type MissionsReadView = Pick<
 export interface MissionsParts {
   view: MissionsReadView;
 }
+
+/** What `settleGoal` / `landNow` did: ran under the lock, found it busy, or had nothing to run on. */
+export type SoonResult = 'settled' | 'busy' | 'skipped';
 
 export interface MissionsRuntime {
   /** One tick under the cross-process lock; nothing opens while `missions.enabled` is absent and no ledger exists. */
@@ -333,6 +346,20 @@ export interface MissionsRuntime {
     actor: MissionActor,
     reason?: string,
   ): Promise<BacklogItem | null>;
+  /**
+   * Event-driven settle of ONE mission goal (`goal_awaiting_human`, registered by `composeLoopMissions`): tries
+   * the write lock WITHOUT waiting, finds the backlog item by `goalId` and runs `MissionGoalApprover.settle`
+   * with YOLO re-read under the lock. YOLO off (or no approver, an inactive mission, a goal that is not this
+   * mission's) decides nothing: the tick reports it as before. A busy lock is tried again at
+   * `settleRetryMs` (2/5/10/20 s), then left to the tick. `settled`: it ran under the lock; `busy`: a retry is
+   * scheduled or the retries ran out; `skipped`: missions are off or the runtime is disposed.
+   */
+  settleGoal(goalId: string): Promise<SoonResult>;
+  /**
+   * Lands a mission's verified work now (`MissionLander.landVerified` under the write lock, same try and
+   * retries as `settleGoal`), called when a mission goal ends `completed` so landing does not wait for the tick.
+   */
+  landNow(missionId: string): Promise<SoonResult>;
   /** The ports bound to the initiative and goal stores. */
   ports: { briefs: MissionBriefAdoptPort; goals: MissionGoalPort; ideas: MissionIdeaPort };
   /**

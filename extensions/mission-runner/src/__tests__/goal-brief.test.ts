@@ -1,6 +1,11 @@
-import type { BacklogItem } from '@ethosagent/types';
+import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { buildGoalBrief, CONTINUE_EARLIER_WORK } from '../act/goal-brief';
+import {
+  buildGoalBrief,
+  CONTINUE_EARLIER_WORK,
+  REDRAFT_NOTES,
+  redraftNoteOf,
+} from '../act/goal-brief';
 
 function item(over: Partial<BacklogItem> & Pick<BacklogItem, 'id' | 'rank'>): BacklogItem {
   return {
@@ -76,5 +81,68 @@ describe('buildGoalBrief', () => {
     const text = buildGoalBrief({ ...base, item: cur, backlog: [failed, later, other, cur] });
     expect(text).not.toContain('Done before this item');
     expect(text).toContain('Position: item 2 of 3');
+  });
+});
+
+describe('the redraft note (A2: YOLO rejected the last drafted checks)', () => {
+  let seq = 0;
+  const ev = (
+    kind: MissionEvent['kind'],
+    payload: Record<string, unknown>,
+    refId: string | null = null,
+  ): MissionEvent => ({
+    id: `e${++seq}`,
+    missionId: 'm1',
+    traceId: 't',
+    parentId: null,
+    kind,
+    actor: 'mission:auto',
+    refStore: refId === null ? null : 'goals',
+    refId,
+    payloadJson: JSON.stringify(payload),
+    redacted: false,
+    at: `2026-12-09T00:00:0${seq % 10}.000Z`,
+  });
+  const created = (goalId: string, itemId = 'o1') =>
+    ev('goal', { code: 'goal_created', item_id: itemId, goal_id: goalId });
+  const redraft = (goalId: string, code: string) =>
+    ev(
+      'decision',
+      { tool: 'goal_redraft', policy: 'checks_redraft', target: goalId },
+      `goal-redraft:${goalId}:${code}`,
+    );
+  const o = item({ id: 'o1', rank: 1, sourceKind: 'owner', versionId: null, state: 'in_goal' });
+
+  it('a weak_spec rejection tells the next goal to draft an executable test check', () => {
+    const events = [created('g1'), redraft('g1', 'weak_spec'), created('g2')];
+    const text = buildGoalBrief({ ...base, item: o, backlog: [o], events });
+    expect(text).toBe(`## Checks\n${REDRAFT_NOTES.weak_spec}\n\n## Item\nBody o1.`);
+    expect(text).toContain(
+      'The last checks had no strong check: draft at least one executable test check',
+    );
+  });
+
+  it('no_draft and lock_mismatch carry their own reason', () => {
+    for (const code of ['no_draft', 'lock_mismatch']) {
+      const note = redraftNoteOf(o, [created('g1'), redraft('g1', code)]);
+      expect(note).toBe(REDRAFT_NOTES[code]);
+    }
+  });
+
+  it('sits before the item inside the mission context', () => {
+    const one = item({ id: 'i1', rank: 1, state: 'done' });
+    const two = item({ id: 'i2', rank: 2, state: 'in_goal' });
+    const events = [created('g9', 'i2'), redraft('g9', 'weak_spec')];
+    const text = buildGoalBrief({ ...base, item: two, backlog: [one, two], events });
+    expect(text.startsWith('## Mission context')).toBe(true);
+    expect(text.endsWith(`## Checks\n${REDRAFT_NOTES.weak_spec}\n\n## Item\nBody i2.`)).toBe(true);
+  });
+
+  it('a newer decision on the item clears the note; another item is not affected', () => {
+    const locked = ev('decision', { tool: 'goal_checks', target: 'g2' }, 'g2');
+    expect(
+      redraftNoteOf(o, [created('g1'), redraft('g1', 'weak_spec'), created('g2'), locked]),
+    ).toBeUndefined();
+    expect(redraftNoteOf(o, [created('gx', 'other'), redraft('gx', 'weak_spec')])).toBeUndefined();
   });
 });

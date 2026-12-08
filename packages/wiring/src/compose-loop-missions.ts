@@ -20,6 +20,7 @@ import {
 } from '@ethosagent/tools-missions';
 import {
   type ExecutionPosture,
+  type HookRegistry,
   type MissionActor,
   type PersonalityConfig,
   SANDBOX_WORKLOAD_KINDS,
@@ -42,6 +43,7 @@ import type { MissionActBinding } from './mission-act-binding';
 import {
   createMissionPosturePorts,
   goalOfSessionKey,
+  isMissionOrigin,
   type MissionHostPorts,
   ownPrOf,
   UNBOUND_DEPLOY,
@@ -226,6 +228,7 @@ export function composeLoopMissions(
   });
   const landTools = missionTools(runtime, { ...base, ports }, host.act);
   for (const tool of landTools) host.tools.register(tool);
+  registerMissionSettleHook(host.loop.hooks, runtime);
   // ADR 0015 (G-MSN-EXEC): the one answer to "does this turn's exec run in the box", asked by the
   // binding's readmit and by the grant gate per call. `goals` unlisted in the workloads means a goal
   // key routes to the normal backend, so nothing is contained (same rule as `containedInSandbox`).
@@ -254,6 +257,20 @@ export function composeLoopMissions(
     workingDir: base.dataDir,
   });
   return runtime;
+}
+
+/**
+ * A mission goal parked for checks or a review (`GoalRunner.parkGoal` / `parkForReview` fire `goal_awaiting_human`)
+ * is settled now, not at the next 5-minute tick; YOLO is re-read under the write lock (`MissionsRuntime.settleGoal`).
+ * Any other goal is ignored. Pinned by `compose-missions-settle-goal.test.ts`.
+ */
+export function registerMissionSettleHook(
+  hooks: Pick<HookRegistry, 'registerVoid'>,
+  runtime: Pick<MissionsRuntime, 'settleGoal'>,
+): () => void {
+  return hooks.registerVoid('goal_awaiting_human', async (p) => {
+    if (isMissionOrigin(p.origin)) await runtime.settleGoal(p.goalId);
+  });
 }
 
 const ownMission = <M extends { personalityId: string }>(

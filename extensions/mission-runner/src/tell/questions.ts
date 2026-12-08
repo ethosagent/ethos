@@ -19,6 +19,7 @@ import {
   isClosing,
   KEY_MAX,
   LABEL_MAX,
+  ownerAnswerIn,
   type Parsed,
   parse,
   type QuestionOption,
@@ -283,6 +284,11 @@ export class MissionDecisionService {
       });
     }
     return out;
+  }
+
+  /** Who answered the newest question with `key`, and which option (`ownerAnswerIn`); null while unanswered. */
+  ownerAnswerOf(missionId: string, key: string): { option: number; actor: MissionActor } | null {
+    return ownerAnswerIn(this.#thread(missionId).events, clipText(key, KEY_MAX));
   }
 
   async ask(input: AskInput): Promise<AskResult> {

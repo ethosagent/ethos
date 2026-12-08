@@ -1,4 +1,4 @@
-import type { BacklogItem } from '@ethosagent/types';
+import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { oneLine } from '../think/model-text';
 
 /** Longest summary line kept per earlier item, and the longest outcome kept for the mission. */
@@ -18,6 +18,56 @@ function earlierLine(item: BacklogItem, n: number): string {
   return `${n}. ${oneLine(item.title, SUMMARY_MAX)}${brief === '' ? '' : `: ${brief}`}`;
 }
 
+/**
+ * What a fresh goal is told after YOLO rejected the last goal's drafted checks (`checks_redraft`, the
+ * `goal_redraft` decision `MissionGoalApprover` writes), keyed by the refusal code in its refId.
+ */
+export const REDRAFT_NOTES: Readonly<Record<string, string>> = {
+  weak_spec: 'The last checks had no strong check: draft at least one executable test check.',
+  no_draft:
+    'The last goal drafted no checks: draft checks, with at least one executable test check.',
+  lock_mismatch:
+    'The last checks named a file the workspace does not have, so they could not be locked: draft checks only against files that exist, with at least one executable test check.',
+};
+
+const payloadOf = (e: MissionEvent): Record<string, unknown> => {
+  try {
+    const p: unknown = JSON.parse(e.payloadJson);
+    return typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * The redraft note for `item`: read from the NEWEST `decision` on any goal the item has had (its goals are the
+ * `goal_created` events naming it; a decision names its goal in `payload.target`). Only when that decision is a
+ * `goal_redraft` is a note returned, so a later decision (a lock, a review) clears it.
+ */
+export function redraftNoteOf(
+  item: Pick<BacklogItem, 'id'>,
+  events: readonly MissionEvent[],
+): string | undefined {
+  const goals = new Set<string>();
+  for (const e of events) {
+    if (e.kind !== 'goal') continue;
+    const p = payloadOf(e);
+    if (p.code === 'goal_created' && p.item_id === item.id && typeof p.goal_id === 'string') {
+      goals.add(p.goal_id);
+    }
+  }
+  if (goals.size === 0) return undefined;
+  const newest = events
+    .filter((e) => e.kind === 'decision')
+    .map((e) => ({ e, p: payloadOf(e) }))
+    .filter(({ p }) => typeof p.target === 'string' && goals.has(p.target))
+    .at(-1);
+  if (newest === undefined || newest.p.tool !== 'goal_redraft') return undefined;
+  // refId: `goal-redraft:<goalId>:<code>`.
+  const code = newest.e.refId?.split(':').at(-1) ?? '';
+  return REDRAFT_NOTES[code] ?? REDRAFT_NOTES.weak_spec;
+}
+
 export interface GoalBriefInput {
   /** The mission's title (the charter's) and, when known, its outcome. */
   missionTitle: string;
@@ -25,6 +75,8 @@ export interface GoalBriefInput {
   /** The item the goal is for, and the mission's backlog (read only: nothing here writes). */
   item: BacklogItem;
   backlog: readonly BacklogItem[];
+  /** The mission's events, oldest first (read only): the source of the redraft note (`redraftNoteOf`). */
+  events?: readonly MissionEvent[];
 }
 
 /**
@@ -32,7 +84,8 @@ export interface GoalBriefInput {
  * the mission's own backlog, read only, per goal (never part of a system prompt, so the cached prefix is
  * untouched). A `plan` item is one of an ordered sequence (same version, by rank) and states its position;
  * the earlier items that are `done` are listed in order, and only then does the text claim there is earlier
- * work. An item with no done predecessor and no position is returned as its brief alone. Pinned by
+ * work. An item with no done predecessor and no position is returned as its brief alone. After YOLO rejected the
+ * item's last drafted checks, a "## Checks" note (`redraftNoteOf`) says what the fresh draft must fix. Pinned by
  * `goal-brief.test.ts` and `bridge.test.ts` ("the goal text carries the mission context").
  */
 export function buildGoalBrief(input: GoalBriefInput): string {
@@ -48,7 +101,11 @@ export function buildGoalBrief(input: GoalBriefInput): string {
   const done = pool.filter((i) => i.state === 'done' && i.rank < item.rank && i.id !== item.id);
   done.sort((a, b) => a.rank - b.rank);
   const position = sequence === null ? -1 : sequence.findIndex((i) => i.id === item.id);
-  if (done.length === 0 && position < 0) return item.bodyMd;
+  const redraft = input.events === undefined ? undefined : redraftNoteOf(item, input.events);
+  const checks = redraft === undefined ? [] : ['## Checks', redraft, ''];
+  if (done.length === 0 && position < 0) {
+    return checks.length === 0 ? item.bodyMd : [...checks, '## Item', item.bodyMd].join('\n');
+  }
 
   const lines = ['## Mission context', `Mission: ${oneLine(input.missionTitle, SUMMARY_MAX)}`];
   if (input.outcome !== undefined && input.outcome !== '') {
@@ -65,6 +122,6 @@ export function buildGoalBrief(input: GoalBriefInput): string {
     );
     lines.push('', CONTINUE_EARLIER_WORK);
   }
-  lines.push('', '## Item', item.bodyMd);
+  lines.push('', ...checks, '## Item', item.bodyMd);
   return lines.join('\n');
 }

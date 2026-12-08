@@ -1,6 +1,13 @@
-import type { BacklogItem, Goal, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Goal,
+  Mission,
+  MissionActor,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
 import { landStallFix } from '../tell/blocked';
+import type { AskInput, AskResult } from '../tell/questions';
 
 /** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
 const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
@@ -54,6 +61,28 @@ export interface LandResult {
   blocked?: { goalId: string; code: LandStall };
 }
 
+/**
+ * The `land_yolo_accepted` question (YOLO OFF only): a goal `mission:auto` accepted while YOLO held is `completed`
+ * but unmerged when the owner turns YOLO off. The merge gate no longer counts the mission's accept and a person
+ * cannot accept a `completed` goal, so the lander asks the owner ONCE per goal attempt, "Land" or "Leave".
+ */
+export interface LandYoloAcceptedPort {
+  /** The attempt `mission:auto` accepted (via `mission_yolo`) whose `verify_done` recorded `sha`; null when none. */
+  attemptOf(goalId: string, sha: string): number | null;
+  /** `MissionDecisionService.ask`, the single writer of an owner question (it never asks under YOLO). */
+  ask(input: AskInput): Promise<AskResult>;
+  /** The owner's answer to the question with `key`: the chosen option and who chose it; null while unanswered. */
+  ownerAnswerOf(missionId: string, key: string): { option: number; actor: MissionActor } | null;
+  /** Writes a person's `accept` review row for attempt N as `actor` (what `humanAcceptedAt` honours). */
+  acceptAsPerson(goalId: string, attemptN: number, actor: MissionActor): void;
+}
+
+/** The options of `land_yolo_accepted`: index 0 lands, index 1 leaves the work unmerged. */
+export const LAND_YOLO_ACCEPTED_OPTIONS = [
+  { label: 'Land', approve: true },
+  { label: 'Leave' },
+] as const;
+
 export interface MissionLanderDeps {
   view: Pick<MissionStoreNoUpdate, 'getMission' | 'listBacklog' | 'hasEvent'>;
   goals: {
@@ -61,6 +90,8 @@ export interface MissionLanderDeps {
   };
   audit: Pick<MissionAudit, 'append'>;
   port: LandPort;
+  /** Absent: a `yolo_off` stall only shows the blocked reason, as before. */
+  yoloAccepted?: LandYoloAcceptedPort;
 }
 
 /**
@@ -179,6 +210,15 @@ export class MissionLander {
           goal.verificationLevel === 'human' &&
           port.yoloOf !== undefined &&
           !(await port.yoloOf(mission.id));
+        if (yoloOff && (await this.#ownerLands(mission.id, item, goalId, goal.verifiedSha))) {
+          // The owner said "Land": their accept row now satisfies the gate, so merge in this same pass.
+          const again = await port.call(mission.id, goalId, 'git_merge', args);
+          if (again.ok || IN_PROGRESS.has(again.code)) return false;
+          if (again.code === 'ci_not_green' && again.detail !== 'red') return false;
+          const red = again.code === 'ci_not_green';
+          this.#block(mission.id, item, goalId, red ? 'ci_red' : again.code, out);
+          return red;
+        }
         this.#block(mission.id, item, goalId, yoloOff ? 'yolo_off' : merged.code, out);
         return false;
       }
@@ -189,6 +229,40 @@ export class MissionLander {
       return true;
     }
     return false;
+  }
+
+  /**
+   * `land_yolo_accepted`: true when the owner answered "Land" and their accept row was just written. Unasked, it
+   * asks (one question per goal attempt: the key carries both, and `ask` dedupes an open one); "Leave" or no answer
+   * yet is false, and the item stays `yolo_off`. Only reached with YOLO off, so `ask` opens a real question; were
+   * YOLO back on, `ask` would write an FYI instead and the mission's own accept lands again by itself.
+   * Pinned by mission-yolo-off-land-question.test.ts.
+   */
+  async #ownerLands(
+    missionId: string,
+    item: BacklogItem,
+    goalId: string,
+    sha: string,
+  ): Promise<boolean> {
+    const q = this.#deps.yoloAccepted;
+    if (q === undefined) return false;
+    const attemptN = q.attemptOf(goalId, sha);
+    if (attemptN === null) return false;
+    const key = `land_yolo_accepted:${goalId}:${attemptN}`;
+    const answer = q.ownerAnswerOf(missionId, key);
+    if (answer === null) {
+      await q.ask({
+        missionId,
+        key,
+        text: `The mission accepted the goal for "${item.title}" on its own while YOLO was on. YOLO is off now, so it cannot merge that work by itself. Land it as your accept, or leave it unmerged?`,
+        options: LAND_YOLO_ACCEPTED_OPTIONS.map((o) => ({ ...o })),
+        recommended: 0,
+      });
+      return false;
+    }
+    if (answer.option !== 0) return false;
+    q.acceptAsPerson(goalId, attemptN, answer.actor);
+    return true;
   }
 
   /** One `fyi` per goal and reason code: the refId carries both, `hasEvent` is the dedupe. */
