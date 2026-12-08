@@ -79,7 +79,10 @@ const MOUNTED_CLONE_SCRIPT =
   BUNDLE_TO_FILE +
   `${MOUNTED_INIT_HEAD}git fetch -q "$f" refs/heads/main; ` +
   `if ${FOLDER_HAS_CONTENT}; then git reset -q --mixed FETCH_HEAD; ` +
-  `if [ -n "$(git status --porcelain --untracked-files=all)" ]; then ${FOLDER_REFUSE}; fi; ` +
+  // A `git status` that FAILS is a refusal, never a clean folder: `[ -n "$(git status ...)" ]` would read its
+  // empty output as "no change". Pinned by mission-seed.test.ts ("a failing `git status` ... refuses").
+  `s=$(git status --porcelain --untracked-files=all) || { ${FOLDER_REFUSE}; }; ` +
+  `if [ -n "$s" ]; then ${FOLDER_REFUSE}; fi; ` +
   'else git reset -q --hard FETCH_HEAD; fi';
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
@@ -206,8 +209,29 @@ export async function seedGoalWorkspace(
   // branch" lands on a branch `branchOfCommit` returns (never `main`). Only a fresh seed gets one.
   const onGoalBranch = async (): Promise<boolean> =>
     (await box(['git', '-C', MISSION_REPO_DIR, 'checkout', '-q', '-b', goalBranch])).code === 0;
-  const present = await box(['test', '-d', mounted ? MISSION_GIT_DIR : `${MISSION_REPO_DIR}/.git`]);
+  // Seeded means the git dir AND this goal's branch exist (one box call): a git dir alone may be a half-made
+  // seed. Pinned by mission-seed.test.ts ("a git dir without the goal branch is seeded, not skipped").
+  const present = await box([
+    'sh',
+    '-c',
+    'test -d "$1" && git -C "$2" rev-parse --verify -q "refs/heads/$3" >/dev/null',
+    'sh',
+    mounted ? MISSION_GIT_DIR : `${MISSION_REPO_DIR}/.git`,
+    MISSION_REPO_DIR,
+    goalBranch,
+  ]);
   if (present.code === 0) return { ok: true };
+  // A seed that fails after its repo exists removes what it made, so a retry never meets a half-made one. A
+  // mounted folder is never wiped: only the git dir (outside the folder) and, for an init, the README it wrote.
+  // A non-mounted clone needed an empty dir, so everything in it is the clone's. Best effort; the seed already failed.
+  const abandon = async (how: 'init' | 'clone'): Promise<void> => {
+    const script = mounted
+      ? `rm -rf "\${GIT_DIR:?}"${how === 'init' ? '; rm -f "$1/README.md"' : ''}`
+      : how === 'init'
+        ? 'rm -rf "$1/.git"'
+        : 'find "$1" -mindepth 1 -delete';
+    await box(['sh', '-c', script, 'sh', MISSION_REPO_DIR]);
+  };
 
   const remote = await d.remoteOf(missionId);
   let mainSha = '';
@@ -228,14 +252,19 @@ export async function seedGoalWorkspace(
       : await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
     if (init.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
     if (init.code !== 0) return failed('init_failed');
-    if (!(await setIdentity())) return failed('identity_failed');
+    // From here the repo exists: any failure removes it (`abandon`) so a retry starts clean.
+    const undo = async (why: string): Promise<SeedResult> => {
+      await abandon('init');
+      return failed(why);
+    };
+    if (!(await setIdentity())) return undo('identity_failed');
     // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
     // (H2), and `captureBaseline` refuses an empty tree, so the first commit holds a README.md. The
     // id is a positional argument of the script and of `git commit`, never part of a shell string.
     const wrote = await box(['sh', '-c', README_SCRIPT, 'sh', MISSION_REPO_DIR, missionId]);
-    if (wrote.code !== 0) return failed('initial_commit_failed');
+    if (wrote.code !== 0) return undo('initial_commit_failed');
     const added = await box(['git', '-C', MISSION_REPO_DIR, 'add', 'README.md']);
-    if (added.code !== 0) return failed('initial_commit_failed');
+    if (added.code !== 0) return undo('initial_commit_failed');
     const born = await box([
       'git',
       '-C',
@@ -245,8 +274,8 @@ export async function seedGoalWorkspace(
       '-m',
       `mission ${missionId}: start`,
     ]);
-    if (born.code !== 0) return failed('initial_commit_failed');
-    return (await onGoalBranch()) ? { ok: true } : failed('branch_failed');
+    if (born.code !== 0) return undo('initial_commit_failed');
+    return (await onGoalBranch()) ? { ok: true } : undo('branch_failed');
   }
   if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
   const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);
@@ -278,8 +307,13 @@ export async function seedGoalWorkspace(
     );
     if (cloned.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
     if (cloned.code !== 0) return failed('clone_failed');
-    if (!(await setIdentity())) return failed('identity_failed');
-    return (await onGoalBranch()) ? { ok: true } : failed('branch_failed');
+    if (!(await setIdentity())) {
+      await abandon('clone');
+      return failed('identity_failed');
+    }
+    if (await onGoalBranch()) return { ok: true };
+    await abandon('clone');
+    return failed('branch_failed');
   } catch {
     return failed('bundle_failed');
   } finally {
