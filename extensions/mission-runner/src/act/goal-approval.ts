@@ -49,8 +49,10 @@ export interface GoalReviewVerdictFacts {
   /** At least one check and every one of them passed. */
   checksAllPass: boolean;
   rubricFail: number;
-  /** Rubric items judged `contested` or `unverifiable`: the only thing a YOLO accept waives. */
+  /** Rubric items judged `contested` or `unverifiable`: what a YOLO accept may waive, unless no judge voted on them. */
   rubricUnsettled: number;
+  /** Rubric items `unverifiable` with no judge vote at all (`reviewFactsOf`): a YOLO accept never waives these. */
+  rubricUnjudged: number;
   /** The attempt's review reason names a missing outcome: never waived. */
   missingOutcome: boolean;
 }
@@ -65,19 +67,37 @@ export interface GoalReviewFacts {
 /**
  * The one rule for a YOLO accept that may also LAND (G-MSN-VERIFY): no tamper flag, no `weak_spec` (flag or no
  * strong check), at least one check and every check passing, no failed rubric item, no missing outcome, and a
- * score at or over the threshold. The only thing waived is an unsettled (contested or unverifiable) rubric item.
- * Used by `MissionGoalApprover` (decide) and by `landableAt` (the merge gate, packages/wiring), so the two cannot
- * disagree. Pinned by goal-approval-yolo.test.ts and mission-human-accept-gate.test.ts.
+ * score at or over the threshold, and no rubric item that no judge voted on. The only things waived are contested
+ * items and items the judges voted on and could not settle. Used by `MissionGoalApprover` (decide) and by
+ * `landableAt` (the merge gate, packages/wiring), so the two cannot disagree. Pinned by goal-approval-yolo.test.ts
+ * ("an unjudged rubric item blocks autoLandable") and mission-human-accept-gate.test.ts.
  */
 export function autoLandable(v: GoalReviewVerdictFacts): boolean {
   return (
     !v.tampered &&
+    v.rubricUnjudged === 0 &&
     !v.flags.includes('weak_spec') &&
     v.strongChecks > 0 &&
     v.checksAllPass &&
     v.rubricFail === 0 &&
     !v.missingOutcome &&
     v.score >= v.threshold
+  );
+}
+
+/**
+ * Whether another attempt could change the verdict (YOLO retries only then). False when: the attempt is
+ * tampered (the same work trips the same flag), the spec is weak, an outcome is missing, or the checks all pass,
+ * no rubric item failed, and every unsettled item is one no judge voted on (a retry cannot add a judge).
+ * Pinned by goal-approval-yolo.test.ts ("neither landable nor retryable", "tamper flag", "no judge").
+ */
+export function autoRetryable(v: GoalReviewVerdictFacts): boolean {
+  if (v.tampered || v.flags.includes('weak_spec') || v.missingOutcome) return false;
+  return !(
+    v.checksAllPass &&
+    v.rubricFail === 0 &&
+    v.rubricUnjudged > 0 &&
+    v.rubricUnsettled === v.rubricUnjudged
   );
 }
 
@@ -107,9 +127,9 @@ export interface MissionGoalApproverDeps {
  * A goal in `needs_review` (`port.reviewOf`): a standard mission only reports it (one `fyi`
  * `goal_needs_review` per goal and reason, which opens the blocked code). A YOLO mission decides it from
  * the last verdict through `port.decideReview` (the review service, no second writer of goal status):
- * a landable attempt (`autoLandable`) is accepted, a non-landable one with attempts left is retried, and a
- * non-landable one with none left gets NO decision (the goal stays in `needs_review` with its `goal_needs_review`
- * fyi and blocked code, so a person can accept it; never an auto-reject). One `decision` event (tool
+ * a landable attempt (`autoLandable`) is accepted, a non-landable one with attempts left that a retry could
+ * change (`autoRetryable`) is retried, and any other gets NO decision (the goal stays in `needs_review` with its
+ * `goal_needs_review` fyi and blocked code, so a person can accept it; never an auto-reject). One `decision` event (tool
  * `goal_review`) records an accept or a retry. At most one decision per goal and
  * attempt: its `refId` is `goal-review:<goal>:<attempts used>`, checked with `view.hasEvent` before
  * deciding. A refused decision, or a review with no verdict facts, falls back to the report above.
@@ -254,6 +274,8 @@ export class MissionGoalApprover {
     const pass = verdict !== undefined && autoLandable(verdict);
     // Not landable with no attempt left: NO decision (never an auto-reject): the review stays for a person.
     if (!pass && attemptsUsed >= maxAttempts) return false;
+    // Not landable and a retry cannot change it (tamper, weak spec, missing outcome, nothing a judge could settle): leave it.
+    if (!pass && verdict !== undefined && !autoRetryable(verdict)) return false;
     const kind = pass ? 'accept' : 'retry';
     const reason = asked.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
     const judged =

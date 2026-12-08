@@ -242,6 +242,7 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
       checksFailed?: number;
       rubricFail?: number;
       rubricUnsettled?: number;
+      rubricUnjudged?: number;
       missingOutcome?: boolean;
       used?: number;
       max?: number;
@@ -264,6 +265,7 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
         checksAllPass: checks > 0 && checksPassed === checks,
         rubricFail: o.rubricFail ?? 0,
         rubricUnsettled: o.rubricUnsettled ?? 0,
+        rubricUnjudged: o.rubricUnjudged ?? 0,
         missingOutcome: o.missingOutcome ?? false,
       },
       attemptsUsed: o.used ?? 1,
@@ -290,14 +292,57 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
     expect(r.events).toEqual([]);
   });
 
-  it('an attempt that tripped a tamper flag is NOT accepted even when every check passed', async () => {
+  it('an attempt that tripped a tamper flag is neither accepted nor retried: a retry would redo the same work', async () => {
     const r = rig({
       results: NOT_PARKED,
       reviewOf: () =>
         review({ flags: ['test_infra_changed'], tampered: true, reason: 'test_infra_changed: x' }),
     });
+    const out = await r.run();
+    expect(r.decided).toEqual([]);
+    expect(r.decisions).toEqual([]);
+    expect(out.review).toMatchObject({ goalId: 'g1' });
+    expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
+  });
+
+  it('every check passed but the rubric has no judge: no retry and no accept', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () =>
+        review({ rubricUnsettled: 1, rubricUnjudged: 1, reason: 'unverifiable rubric item r1' }),
+    });
+    const out = await r.run();
+    expect(r.decided).toEqual([]);
+    expect(r.decisions).toEqual([]);
+    expect(out.review).toMatchObject({ goalId: 'g1' });
+    expect(r.events.map((e) => e.payload.code)).toEqual(['goal_needs_review']);
+  });
+
+  it('a contested rubric item that leaves the score under the threshold is retried', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ rubricUnsettled: 1, score: 0.5 }),
+    });
     await r.run();
     expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
+  });
+
+  it('an unjudged item beside a contested one is not landable but is retried (the judges could settle it)', async () => {
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ rubricUnsettled: 2, rubricUnjudged: 1 }),
+    });
+    await r.run();
+    expect(r.decided.map((d) => d.kind)).toEqual(['retry']);
+  });
+
+  it.each([
+    ['a weak spec flag', { flags: ['weak_spec'] }],
+    ['a missing outcome', { missingOutcome: true, rubricUnsettled: 1 }],
+  ] as const)('%s is neither landable nor retryable: no decision', async (_name, o) => {
+    const r = rig({ results: NOT_PARKED, reviewOf: () => review(o) });
+    await r.run();
+    expect(r.decided).toEqual([]);
   });
 
   it('a non-landable attempt with attempts left is auto-retried', async () => {
@@ -333,10 +378,8 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
     ['a failing check', { checksFailed: 1, checksPassed: 1 }],
     ['an unverifiable check', { checksPassed: 1 }],
     ['no check at all', { checks: 0 }],
-    ['a weak spec flag', { flags: ['weak_spec'] }],
     ['no strong check', { strongChecks: 0 }],
     ['a failed rubric item', { rubricFail: 1 }],
-    ['a missing outcome', { missingOutcome: true, rubricUnsettled: 1 }],
     ['a score under the threshold', { score: 0.5 }],
   ] as const)('%s is not landable: retried, never accepted', async (_name, o) => {
     const r = rig({ results: NOT_PARKED, reviewOf: () => review(o) });
@@ -347,6 +390,11 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
   it('autoLandable is the one predicate: it waives only an unsettled rubric item', () => {
     expect(autoLandable(review({ rubricUnsettled: 2 }).verdict)).toBe(true);
     expect(autoLandable(review({ tampered: true }).verdict)).toBe(false);
+  });
+
+  it('an unjudged rubric item blocks autoLandable', () => {
+    expect(autoLandable(review({ rubricUnsettled: 1, rubricUnjudged: 1 }).verdict)).toBe(false);
+    expect(autoLandable(review({ rubricUnsettled: 1, rubricUnjudged: 0 }).verdict)).toBe(true);
   });
 
   it('a standard mission is untouched: the blocked code opens, no decision', async () => {

@@ -212,10 +212,38 @@ describe('createGoalChecksApprover review decisions', () => {
         checksAllPass: false,
         rubricFail: 1,
         rubricUnsettled: 2,
+        rubricUnjudged: 1,
         missingOutcome: false,
       },
       attemptsUsed: 2,
       maxAttempts: 4,
+    });
+  });
+
+  it('rubricUnjudged counts unverifiable rubric items that no judge voted on', () => {
+    const vote = {
+      alias: 'j',
+      family: 'f',
+      met: null,
+      score: null,
+      rationale: 'unsure',
+      evidenceIds: [],
+    };
+    const { port } = over({
+      verdict: {
+        score: 1,
+        perCriterion: [
+          crit({ method: 'sandbox', pass: true, status: 'pass', strength: 'strong' }),
+          crit({ id: 'r1', method: 'panel', pass: false, status: 'unverifiable', judges: [] }),
+          crit({ id: 'r2', method: 'panel', pass: false, status: 'unverifiable' }),
+          crit({ id: 'r3', method: 'panel', pass: false, status: 'unverifiable', judges: [vote] }),
+          crit({ id: 'r4', method: 'panel', pass: false, status: 'contested', judges: [vote] }),
+        ],
+      },
+    });
+    expect(port.reviewOf?.('g1')?.verdict).toMatchObject({
+      rubricUnsettled: 4,
+      rubricUnjudged: 2,
     });
   });
 

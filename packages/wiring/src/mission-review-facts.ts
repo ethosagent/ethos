@@ -47,12 +47,15 @@ export function reviewFactsOf(
     strongChecks: 0,
     rubricFail: 0,
     rubricUnsettled: 0,
+    rubricUnjudged: 0,
   };
   for (const c of verdict.perCriterion) {
     const outcome = outcomeOf(c, o.threshold);
     if (isRubric(c)) {
       if (outcome === 'fail') f.rubricFail++;
       else if (outcome === 'unsettled') f.rubricUnsettled++;
+      // No judge voted at all (a personality with no judge model): nothing could settle it, so it is never waived.
+      if (c.status === 'unverifiable' && (c.judges?.length ?? 0) === 0) f.rubricUnjudged++;
       continue;
     }
     f.checks++;
