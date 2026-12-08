@@ -570,16 +570,69 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "actor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "branch": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "class": {
                 "type": "string"
               },
               "createdAt": {
                 "type": "string"
               },
+              "fromSha": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "goalTitle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "id": {
                 "type": "string"
               },
               "parentActionId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "redoable": {
+                "type": "boolean"
+              },
+              "sha": {
                 "anyOf": [
                   {
                     "type": "string"
@@ -601,6 +654,9 @@
                 "type": "string"
               },
               "target": {
+                "type": "string"
+              },
+              "toolName": {
                 "type": "string"
               },
               "undoable": {
@@ -2028,6 +2084,73 @@
       "required": [
         "questions",
         "fyis"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
+  "missions.redo": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "actionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionId"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "parentActionId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "enum": [
+                "intent",
+                "done",
+                "failed",
+                "undone",
+                "undo_failed",
+                "unresolved"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "class",
+            "parentActionId",
+            "state"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "action"
       ],
       "type": "object"
     },

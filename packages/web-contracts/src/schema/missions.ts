@@ -167,6 +167,18 @@ export const MissionActionRowSchema = z.object({
   parentActionId: z.string().nullable(),
   undoable: z.boolean(),
   createdAt: z.string(),
+  /** The ledger row's tool (`git_push`, `undo`, `redo`, ...): a `redo` row re-applied `parentActionId`. */
+  toolName: z.string().optional(),
+  /** Who recorded it: the intent event's actor (`mission:<id>`, `web:admin`, `cli`, ...); null when unknown. */
+  actor: z.string().nullable().optional(),
+  /** The title of the backlog item whose goal made it; null when the row has no goal. */
+  goalTitle: z.string().nullable().optional(),
+  /** From the recorded recipe: the branch pushed or moved, the commit it landed, and a merge's previous head (all-zero: empty). */
+  branch: z.string().nullable().optional(),
+  sha: z.string().nullable().optional(),
+  fromSha: z.string().nullable().optional(),
+  /** The server's hint for Redo (`missions.redo`): an undone `git_push` / `git_merge` with no open or done redo. */
+  redoable: z.boolean().optional(),
 });
 export type MissionActionRow = z.infer<typeof MissionActionRowSchema>;
 
@@ -278,6 +290,13 @@ export const MissionsUndoOutputSchema = z.object({
     state: MissionActionRowSchema.shape.state,
   }),
 });
+/**
+ * Redo one undone `git_push` / `git_merge` as the owner (`MissionsRuntime.redoAction`, actor
+ * `web:admin`, owner cookie only). The answer is the new redo row. 409 `CONFLICT` with `data.reason`
+ * (`not_undone`, `not_verified`, `not_fast_forward`, `already_redone`, ...); 404 for an unknown action.
+ */
+export const MissionsRedoInputSchema = z.object({ actionId: z.string().min(1) }).strict();
+export const MissionsRedoOutputSchema = MissionsUndoOutputSchema;
 /**
  * Lift the circuit breaker's pause on one action class as the owner (`MissionsRuntime.resumeClass`,
  * actor `web:admin`). 409 `CONFLICT` with `data.reason` `not_paused` when the class is not paused,
@@ -600,6 +619,7 @@ export const MISSION_CLI_VERBS: readonly string[] = [
   'questions',
   'answer',
   'undo',
+  'redo',
   'promote',
   'demote',
   'resume-class',

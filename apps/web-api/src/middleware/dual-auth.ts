@@ -139,6 +139,8 @@ export const SCOPE_MAP: Record<string, Record<string, string>> = {
     pause: 'missions:write',
     resume: 'missions:write',
     undo: 'missions:write',
+    // Re-lands work the owner took back: the owner's cookie session only, like promote.
+    redo: COOKIE_ONLY,
     activate: COOKIE_ONLY,
     stop: COOKIE_ONLY,
     ideaDecide: COOKIE_ONLY,

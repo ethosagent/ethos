@@ -304,6 +304,7 @@
     "missions.preflight",
     "missions.promote",
     "missions.questions",
+    "missions.redo",
     "missions.reports",
     "missions.resume",
     "missions.resumeClass",

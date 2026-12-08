@@ -47,7 +47,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // `preflight` saves nothing and ticks nothing, and exits 1 when any check fails.
 // `questions <id>` lists the open questions (full text) and recent FYIs; `answer <id> <questionId>
 // <option|skip|undo>` answers one as actor `cli` and is refused from an agent shell (`agentShellGuard`).
-// `undo <id> <actionId>`, `promote <id>` and `demote <id>` live in missions-undo.ts and are refused from an
+// `undo <id> <actionId>`, `redo <id> <actionId>`, `promote <id>` and `demote <id>` live in missions-undo.ts and are refused from an
 // agent shell too (`missions-cli-undo.test.ts`); so is `resume-class <id> <class>`
 // (`missions-cli-resume-class.test.ts`).
 // Agent shell guard: `answer`, `activate`, `resume`, `idea ... adopt`, `... reject` and `... retry` (all
@@ -67,7 +67,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject | retry) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | redo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject | retry) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -90,6 +90,7 @@ export interface MissionsCommandDeps {
     | 'answerQuestion'
     | 'save'
     | 'undoAction'
+    | 'redoAction'
     | 'resumeClass'
     | 'enqueueWake'
   > &
@@ -541,6 +542,7 @@ export async function runMissionsCommand(
     }
 
     case 'undo':
+    case 'redo':
     case 'promote':
     case 'demote':
       return runUndoVerb(verb, positionals(rest), deps, (what) => agentShellGuard(deps, what));

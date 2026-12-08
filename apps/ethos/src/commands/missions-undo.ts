@@ -1,5 +1,10 @@
 import { EthosError } from '@ethosagent/types';
-import { type MissionsRuntime, moveMissionLevel, undoRefusal } from '@ethosagent/wiring';
+import {
+  type MissionsRuntime,
+  moveMissionLevel,
+  redoRefusal,
+  undoRefusal,
+} from '@ethosagent/wiring';
 import type { MissionsCommandDeps, MissionsOutput } from './missions';
 
 // `ethos missions undo <id> <actionId>`, `promote <id>` and `demote <id>` (plan missions Task 3.4).
@@ -12,7 +17,7 @@ import type { MissionsCommandDeps, MissionsOutput } from './missions';
 // shell"). Split from missions.ts for its size limit.
 
 export type UndoCommandDeps = Pick<MissionsCommandDeps, 'storage' | 'dataDir'> & {
-  missions: Pick<MissionsRuntime, 'open' | 'transition' | 'save' | 'undoAction'>;
+  missions: Pick<MissionsRuntime, 'open' | 'transition' | 'save' | 'undoAction' | 'redoAction'>;
 };
 
 const invalid = (cause: string, action: string): EthosError =>
@@ -28,9 +33,9 @@ const busy = (): EthosError =>
 const notFound = (cause: string, action: string): EthosError =>
   new EthosError({ code: 'NOT_FOUND', cause, action });
 
-/** Throws the EthosError for a refused undo; `Nothing was changed` holds for every ledger refusal. */
-function undoRefused(code: string, missionId: string): never {
-  const r = undoRefusal(code);
+/** Throws the EthosError for a refused undo or redo; `Nothing was changed` holds for every refusal before an effect. */
+function undoRefused(code: string, missionId: string, redo = false): never {
+  const r = redo ? redoRefusal(code) : undoRefusal(code);
   const action =
     r.kind === 'forbidden'
       ? 'Run this from the terminal or the web admin session.'
@@ -85,9 +90,49 @@ export async function runResumeClass(
   };
 }
 
-/** `undo`, `promote` or `demote`; `positionals` are the arguments after the verb, flags removed. */
+/**
+ * `ethos missions redo <id> <actionId>`: re-applies one undone `git_push` / `git_merge` as actor
+ * `cli` (`MissionsRuntime.redoAction` -> `MissionActionLedger.redo`, the path `missions.redo` runs).
+ * Refused from an agent shell through `guard` (`missions-cli-redo.test.ts`, "from an agent shell").
+ */
+async function runRedo(
+  missionId: string,
+  actionId: string | undefined,
+  deps: UndoCommandDeps,
+  guard: (what: string) => void,
+): Promise<MissionsOutput> {
+  if (actionId === undefined) {
+    throw invalid(
+      'redo needs a mission id and an action id',
+      'ethos missions redo <id> <actionId>',
+    );
+  }
+  guard('redoing an action');
+  const { view } = await deps.missions.open();
+  if (view.getMission(missionId) === null) {
+    throw notFound(
+      `mission "${missionId}" does not exist`,
+      'Check the id with "ethos missions list".',
+    );
+  }
+  if (!view.listActions(missionId).some((a) => a.id === actionId)) {
+    throw notFound(
+      `action "${actionId}" is not in mission "${missionId}"`,
+      `See the actions with "ethos missions export ${missionId}".`,
+    );
+  }
+  const r = await deps.missions.redoAction(actionId, 'cli');
+  if (r === null) throw busy();
+  if (!r.ok) return undoRefused(r.code, missionId, true);
+  return {
+    lines: [`${actionId}: redone (redo action ${r.action.id})`],
+    data: { action: r.action },
+  };
+}
+
+/** `undo`, `redo`, `promote` or `demote`; `positionals` are the arguments after the verb, flags removed. */
 export async function runUndoVerb(
-  verb: 'undo' | 'promote' | 'demote',
+  verb: 'undo' | 'redo' | 'promote' | 'demote',
   positionals: readonly string[],
   deps: UndoCommandDeps,
   guard: (what: string) => void,
@@ -95,6 +140,7 @@ export async function runUndoVerb(
   const [missionId, actionId] = positionals;
   if (missionId === undefined)
     throw invalid(`${verb} needs a mission id`, `ethos missions ${verb} <id>`);
+  if (verb === 'redo') return runRedo(missionId, actionId, deps, guard);
   if (verb === 'undo') {
     if (actionId === undefined) {
       throw invalid(

@@ -23,10 +23,8 @@ function requireAdminSession(context: unknown): void {
 }
 
 /**
- * For the nine methods SCOPE_MAP.missions gives a `missions:read` or `missions:write` scope: the
- * owner cookie, or an API key that already passed the scope check in middleware/dual-auth.ts
- * (a key without the scope never reaches here). Anything else is 403. The key acts as `web:admin`
- * like the cookie does; the five methods that change what a mission may do keep `requireAdminSession`.
+ * The nine SCOPE_MAP.missions-scoped methods: the owner cookie or a key that passed dual-auth.ts, else
+ * 403; the key acts as `web:admin`. Methods that widen a mission, and `redo`, use `requireAdminSession`.
  */
 function requireOwnerOrScopedKey(context: unknown): void {
   const method = (context as { _authMethod?: unknown })._authMethod;
@@ -101,6 +99,10 @@ export const missionsRouter = {
   undo: os.missions.undo.handler(({ input, context }) => {
     requireOwnerOrScopedKey(context);
     return context.missions.undo(input.actionId, viaOf(context));
+  }),
+  redo: os.missions.redo.handler(({ input, context }) => {
+    requireAdminSession(context);
+    return context.missions.redo(input.actionId);
   }),
   promote: os.missions.promote.handler(({ input, context }) => {
     requireAdminSession(context);

@@ -20,6 +20,7 @@ import {
   MissionsListOutputSchema,
   MissionsPreflightOutputSchema,
   MissionsQuestionsOutputSchema,
+  MissionsRedoOutputSchema,
   type MissionsReportsInputSchema,
   MissionsReportsOutputSchema,
   MissionsResumeClassOutputSchema,
@@ -49,6 +50,7 @@ import {
   readMissionCharterFile,
   readMissionsSettings,
   readMissionsSettingsSha256,
+  redoRefusal,
   resolveMissionRuntime,
   runMissionPreflight,
   saveMissionsSettings,
@@ -56,6 +58,7 @@ import {
 } from '@ethosagent/wiring';
 import { ORPCError } from '@orpc/server';
 import type { z } from 'zod';
+import { actionRowOf } from './missions-actions';
 
 // The web side of missions (plan missions Task 1.9). Every state change and charter save made here
 // is attributed to WEB_ADMIN_ACTOR, a constant: no method takes an actor, and no input schema has
@@ -249,6 +252,10 @@ export class MissionsService {
         a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1,
       )
       .slice(0, REPORTS_ON_DETAIL);
+    const actions = view.listActions(m.id);
+    const goalTitles = new Map(
+      ideas.flatMap((i) => (i.goalId === null ? [] : [[i.goalId, i.title] as const])),
+    );
     return MissionsGetOutputSchema.parse({
       mission: this.summary(m, view, await this.enabled()),
       charterYaml: file?.yaml ?? null,
@@ -277,26 +284,13 @@ export class MissionsService {
         deliveryRef: r.deliveryRef,
         attempts: r.attempts,
       })),
-      actions: view
-        .listActions(m.id)
+      actions: actions
+        .slice()
         .sort((a, b) =>
           a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1,
         )
         .slice(0, ACTIONS_ON_DETAIL)
-        .map((a) => ({
-          id: a.id,
-          class: a.actionClass,
-          target: a.target,
-          state: a.state,
-          parentActionId: a.parentActionId,
-          // The ledger's own test (`MissionActionLedger.undo`); the button is a hint, the ledger decides.
-          undoable:
-            a.state === 'done' &&
-            a.reversible &&
-            a.undoRecipeJson !== null &&
-            a.actionClass !== 'undo',
-          createdAt: a.createdAt,
-        })),
+        .map((a) => actionRowOf(a, actions, { getEvent: (e) => view.getEvent(e), goalTitles })),
       charterLevel: file?.charter?.level ?? null,
     });
   }
@@ -484,6 +478,33 @@ export class MissionsService {
       throw new ORPCError(code, { status, message: why.message, data: { reason: why.reason } });
     }
     return MissionsUndoOutputSchema.parse({ action: r.action });
+  }
+
+  /**
+   * Re-applies one undone `git_push` / `git_merge` as `web:admin` through the one redo path
+   * (`MissionsRuntime.redoAction` -> `MissionActionLedger.redo`). A refusal is worded by
+   * `redoRefusal`: 409 `CONFLICT` with `data.reason`, 404 or 403. The rpc lets only the owner's
+   * cookie session reach this (`requireAdminSession`, SCOPE_MAP `redo: COOKIE_ONLY`).
+   */
+  async redo(actionId: string): Promise<Out<typeof MissionsRedoOutputSchema>> {
+    const runtime = await this.opts.runtime();
+    let r: Awaited<ReturnType<MissionsRuntime['redoAction']>>;
+    try {
+      r = await runtime.redoAction(actionId, WEB_ADMIN_ACTOR);
+    } catch (err) {
+      const coded = missionErrorOf(err);
+      if (coded === null) throw err;
+      return refusal(coded.code, coded.message);
+    }
+    if (r === null) throw busy();
+    if (!r.ok) {
+      const why = redoRefusal(r.code);
+      const status = why.kind === 'conflict' ? 409 : why.kind === 'forbidden' ? 403 : 404;
+      const code =
+        why.kind === 'conflict' ? 'CONFLICT' : why.kind === 'forbidden' ? 'FORBIDDEN' : 'NOT_FOUND';
+      throw new ORPCError(code, { status, message: why.message, data: { reason: why.reason } });
+    }
+    return MissionsRedoOutputSchema.parse({ action: r.action });
   }
 
   /**

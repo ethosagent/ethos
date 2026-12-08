@@ -25,6 +25,7 @@ function withRows(rows: { reports?: unknown[]; decideThrows?: Error }) {
     answerQuestion: standalone.missions.answerQuestion,
     save: standalone.missions.save,
     undoAction: standalone.missions.undoAction,
+    redoAction: standalone.missions.redoAction,
     resumeClass: standalone.missions.resumeClass,
     enqueueWake: standalone.missions.enqueueWake,
     decideIdea: async (...a) => {
