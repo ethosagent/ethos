@@ -77,6 +77,8 @@ const SERVER_SIDE_CODES = new Set(['server_error', 'internal_error', 'internal',
  * whatever its detail text says. Pinned by `__tests__/transient-classification.test.ts`.
  */
 function streamFailureTransient(error: string): boolean | undefined {
+  // A stream cut off before `response.completed` (transport.ts) carries no vendor code.
+  if (/stream ended without response\.completed/i.test(error)) return true;
   const m = STREAM_FAILURE_RE.exec(error);
   if (!m) return undefined;
   const vendorCode = m[1]?.trim().toLowerCase();

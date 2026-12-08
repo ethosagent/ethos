@@ -36,6 +36,15 @@ describe('isTransientError: Responses API mid-stream failures', () => {
     ).toBe(false);
   });
 
+  it('retries a cut-off stream that ended without response.completed', () => {
+    expect(
+      isTransientError(
+        'Codex Responses API stream ended without response.completed — the response was cut off',
+        'llm_error',
+      ),
+    ).toBe(true);
+  });
+
   it('keeps existing rate-limit behaviour and never retries aborts', () => {
     expect(
       isTransientError('Codex Responses API stream error (rate_limit_exceeded): slow', 'llm_error'),
