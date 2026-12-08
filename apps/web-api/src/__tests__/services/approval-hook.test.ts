@@ -154,7 +154,9 @@ describe('createWebApprovalHook', () => {
           args: null,
         });
         const granted = new ApprovalsService({ allowlist });
-        expect(await hookFor(key, { approvals: granted })(payload({ personalityId: 'p1' }))).toBeNull();
+        expect(
+          await hookFor(key, { approvals: granted })(payload({ personalityId: 'p1' })),
+        ).toBeNull();
         expect(granted.pendingCount()).toBe(0);
       },
     );
