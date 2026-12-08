@@ -82,7 +82,9 @@ export type PreflightCheckId =
   | 'think_ports'
   | 'network'
   | 'workspace_folder'
-  | 'workspace_folder_live';
+  | 'workspace_folder_live'
+  | 'workspace_network'
+  | 'workspace_network_open';
 
 export interface PreflightCheck {
   id: PreflightCheckId;

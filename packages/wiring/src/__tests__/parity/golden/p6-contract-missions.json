@@ -1175,6 +1175,37 @@
                 }
               ]
             },
+            "network": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": {
+                      "enum": [
+                        "charter",
+                        "default"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "enum": [
+                        "none",
+                        "open"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "source"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sandbox": {
               "additionalProperties": false,
               "properties": {
@@ -1693,7 +1724,9 @@
                   "think_ports",
                   "network",
                   "workspace_folder",
-                  "workspace_folder_live"
+                  "workspace_folder_live",
+                  "workspace_network",
+                  "workspace_network_open"
                 ],
                 "type": "string"
               },

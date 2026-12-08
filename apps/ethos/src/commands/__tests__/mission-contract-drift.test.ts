@@ -103,6 +103,8 @@ describe('missions contract drift', () => {
       network: true,
       workspace_folder: true,
       workspace_folder_live: true,
+      workspace_network: true,
+      workspace_network_open: true,
     };
     expect([...MissionStateSchema.options].sort()).toEqual(Object.keys(states).sort());
     expect(MissionLevelSchema.options.map((o) => String(o.value)).sort()).toEqual(

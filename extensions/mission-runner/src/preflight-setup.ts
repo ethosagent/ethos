@@ -1,4 +1,5 @@
 import type { MissionCharter } from '@ethosagent/types';
+import { workspaceNetworkOf } from './charter';
 import type { PreflightCheck, PreflightCheckId, PreflightInput } from './preflight';
 
 /**
@@ -287,6 +288,39 @@ async function workspaceFolderChecks(
 }
 
 /**
+ * `workspace_network_open` / `workspace_network` (G-MSN-WSNET, ADR 0017), only for a docker box (the one
+ * provider `workspace.network` governs). The box is open by default, so the standing warning is about the open
+ * network and the metadata address; an explicit `none` warns about the other cost, failing package installs.
+ * Both are warnings: the owner chose the value or the default, and neither stops the mission.
+ */
+function workspaceNetworkChecks(charter: MissionCharter, input: PreflightInput): PreflightCheck[] {
+  const provider = charter.workspace?.provider ?? input.defaultSandboxProvider;
+  if (provider !== FOLDER_PROVIDER) return [];
+  if (workspaceNetworkOf(charter) === 'none') {
+    return [
+      {
+        id: 'workspace_network',
+        status: 'warn',
+        code: 'workspace_network',
+        message:
+          'the box has no network: package installs (npm, pip) and downloads fail, so a mission that needs packages cannot build',
+        fix: 'if the mission needs packages, set workspace.network: open in the charter (or remove the line, open is the default); only the owner can loosen it',
+      },
+    ];
+  }
+  return [
+    {
+      id: 'workspace_network_open',
+      status: 'warn',
+      code: 'workspace_network_open',
+      message:
+        'the box can reach the internet, including the cloud metadata address. Fine on a laptop; on a cloud VM it can read the instance credentials',
+      fix: 'on a cloud VM set workspace.network: none in the charter; on a laptop no action is needed',
+    },
+  ];
+}
+
+/**
  * `think_ports`: a level 1+ mission plans each version through the host's planning turn. A host that
  * did not compose it never plans, so the mission would sit locked with nothing to do. There is no
  * config key for it: the host that runs ticks composes it, so the fix is where to run the mission.
@@ -323,6 +357,7 @@ export async function setupChecks(
 ): Promise<PreflightCheck[]> {
   const out = await charterChecks(charter, input);
   out.push(...(await workspaceFolderChecks(charter, input)));
+  out.push(...workspaceNetworkChecks(charter, input));
   if (charter.level >= 1) out.push(await thinkPortsCheck(input));
   if (charter.level >= 1) {
     const probe = input.probes.setupSettings;

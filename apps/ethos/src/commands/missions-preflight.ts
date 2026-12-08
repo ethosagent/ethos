@@ -20,6 +20,8 @@ const CHECK_LABELS: Record<PreflightCheck['id'], string> = {
   network: 'personality network policy allows the granted hosts',
   workspace_folder: 'workspace folder is safe to mount',
   workspace_folder_live: 'workspace folder is live on this machine',
+  workspace_network: 'the box has no network',
+  workspace_network_open: 'the box can reach the internet',
 };
 const STATUS_WORD: Record<PreflightCheck['status'], string> = {
   pass: 'PASS',

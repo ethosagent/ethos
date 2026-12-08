@@ -1,5 +1,6 @@
 import type { MissionCharter } from '@ethosagent/types';
 import { BUILTIN_CODING_AGENT } from '../act/posture';
+import { workspaceNetworkOf } from '../charter';
 
 /**
  * The "Runs on" line of a mission (plan missions DT27, "The mission page shows what it runs on"):
@@ -50,6 +51,8 @@ export interface MissionRuntimeView {
   codeAt: string | null;
   /** The charter's `workspace.folder`, as written: the host folder the box mounts, live (G-MSN-WSFOLDER). Null when unset. */
   codeFolder: string | null;
+  /** The docker box's network and whether the charter said so (G-MSN-WSNET); null for any other provider. */
+  network: { value: 'none' | 'open'; source: 'charter' | 'default' } | null;
   /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <folder> (live)" with a workspace folder, else " · Code: <remote> (clone it to see the code)" with a git grant */
   line: string;
 }
@@ -74,6 +77,9 @@ export function renderRunsOnLine(
       : view.codeAt === null
         ? []
         : [`Code: ${view.codeAt} (clone it to see the code)`]),
+    ...(view.network === null || view.network === undefined
+      ? []
+      : [`Network: ${view.network.value}${view.network.source === 'default' ? ' (default)' : ''}`]),
   ].join(' · ');
 }
 
@@ -124,6 +130,14 @@ export async function resolveMissionRuntime(
 
   const codeAt = input.charter?.grant?.git?.remote ?? null;
   const codeFolder = workspace?.folder ?? null;
-  const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder };
+  // `workspace.network` governs only the docker box, so no other provider shows a network.
+  const network: MissionRuntimeView['network'] =
+    sandbox.provider === 'docker'
+      ? {
+          value: workspaceNetworkOf({ workspace }),
+          source: workspace?.network === undefined ? 'default' : 'charter',
+        }
+      : null;
+  const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder, network };
   return { ...parts, line: renderRunsOnLine(parts, input.personalityId) };
 }

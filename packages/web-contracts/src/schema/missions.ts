@@ -121,6 +121,11 @@ export const MissionRunsOnSchema = z.object({
   codeAt: z.string().nullable().optional(),
   /** The charter's `workspace.folder`: the host folder the box mounts live; null (or absent) when unset. */
   codeFolder: z.string().nullable().optional(),
+  /** The docker box's network (G-MSN-WSNET) and whether the charter said so; null (or absent) for any other provider. */
+  network: z
+    .object({ value: z.enum(['none', 'open']), source: z.enum(['charter', 'default']) })
+    .nullable()
+    .optional(),
   /** The whole "Runs on" line, as `ethos missions show` prints it. */
   line: z.string(),
 });
@@ -450,6 +455,8 @@ export const MissionPreflightCheckSchema = z.object({
     'network',
     'workspace_folder',
     'workspace_folder_live',
+    'workspace_network',
+    'workspace_network_open',
   ]),
   /** `skipped`: this host could not honestly run the check; `message` says why. */
   status: z.enum(['pass', 'fail', 'warn', 'skipped']),
@@ -549,6 +556,7 @@ export const MISSION_CHARTER_FIELD_KEYS: readonly string[] = [
   'workspace.provider',
   'workspace.coding_agent',
   'workspace.folder',
+  'workspace.network',
   'versions',
   'initiatives',
   'grant.github',

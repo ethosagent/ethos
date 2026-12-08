@@ -26,6 +26,8 @@ const LABEL: Record<MissionPreflightCheck['id'], string> = {
   network: 'Personality network policy allows the granted hosts',
   workspace_folder: 'Workspace folder is safe to mount',
   workspace_folder_live: 'Workspace folder is live on this machine',
+  workspace_network: 'The box has no network',
+  workspace_network_open: 'The box can reach the internet',
 };
 
 /** The setup check's answer as rows: what was checked, how it came out, and the fix when it did not. */

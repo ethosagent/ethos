@@ -47,6 +47,12 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
     'text',
     'A new or empty folder on this machine that the box works in, live. Empty keeps the code sealed in the box.',
   ),
+  c(
+    'workspace.network',
+    'Box network',
+    'text',
+    'open (the default) lets the box reach the internet so npm and pip installs work, including the cloud metadata address; none cuts it off. Only you can change none to open.',
+  ),
   c('versions', 'Versions', 'json', 'A list of { id, done_when }. At least one.'),
   c('initiatives', 'Initiatives', 'json', 'Initiative ids this mission takes over, as a list.'),
   c('grant.github', 'Grant: GitHub', 'json', 'Repositories and what it may do in them.'),
