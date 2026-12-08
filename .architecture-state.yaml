@@ -333,7 +333,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 75, contains: "export function autoLandable" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 94, contains: "export function autoRetryable" }
     - { path: extensions/goal-verifier/src/verifier.ts, line: 483, contains: "const anchored = ctx.lock.payload.lockedFiles.length > 0;" }
-    - { path: packages/wiring/src/goal-verification.ts, line: 251, contains: "export const workerSandboxed" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 256, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/verified-gate.ts, line: 42, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
     - { path: extensions/mission-runner/src/act/activation.ts, line: 24, contains: "export function signedActivation" }

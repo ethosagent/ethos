@@ -190,6 +190,11 @@ export interface GoalVerification {
   channelApprovers(platform: string): ReadonlySet<string>;
   /** The judge slots the panel was built with; `[]` when no judge is configured. */
   judgeSlots: readonly JudgeSlot[];
+  /**
+   * True when at least one judge can vote: a cross slot exists, or `sameFamily` is `allow`. The same-family slot is
+   * always in `judgeSlots` yet under `review` it never decides alone (extensions/goal-verifier `createJudgePanel`).
+   */
+  judgeCanVote: boolean;
   /** Every panel warning raised at compose time, the same ones logged; `goals.verifierStatus` shows these as is. */
   panelWarnings: readonly PanelWarning[];
 }
@@ -601,6 +606,7 @@ export async function createGoalVerification(
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),
     channelApprovers,
     judgeSlots: panel.slots,
+    judgeCanVote: cross !== null || settings.judge.sameFamily === 'allow',
     panelWarnings,
   };
 }
