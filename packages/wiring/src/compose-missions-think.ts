@@ -52,24 +52,36 @@ const PROTECTED_BRANCHES = new Set(['main', 'master']);
 
 /**
  * The goal's own branch at `sha`, read in the goal's box (`for-each-ref --points-at`). The first
- * plain branch name that is not `main` or `master` wins; none (a detached commit, only `main`) is
- * `undefined` and the lander reports `no_branch` instead of guessing.
+ * plain branch name that is not `main`, `master` or the granted remote's own default branch (its
+ * `symbolic-ref --short HEAD`, which `git_push` refuses too) wins; none (a detached commit, only
+ * `main`) is `undefined` and the lander reports `no_branch` instead of guessing. Pinned by
+ * `compose-missions-think.test.ts`.
  */
-async function branchOfCommit(
+export async function branchOfCommit(
   exec: GitExec,
   missionId: string,
   goalId: string,
   sha: string,
+  remote?: string,
 ): Promise<string | undefined> {
   const out = await exec(
     ['for-each-ref', `--points-at=${sha}`, '--format=%(refname:short)', 'refs/heads/'],
     { cwd: '', missionId, where: 'worktree', workspaceKey: `goal:${goalId}` },
   );
   if (out.code !== 0) return undefined;
+  let remoteDefault: string | undefined;
+  if (remote !== undefined) {
+    const head = await exec(['--git-dir', remote, 'symbolic-ref', '--short', 'HEAD'], {
+      cwd: remote,
+      missionId,
+      where: 'remote',
+    });
+    if (head.code === 0) remoteDefault = head.stdout.trim();
+  }
   return out.stdout
     .split('\n')
     .map((l) => l.trim())
-    .find((b) => isPlainBranchName(b) && !PROTECTED_BRANCHES.has(b));
+    .find((b) => isPlainBranchName(b) && !PROTECTED_BRANCHES.has(b) && b !== remoteDefault);
 }
 
 export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
@@ -125,7 +137,8 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
           port: {
             remoteOf,
             onDefault: (missionId, remote, sha) => onDefaultBranch(gitExec, missionId, remote, sha),
-            branchOf: (missionId, goalId, sha) => branchOfCommit(gitExec, missionId, goalId, sha),
+            branchOf: async (missionId, goalId, sha) =>
+              branchOfCommit(gitExec, missionId, goalId, sha, await remoteOf(missionId)),
             call: landTool,
           },
         });

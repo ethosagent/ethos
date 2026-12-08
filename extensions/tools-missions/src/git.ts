@@ -31,8 +31,10 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  *   (`branch_exists`), and the undo deletes the ref only while it still points at the pushed sha
  *   (`git update-ref -d <ref> <sha>` is a compare-and-delete). Pinned by "undo deletes the pushed
  *   branch, and only while ...".
- * Limitation: `main`, `master` and `HEAD` are refused (`protected_branch`); landing on the default
- *   branch is `git_merge` (Task 3.1, level 2). Limitation: the remote is compared as a path, so a
+ * Limitation: `main`, `master`, `HEAD` and the remote's own default branch (its `symbolic-ref --short
+ *   HEAD`, so `trunk` on a repo made with `init -b trunk`) are refused (`protected_branch`; the last
+ *   pinned by "refuses the remote's own default branch"); landing on the default branch is
+ *   `git_merge` (Task 3.1, level 2). Limitation: the remote is compared as a path, so a
  *   symlinked spelling of the granted directory is a different remote (`normalizeGitRemotePath`).
  */
 
@@ -186,6 +188,19 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
       }
       // The remote is read on the HOST (`where: 'remote'`); no argv sent to the box names its path.
       const onRemote = { cwd: remote, missionId: mission.missionId, where: 'remote' } as const;
+      // The remote's own default branch is protected whatever it is called: a push of it would CREATE
+      // the default branch of an empty repo, and only `git_merge` moves it (`symbolic-ref --short HEAD`
+      // is on the host-git allow-list, `remoteAllowed`). Pinned by `git-push.test.ts` (review 3, M3).
+      const defaultBranch = await deps.exec(
+        ['--git-dir', remote, 'symbolic-ref', '--short', 'HEAD'],
+        onRemote,
+      );
+      if (defaultBranch.code === 0 && defaultBranch.stdout.trim() === branch) {
+        return inputInvalid(
+          'protected_branch: the remote default branch is not pushable',
+          'branch',
+        );
+      }
       const listed = await deps.exec(
         ['--git-dir', remote, 'for-each-ref', '--format=%(objectname)', ref(branch)],
         onRemote,

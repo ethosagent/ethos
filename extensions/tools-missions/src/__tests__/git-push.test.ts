@@ -251,6 +251,20 @@ describe('git_push', () => {
     expect(await branches()).toEqual([]);
   });
 
+  it("refuses the remote's own default branch whatever its name, so an empty repo's default is never created by a push (review 3, M3)", async () => {
+    const trunk = join(dir, 'trunk.git');
+    await git(dir, 'init', '--bare', '-q', '-b', 'trunk', trunk);
+    await git(work, 'branch', 'trunk');
+    const { tool, rows } = toolOf();
+    const r = await exec(tool, { remote: trunk, branch: 'trunk' });
+    expect(r).toMatchObject({ ok: false, code: 'input_invalid' });
+    expect((r as { error: string }).error).toContain('protected_branch');
+    expect(rows.size).toBe(0);
+    expect(await git(trunk, 'for-each-ref', '--format=%(refname:short)')).toBe('');
+    // Any other branch still pushes to that repo.
+    expect(await exec(tool, { remote: trunk, branch: 'feat/login' })).toMatchObject({ ok: true });
+  });
+
   it('refuses a branch that already exists on the remote (so undo-by-delete is always right)', async () => {
     await git(work, 'push', '-q', bare, 'feat/login');
     writeFileSync(join(work, 'b.txt'), 'more');
