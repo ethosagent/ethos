@@ -1,8 +1,8 @@
-// Review 3, H1: the tick gives its write lock back while a Think turn or a git call runs, so an owner
-// pause or save does not wait for it (`missions_busy`) and the tick takes the lock again before its
-// next write. Enforcers: `outsideTickLock` / `createMissionTickLock` (mission-tick-lock.ts),
-// `createMissionTick` (binds it), `createMissionThinkTurn` (the model call runs outside it, the hold
-// and the settle inside), `outsideTick` on the host git exec.
+// Review 3, H1 (narrowed in review 4): the tick gives its write lock back while a Think turn's model
+// call runs, so an owner pause or save does not wait for it (`missions_busy`) and the tick takes the
+// lock again before its next write. Git calls (landing, bundle) stay under the lock. Enforcers:
+// `outsideTickLock` / `createMissionTickLock` (mission-tick-lock.ts), `createMissionTick` (binds it),
+// `createMissionThinkTurn` (the model call runs outside it, the hold and the settle inside).
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,12 +10,7 @@ import { join } from 'node:path';
 import type { MissionRunner, TickResult } from '@ethosagent/mission-runner';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMissionTick } from '../compose-missions-tick';
-import {
-  createMissionTickLock,
-  outsideTick,
-  outsideTickLock,
-  tickLockState,
-} from '../mission-tick-lock';
+import { createMissionTickLock, outsideTickLock, tickLockState } from '../mission-tick-lock';
 import { tryAcquireMissionWriteLock } from '../mission-write-lock';
 
 let dir: string;
@@ -104,24 +99,88 @@ describe('the tick gives its write lock back during a slow call', () => {
     if (after.ok) after.release();
   });
 
-  it('a slow git exec (a landing) runs outside the lock, through outsideTick', async () => {
-    const slow = gate();
-    const git = outsideTick(async (args: string[]) => {
-      slow.enter();
-      await slow.done;
-      return `ran ${args.join(' ')}`;
+  it('two overlapping outside calls: the lock is free while either runs and held once both end', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 40, release: first.release });
+    const a = gate();
+    const b = gate();
+    const order: string[] = [];
+    await held.run(async () => {
+      const callA = outsideTickLock(async () => {
+        a.enter();
+        await a.done;
+      }).then(() => order.push('a'));
+      await a.entered;
+      const callB = outsideTickLock(async () => {
+        b.enter();
+        await b.done;
+      }).then(() => order.push('b'));
+      await b.entered;
+      // A ends first: it must not return "holding" while B still runs outside.
+      a.open();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(order).toEqual([]);
+      const mid = await tryAcquireMissionWriteLock(dir, 0);
+      expect(mid.ok).toBe(true);
+      if (mid.ok) mid.release();
+      b.open();
+      await Promise.all([callA, callB]);
+      expect(order).toHaveLength(2);
+      const other = await tryAcquireMissionWriteLock(dir, 0);
+      expect(other.ok).toBe(false);
+      if (other.ok) other.release();
     });
-    let out: string | undefined;
-    const ticking = tickWith(async () => {
-      out = await git(['push']);
-    })();
-    await slow.entered;
-    const owner = await tryAcquireMissionWriteLock(dir, 0);
-    expect(owner.ok).toBe(true);
-    if (owner.ok) owner.release();
+    held.release();
+    const free = await tryAcquireMissionWriteLock(dir, 0);
+    expect(free.ok).toBe(true);
+    if (free.ok) free.release();
+  });
+
+  it('an abandoned call never takes the lock again once the tick has ended', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 40, release: first.release });
+    const slow = gate();
+    let call: Promise<void> | undefined;
+    await held.run(async () => {
+      call = outsideTickLock(async () => {
+        slow.enter();
+        await slow.done;
+      });
+      call.catch(() => {});
+      await slow.entered;
+    });
+    // The runner abandoned the run (`#bounded`) and the tick ended: the binding is closed.
+    held.release();
     slow.open();
-    await ticking;
-    expect(out).toBe('ran push');
+    await expect(call).rejects.toThrow('missions_lock_lost');
+    const free = await tryAcquireMissionWriteLock(dir, 0);
+    expect(free.ok).toBe(true);
+    if (free.ok) free.release();
+  });
+
+  it('keeps fn error as the cause when the lock cannot be taken again', async () => {
+    const first = await tryAcquireMissionWriteLock(dir, 0);
+    if (!first.ok) throw new Error('setup');
+    const held = createMissionTickLock({ dataDir: dir, waitMs: 30, release: first.release });
+    const boom = new Error('model down');
+    const squatter: { release?: () => void } = {};
+    let caught: unknown;
+    await held.run(async () => {
+      try {
+        await outsideTickLock(async () => {
+          const other = await tryAcquireMissionWriteLock(dir, 0);
+          if (other.ok) squatter.release = other.release;
+          throw boom;
+        });
+      } catch (err) {
+        caught = err;
+      }
+    });
+    squatter.release?.();
+    expect(String((caught as Error).message)).toMatch(/^missions_busy/);
+    expect((caught as Error).cause).toBe(boom);
   });
 
   it('holds the lock again once the call returns, so the next write is under it', async () => {
@@ -173,7 +232,6 @@ describe('the tick gives its write lock back during a slow call', () => {
 
   it('an unbound caller just runs the call, and the state reads false', async () => {
     expect(await outsideTickLock(async () => 7)).toBe(7);
-    expect(await outsideTick(async (a: number) => a + 1)(1)).toBe(2);
     expect(tickLockState.yielding()).toBe(false);
     expect(tickLockState.lost()).toBe(false);
   });

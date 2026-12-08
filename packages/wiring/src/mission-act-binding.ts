@@ -24,7 +24,6 @@ import {
   type HostGit,
   type HostSpawn,
 } from './mission-host-git';
-import { outsideTick } from './mission-tick-lock';
 import {
   createMaterializer,
   type MaterializeResult,
@@ -172,9 +171,9 @@ export function createMissionActBinding(deps: {
           stagingDirOf,
           verifyRoot,
         });
-  // Host and box git run with the tick's write lock given back (`outsideTick`): a push or merge is
-  // slow, writes no mission row, and its ledger rows are written around the call, under the lock.
-  const gitExec = outsideTick(createMissionGitExec({ host, boxes }));
+  // Git runs UNDER the tick's write lock (review 4: only the Think model call gives it back), each
+  // call bounded by its own git timeout; see `mission-tick-lock.ts`.
+  const gitExec = createMissionGitExec({ host, boxes });
   const bundleOf: GitBundleOf =
     stateDir === undefined || gitBin === null
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
