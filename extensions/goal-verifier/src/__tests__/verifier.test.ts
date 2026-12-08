@@ -72,7 +72,7 @@ describe('createGoalVerifier', () => {
       const cr = r.perCriterion.find((c) => c.id === 'c1');
       expect(cr?.status).toBe('fail');
       expect(cr?.gap).toContain('build prints ok');
-      expect(cr?.gap).toContain('exit code 1, expected 0');
+      expect(cr?.gap).toContain('exit code must be 0 but was 1');
       expect(cr?.gap).not.toContain('AKIAIOSFODNN7EXAMPLE');
       expect(cr?.gap?.length).toBeLessThan(1000);
       expect(cr?.evidenceIds?.length).toBeGreaterThan(0);

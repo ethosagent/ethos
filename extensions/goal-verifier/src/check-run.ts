@@ -416,15 +416,21 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     if (c.kind === 'command') {
       const want = c.expectExit ?? 0;
       if (r.exitCode !== want) {
-        return failed(c, `exit code ${r.exitCode ?? 'none'}, expected ${want}`, rows);
+        return failed(c, `exit code must be ${want} but was ${r.exitCode ?? 'none'}`, rows);
       }
       if (c.stdout) {
-        const m = evaluateMatcher(c.stdout, r.stdout, { truncated: r.stdoutTruncated });
-        if (!m.ok) return failed(c, `stdout: ${m.detail}`, rows);
+        const m = evaluateMatcher(c.stdout, r.stdout, {
+          truncated: r.stdoutTruncated,
+          subject: 'stdout',
+        });
+        if (!m.ok) return failed(c, m.detail, rows);
       }
       if (c.stderr) {
-        const m = evaluateMatcher(c.stderr, r.stderr, { truncated: r.stderrTruncated });
-        if (!m.ok) return failed(c, `stderr: ${m.detail}`, rows);
+        const m = evaluateMatcher(c.stderr, r.stderr, {
+          truncated: r.stderrTruncated,
+          subject: 'stderr',
+        });
+        if (!m.ok) return failed(c, m.detail, rows);
       }
       return passed(c, `exit code ${want}`, rows);
     }
@@ -463,11 +469,14 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
       return failed(c, `request failed: ${res.error ?? 'unknown error'}`, [row]);
     const expected = Array.isArray(c.expectStatus) ? c.expectStatus : [c.expectStatus];
     if (!expected.includes(res.status)) {
-      return failed(c, `status ${res.status}, expected ${expected.join(' or ')}`, [row]);
+      return failed(c, `status must be ${expected.join(' or ')} but was ${res.status}`, [row]);
     }
     if (c.body_match) {
-      const m = evaluateMatcher(c.body_match, res.body, { truncated: res.truncated });
-      if (!m.ok) return failed(c, `body: ${m.detail}`, [row]);
+      const m = evaluateMatcher(c.body_match, res.body, {
+        truncated: res.truncated,
+        subject: 'body',
+      });
+      if (!m.ok) return failed(c, m.detail, [row]);
     }
     return passed(c, `status ${res.status}`, [row]);
   }
@@ -523,8 +532,8 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const row = await put(ctx, 'check_stdout', 'runner', c.id, content, 'text/plain');
     if (!c.exists) return failed(c, `${c.path} exists`, [row]);
     if (c.content) {
-      const m = evaluateMatcher(c.content, content, { truncated: cut });
-      if (!m.ok) return failed(c, `content: ${m.detail}`, [row]);
+      const m = evaluateMatcher(c.content, content, { truncated: cut, subject: 'content' });
+      if (!m.ok) return failed(c, m.detail, [row]);
     }
     return passed(c, `${c.path} exists`, [row]);
   }
