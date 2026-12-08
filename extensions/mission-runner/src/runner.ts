@@ -543,6 +543,7 @@ export class MissionRunner {
         if (this.#stopped(signal)) return null;
         this.#deps.versions?.markStarted(current, ran);
         facts.budget = ran.budgetRefused === undefined ? {} : { refused: ran.budgetRefused };
+        facts.start = ran.startBlocked;
         // Verified commits land (level 2+), then a finished version is achieved. Neither failure
         // stops the tick: both are retried on the next one.
         try {

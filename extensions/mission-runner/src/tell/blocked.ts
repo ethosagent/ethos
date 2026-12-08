@@ -31,6 +31,8 @@ export const BLOCKED_CODES = [
   'goal_no_checks',
   'goal_checks_unlockable',
   'goal_needs_review',
+  'seed_waiting',
+  'waiting_earlier_item',
   'no_progress',
   'tick_failed',
 ] as const;
@@ -146,6 +148,28 @@ export function blockedCopy(
       }[known];
       const fix = landStallFix(known, goal);
       return { sentence, fix: `${fix.charAt(0).toUpperCase()}${fix.slice(1)}` };
+    }
+    case 'seed_waiting': {
+      // `detail` is `<title>\n<folder>\n<remote>\n<paths>` (`ActBridge`); no paths means the box was unreachable.
+      const [title = 'An item', folder = '', remote = '', paths = ''] = (detail ?? '').split('\n');
+      if (paths === '') {
+        return {
+          sentence: `${title} is waiting: its goal box could not be reached.`,
+          fix: `It starts again on its own within 10 minutes; if it keeps happening run \`ethos missions preflight ${id}\`.`,
+        };
+      }
+      const main = remote === '' ? 'the remote' : `${remote} main`;
+      return {
+        sentence: `${title} is waiting: the workspace folder ${folder} has changes that are not on ${main} or in an earlier goal's work (${paths}).`,
+        fix: `Move those files out of the folder, or commit them to ${main} yourself; the item starts again on its own within 10 minutes.`,
+      };
+    }
+    case 'waiting_earlier_item': {
+      const [title = 'An item', earlier = 'an earlier item'] = (detail ?? '').split('\n');
+      return {
+        sentence: `${title} waits for ${earlier}, whose work has not been accepted yet.`,
+        fix: `Accept or retry ${earlier}'s goal on the Goals page.`,
+      };
     }
     case 'verifier_unverifiable':
       return {
@@ -375,6 +399,8 @@ export interface BlockedFacts {
    * (`land_blocked`; `MissionLander`'s `LAND_STALLS`).
    */
   land?: { ciNotGreen: boolean; blocked?: { goalId: string; code: LandStall } };
+  /** The item the goal starts did not start, and why (`seed_waiting`, `waiting_earlier_item`); absent: none waited. */
+  start?: ActBridgeResult['startBlocked'] | undefined;
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
   failed?: string;
 }
@@ -470,6 +496,12 @@ export class BlockedTracker {
       checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
       checks.push(['land_blocked', facts.land.blocked !== undefined]);
     }
+    // `start` is set by every run that reached the goal starts (`undefined` then means nothing waited), so
+    // the key's presence says whether to end the reasons; `facts.budget` is set on the same runs.
+    if (facts.budget !== undefined || 'start' in facts) {
+      checks.push(['seed_waiting', facts.start?.code === 'seed_waiting']);
+      checks.push(['waiting_earlier_item', facts.start?.code === 'waiting_earlier_item']);
+    }
     checks.push(['tick_failed', facts.failed !== undefined]);
     for (const [code, holds] of checks) {
       // `refused` opens the posture reason; a tick that got this far acted, so it ends it.
@@ -481,15 +513,23 @@ export class BlockedTracker {
           code === 'item_failed' ? stuck : undefined,
           code === 'tick_failed'
             ? facts.failed
-            : facts.land?.blocked && code === 'land_blocked'
-              ? `${facts.land.blocked.code}\n${facts.land.blocked.goalId}`
-              : facts.goal?.review && code === 'goal_needs_review'
-                ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
-                : refused && code === 'goal_budget_refused'
-                  ? [refused.code, refused.usd, refused.capUsd, refused.usedUsd, perDay ?? ''].join(
-                      '\n',
-                    )
-                  : undefined,
+            : facts.start?.code === code && code === 'seed_waiting'
+              ? facts.start.detail
+              : facts.start?.code === code && code === 'waiting_earlier_item'
+                ? `${facts.start.title}\n${facts.start.earlierTitle ?? ''}`
+                : facts.land?.blocked && code === 'land_blocked'
+                  ? `${facts.land.blocked.code}\n${facts.land.blocked.goalId}`
+                  : facts.goal?.review && code === 'goal_needs_review'
+                    ? `${facts.goal.review.goalId}\n${facts.goal.review.reason}`
+                    : refused && code === 'goal_budget_refused'
+                      ? [
+                          refused.code,
+                          refused.usd,
+                          refused.capUsd,
+                          refused.usedUsd,
+                          perDay ?? '',
+                        ].join('\n')
+                      : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }

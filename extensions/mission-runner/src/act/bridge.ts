@@ -25,6 +25,7 @@ import {
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
 import { buildGoalBrief } from './goal-brief';
+import { SEED_RETRY_MS } from './goal-ended';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
 import { adoptPlanItems } from './plan-adopt';
 import {
@@ -197,6 +198,11 @@ export interface ActBridgeDeps {
   /** Marks a backlog item as a bug fix (exempt from a scope lock); default never. */
   isBug?: (item: Pick<BacklogItem, 'sourceKind'>) => boolean;
   now?: () => number;
+  /**
+   * The checked commit (`verifiedSha`) of a goal, or null. Present: a code item does not start while an
+   * earlier done plan code item's goal has none (`waiting_earlier_item`). Absent: the rule is off.
+   */
+  verifiedShaOf?: (goalId: string) => string | null | undefined;
   /** How long a claim with no goal waits before another run may retry it. Default 5 minutes. */
   reclaimAfterMs?: number;
 }
@@ -215,6 +221,19 @@ export interface ActBridgeResult {
    * as `goal_budget_refused`; pinned by `bridge-budget.test.ts`.
    */
   budgetRefused?: { code: MissionBudgetRefusalCode; usd: number; capUsd: number; usedUsd: number };
+  /**
+   * An item the run did not start and why (the first one): `seed_waiting` (a seed block, retried within
+   * 10 minutes) or `waiting_earlier_item`. `BlockedTracker` shows it as the code of the same name.
+   */
+  startBlocked?: {
+    code: 'seed_waiting' | 'waiting_earlier_item';
+    itemId: string;
+    title: string;
+    /** `seed_waiting`: `<title>\n<folder>\n<remote>\n<paths>`. */
+    detail?: string;
+    /** `waiting_earlier_item`: the earlier item's title. */
+    earlierTitle?: string;
+  };
 }
 
 const DEFAULT_RECLAIM_MS = 5 * 60_000;
@@ -448,6 +467,59 @@ export class ActBridge {
     return item;
   }
 
+  /**
+   * Why `item` must not start now, or undefined. `seed_waiting`: its newest `goal_ended` was a requeue after a
+   * seed block less than `SEED_RETRY_MS` ago (derived from events, so it survives a restart).
+   * `waiting_earlier_item`: an earlier-rank done plan code item has no checked commit (`deps.verifiedShaOf`),
+   * so this goal would seed without its work. Pinned by `seed-requeue.test.ts`.
+   */
+  #startWait(
+    charter: MissionCharter,
+    item: BacklogItem,
+    events: readonly MissionEvent[],
+  ): ActBridgeResult['startBlocked'] {
+    const { store, verifiedShaOf } = this.#deps;
+    const nowMs = (this.#deps.now ?? Date.now)();
+    for (const e of [...events].reverse()) {
+      if (e.kind !== 'goal') continue;
+      const p = payloadRecord(e.payloadJson);
+      if (p?.code !== 'goal_ended' || p.item_id !== item.id) continue;
+      if (p.requeued === true && nowMs - Date.parse(e.at) < SEED_RETRY_MS) {
+        const error = typeof p.error === 'string' ? p.error : '';
+        const paths = /seed_folder_diverged: (.*)$/.exec(error)?.[1] ?? '';
+        const detail = [
+          item.title,
+          charter.workspace?.folder ?? '',
+          charter.grant.git?.remote ?? '',
+          paths,
+        ].join('\n');
+        return { code: 'seed_waiting', itemId: item.id, title: item.title, detail };
+      }
+      break;
+    }
+    if (item.kind !== 'code' || verifiedShaOf === undefined) return undefined;
+    const earlier = store
+      .listBacklog(item.missionId)
+      .filter(
+        (i) =>
+          i.sourceKind === 'plan' &&
+          i.kind === 'code' &&
+          i.state === 'done' &&
+          i.goalId !== null &&
+          i.rank < item.rank &&
+          !verifiedShaOf(i.goalId),
+      )
+      .sort((a, b) => a.rank - b.rank)[0];
+    return earlier === undefined
+      ? undefined
+      : {
+          code: 'waiting_earlier_item',
+          itemId: item.id,
+          title: item.title,
+          earlierTitle: earlier.title,
+        };
+  }
+
   async #startGoals(
     mission: Mission,
     charter: MissionCharter,
@@ -462,7 +534,14 @@ export class ActBridge {
       .listBacklog(mission.id)
       .filter((i) => i.state === 'adopted' || (i.state === 'in_goal' && i.goalId === null))
       .sort((a, b) => a.rank - b.rank);
+    const events = store.listEvents(mission.id);
     for (const listed of todo) {
+      // A requeued seed block waits 10 minutes; a code goal never builds on earlier work nobody accepted.
+      const waits = this.#startWait(charter, listed, events);
+      if (waits !== undefined) {
+        out.startBlocked ??= waits;
+        continue;
+      }
       // One code goal in flight per mission: they share the one box and repo (`plan-adopt.test.ts`).
       // The item's own stale claim does not count against it.
       if (
@@ -565,6 +644,17 @@ export class ActBridge {
 /** True when the option names a repo or path (a `code` item): its effects are not just sandbox-local. */
 function optionEffectsOf(option: string): boolean {
   return optionEffects(option).some((e) => e.class !== 'workspace');
+}
+
+function payloadRecord(payloadJson: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(payloadJson);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? Object.fromEntries(Object.entries(parsed))
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function indexOf(payloadJson: string): number {

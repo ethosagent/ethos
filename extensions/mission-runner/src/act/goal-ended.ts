@@ -11,12 +11,17 @@ import { findGoalHold } from './goal-hold';
  */
 export const COST_CAP_TEXT_PREFIX = "Stopped at the goal's cost cap";
 
+/** A goal error that is a seed block, not a failure of the item's work: the folder differs, or the box could not be reached. */
+const SEED_BLOCK = /mission_seed_failed: (?:seed_folder_diverged|box_unavailable|box_probe_failed)/;
+/** How long the bridge leaves a requeued item alone, derived from its newest requeued `goal_ended` event. */
+export const SEED_RETRY_MS = 10 * 60_000;
+
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
 export type MissionGoalEndStatus = 'completed' | 'exhausted' | 'failed' | 'cancelled';
 
 export interface GoalEndedDeps {
   store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId' | 'listReservations'>;
-  machine: Pick<MissionStateMachine, 'settleBacklogForGoal'>;
+  machine: Pick<MissionStateMachine, 'settleBacklogForGoal' | 'requeueAfterSeed'>;
   budget: Pick<MissionBudget, 'settle'>;
 }
 
@@ -54,6 +59,19 @@ export function createOnGoalEnded(
     if (!goal.origin.startsWith('mission:')) return;
     const item = deps.store.findBacklogByGoalId(goal.id);
     if (item === null || goal.origin !== `mission:${item.missionId}`) return;
+    // A seed block never fails the item (G-MSN-WSFOLDER): back to `adopted`, the hold settled at what the goal
+    // spent, no retry counted; the bridge waits 10 minutes (`SEED_RETRY_MS`). Pinned by `seed-requeue.test.ts`.
+    if (status === 'failed' && SEED_BLOCK.test(goal.errorText ?? '')) {
+      const requeued = deps.machine.requeueAfterSeed(goal.id, {
+        status,
+        verificationLevel,
+        extra: { error: goal.errorText },
+      });
+      const held = requeued === null ? null : findGoalHold(deps.store, item.missionId, item.id);
+      if (held !== null)
+        deps.budget.settle(held.id, goal.costUsd ?? 0, missionActor(item.missionId));
+      return;
+    }
     // A goal the cost cap stopped carries its reason and text on `goal_ended`, which the report tells.
     const capped =
       status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)

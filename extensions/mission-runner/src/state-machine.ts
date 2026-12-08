@@ -13,7 +13,7 @@ import type {
 } from '@ethosagent/types';
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
-import { parkItem, settleParkedItem } from './backlog-moves';
+import { parkItem, settleItemForGoal, settleParkedItem } from './backlog-moves';
 import { retryFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
@@ -538,31 +538,26 @@ export class MissionStateMachine {
    */
   settleBacklogForGoal(
     goalId: string,
-    to: Extract<BacklogItem['state'], 'done' | 'failed' | 'parked'>,
+    to: Extract<BacklogItem['state'], 'done' | 'failed' | 'parked' | 'adopted'>,
     detail: { status: string; verificationLevel: string | null; extra?: Record<string, unknown> },
   ): BacklogItem | null {
-    const { store, audit } = this.#deps;
-    return store.atomic(() => {
-      const item = store.findBacklogByGoalId(goalId);
-      if (item === null || item.state !== 'in_goal') return null;
-      audit.append({
-        missionId: item.missionId,
-        kind: 'goal',
-        actor: 'system',
-        refStore: 'goals',
-        refId: goalId,
-        ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
-        payload: {
-          code: 'goal_ended',
-          item_id: item.id,
-          goal_id: goalId,
-          status: detail.status,
-          verification_level: detail.verificationLevel,
-          item_state: to,
-          ...detail.extra,
-        },
-      });
-      return store.setBacklogState(item.id, to);
+    return settleItemForGoal(this.#deps, goalId, to, detail);
+  }
+
+  /**
+   * A goal that ended on a seed block (`seed_folder_diverged`, `box_unavailable`, `box_probe_failed`) never
+   * fails its item: `in_goal` back to `adopted`, the goal cleared, with a `goal_ended` event marked
+   * `requeued` (the bridge waits 10 minutes from it, and no retry is counted: `retryCounts` reads
+   * `decision` events only). Null when no item has this goal or it is not `in_goal`. Pinned by
+   * `seed-requeue.test.ts`.
+   */
+  requeueAfterSeed(
+    goalId: string,
+    detail: { status: string; verificationLevel: string | null; extra?: Record<string, unknown> },
+  ): BacklogItem | null {
+    return this.settleBacklogForGoal(goalId, 'adopted', {
+      ...detail,
+      extra: { ...detail.extra, requeued: true },
     });
   }
 

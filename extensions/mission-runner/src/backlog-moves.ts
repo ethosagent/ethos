@@ -1,11 +1,51 @@
 import type { BacklogItem, MissionActor, MissionState, MissionStore } from '@ethosagent/types';
 import { isOwnerActor } from './actor';
+import type { MissionAudit } from './tell/audit';
 
 // The two backlog moves an owner question makes, split out of `state-machine.ts` (size gate). They
 // are called only by `MissionStateMachine.parkBacklogForQuestion` and `.settleParkedBacklog`, which
 // stay the one public door (single-owner.test.ts keeps the mission-row writer there).
 
 type MovesStore = Pick<MissionStore, 'atomic' | 'getMission' | 'listBacklog' | 'setBacklogState'>;
+type GoalEndStore = Pick<MissionStore, 'atomic' | 'findBacklogByGoalId' | 'setBacklogState'>;
+
+/**
+ * An `in_goal` item's end state from its goal's end, with a `goal_ended` event (`MissionStateMachine.
+ * settleBacklogForGoal`, `.requeueAfterSeed`). `adopted` is a requeue: the goal is cleared so the next one
+ * is a new goal. Null when no item has this goal or it is no longer `in_goal`.
+ */
+export function settleItemForGoal(
+  deps: { store: GoalEndStore; audit: Pick<MissionAudit, 'append'> },
+  goalId: string,
+  to: Extract<BacklogItem['state'], 'done' | 'failed' | 'parked' | 'adopted'>,
+  detail: { status: string; verificationLevel: string | null; extra?: Record<string, unknown> },
+): BacklogItem | null {
+  const { store, audit } = deps;
+  return store.atomic(() => {
+    const item = store.findBacklogByGoalId(goalId);
+    if (item === null || item.state !== 'in_goal') return null;
+    audit.append({
+      missionId: item.missionId,
+      kind: 'goal',
+      actor: 'system',
+      refStore: 'goals',
+      refId: goalId,
+      ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+      payload: {
+        code: 'goal_ended',
+        item_id: item.id,
+        goal_id: goalId,
+        status: detail.status,
+        verification_level: detail.verificationLevel,
+        item_state: to,
+        ...detail.extra,
+      },
+    });
+    return to === 'adopted'
+      ? store.setBacklogState(item.id, to, undefined, null)
+      : store.setBacklogState(item.id, to);
+  });
+}
 
 const TERMINAL: readonly MissionState[] = ['stopped', 'ended'];
 
