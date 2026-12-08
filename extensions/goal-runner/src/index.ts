@@ -798,6 +798,9 @@ export class GoalRunner {
     let turns = 0;
     let tools = 0;
     let costUsd = 0;
+    // What the goal already spent before this attempt (the plan turn, earlier attempts): `goal.costUsd`
+    // is the goal's whole spend, so every write of it below adds this attempt's `costUsd` to this.
+    const priorCostUsd = this.store.get(goal.id)?.costUsd ?? 0;
     let inputTokens = 0;
     let outputTokens = 0;
     let pendingText = '';
@@ -992,7 +995,7 @@ export class GoalRunner {
           const written = this.setStatus(controller, goal.id, 'failed', {
             errorText: fatalError,
             outputPartial: accumulated || output,
-            ...spent(costUsd),
+            ...spent(priorCostUsd + costUsd),
           });
           if (written) this.notify.fireGoalFailed(goal, fatalError, accumulated || output);
           cleanupInjector?.();
@@ -1051,7 +1054,11 @@ export class GoalRunner {
           }
           // Recovery exhausted → terminal failure (owner decision: fail, don't ask).
           const errorText = recoveryExhaustedText(stopCause, recoveryCount);
-          const failed = { errorText, outputPartial: accumulated || output, ...spent(costUsd) };
+          const failed = {
+            errorText,
+            outputPartial: accumulated || output,
+            ...spent(priorCostUsd + costUsd),
+          };
           if (this.setStatus(controller, goal.id, 'failed', failed)) {
             this.notify.fireGoalFailed(goal, errorText, failed.outputPartial);
           }
@@ -1087,7 +1094,7 @@ export class GoalRunner {
       const written = this.setStatus(controller, goal.id, 'failed', {
         errorText: msg,
         outputPartial: accumulated || output,
-        ...spent(costUsd),
+        ...spent(priorCostUsd + costUsd),
       });
       if (written) this.notify.fireGoalFailed(goal, msg, accumulated || output);
       cleanupInjector?.();
@@ -1124,7 +1131,7 @@ export class GoalRunner {
       turnCount: turns,
       toolCount: tools,
       tokenCount: inputTokens + outputTokens,
-      costUsd,
+      costUsd: priorCostUsd + costUsd,
     });
 
     if (completionSummary !== undefined) {
