@@ -2,7 +2,11 @@
 // weak spec. Enforcer: `createGoalChecksApprover` (the review service's own checks do the rest).
 
 import { describe, expect, it } from 'vitest';
-import { createGoalChecksApprover, type GoalChecksReview } from '../mission-goal-approval';
+import {
+  createGoalChecksApprover,
+  createGoalChecksApproverOver,
+  type GoalChecksReview,
+} from '../mission-goal-approval';
 
 function rig(o: { status?: string; draft?: boolean; throws?: unknown } = {}) {
   const calls: Array<Parameters<GoalChecksReview['approveDraft']>[0]> = [];
@@ -59,5 +63,26 @@ describe('createGoalChecksApprover', () => {
       ok: false,
       code: 'approve_failed',
     });
+  });
+});
+
+// A class-backed store reads `this.db`: handing its methods to the approver unbound threw
+// "Cannot read properties of undefined (reading 'prepare')" every tick (live, auth-flow-local).
+describe('createGoalChecksApproverOver', () => {
+  class SqliteLikeStore {
+    readonly db = { prepare: () => ({ rev: 3, draftSha256: 'abc' }) };
+    get() {
+      return { status: 'awaiting_approval' } as never;
+    }
+    latestDraft() {
+      return this.db.prepare() as never;
+    }
+  }
+
+  it('calls the goal store methods bound to the store', async () => {
+    const port = createGoalChecksApproverOver(new SqliteLikeStore(), {
+      approveDraft: async () => ({ tier: 'T2' }),
+    });
+    expect(await port.approveParked('g1')).toEqual({ ok: true, tier: 'T2' });
   });
 });

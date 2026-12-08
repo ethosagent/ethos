@@ -15,6 +15,24 @@ export interface GoalChecksReview {
 }
 
 /**
+ * `createGoalChecksApprover` over a goal store INSTANCE: each method is called on the store, never
+ * detached (a SQLite-backed store reads `this.db`). Pinned by `mission-goal-approval.test.ts`,
+ * "calls the goal store methods bound to the store".
+ */
+export function createGoalChecksApproverOver(
+  store: {
+    get(id: string): Pick<Goal, 'status'> | null;
+    latestDraft: GoalVerificationStore['latestDraft'];
+  },
+  review: GoalChecksReview,
+): GoalApprovalPort {
+  return createGoalChecksApprover({
+    store: { get: (id) => store.get(id), latestDraft: (id) => store.latestDraft(id) },
+    review,
+  });
+}
+
+/**
  * `GoalApprovalPort` over the goal review service, for a YOLO mission (`MissionGoalApprover`): the
  * latest draft of a goal parked in `awaiting_approval` is approved as `mission:auto`, `operator`
  * true (so a T2 draft is not refused for want of one) and `acknowledgeWeak` FALSE: a draft with no

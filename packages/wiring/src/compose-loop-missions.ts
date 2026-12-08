@@ -46,7 +46,7 @@ import {
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { bindLocalDeployPorts, boxEgressBlockedOf } from './mission-docker-host';
-import { createGoalChecksApprover, type GoalChecksReview } from './mission-goal-approval';
+import { createGoalChecksApproverOver, type GoalChecksReview } from './mission-goal-approval';
 import { createLandCaller, LAND_SESSION } from './mission-land-caller';
 import { createMissionReportTurn } from './mission-report-turn';
 import { missionStatusOf, readMissionsSettings } from './mission-surface';
@@ -160,10 +160,13 @@ export function composeLoopMissions(
     landTool: (...a) => landCall(...a),
     ...(host.act.goalReview && base.goalStore.latestDraft
       ? {
-          goalApproval: createGoalChecksApprover({
-            store: { get: (id) => base.goalStore.get(id), latestDraft: base.goalStore.latestDraft },
-            review: host.act.goalReview,
-          }),
+          goalApproval: createGoalChecksApproverOver(
+            {
+              get: (id) => base.goalStore.get(id),
+              latestDraft: (id) => base.goalStore.latestDraft?.(id) ?? null,
+            },
+            host.act.goalReview,
+          ),
         }
       : {}),
     initiatives: host.initiatives,
