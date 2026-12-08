@@ -121,6 +121,32 @@ export async function prepareForLock(
 
 const notCommitted = (code: string): boolean => code === 'dirty_tree' || code === 'detached_head';
 
+const NOT_COMMITTED_GAP: Record<string, string> = {
+  dirty_tree:
+    'The work is not committed: run `git add -A && git commit` on the current branch before finishing; verification checks only the committed HEAD.',
+  detached_head:
+    'The repo is on a detached HEAD: check out the branch the work started on, then commit (`git add -A && git commit`); verification checks only the committed HEAD.',
+};
+
+/** The synthetic verdict for work the verifier cannot see: it names the cause and the fix (no check ran). */
+function notCommittedResult(code: string) {
+  return {
+    score: 0,
+    perCriterion: [
+      {
+        id: 'workspace_committed',
+        pass: false,
+        status: 'fail' as const,
+        method: 'command' as const,
+        evidence: code,
+        gap: NOT_COMMITTED_GAP[code] ?? NOT_COMMITTED_GAP.dirty_tree,
+      },
+    ],
+    flags: ['workspace_not_committed'],
+    decision: 'retry' as const,
+  };
+}
+
 /**
  * Wraps the verifier so a mission goal's checks run on the exact commit they stamp (G-MSN-VERIFY).
  * `autoLock`, `captureBaseline` and `verify` first materialize the goal's committed HEAD
@@ -169,12 +195,7 @@ export function withMissionWorkspace(
       holding(i.goal, async (r) => {
         if (r !== null && !r.ok) {
           if (!notCommitted(r.code)) hard(r);
-          return {
-            score: 0,
-            perCriterion: [],
-            flags: ['workspace_not_committed'],
-            decision: 'retry' as const,
-          };
+          return notCommittedResult(r.code);
         }
         const result = await verifier.verify(i);
         if (r === null || result.decision !== 'converged' || result.level !== 'verified') {

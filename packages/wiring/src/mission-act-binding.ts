@@ -42,6 +42,16 @@ const BOX_NOTE =
   'terminal tool (cat, sed -n, printf or tee, git); the host file tools are not available.';
 
 /**
+ * Added to a boxed ATTEMPT turn (never a planning turn, whose repo changes are undone). Static text.
+ * Verification materializes only the committed HEAD (`materializeGoalCommit`), so uncommitted work
+ * fails the attempt as `workspace_not_committed` (`withMissionWorkspace`). The host never commits
+ * for the coder: that would be a second writer.
+ */
+const COMMIT_NOTE =
+  'Before you finish, commit everything on the current branch: `git add -A && git commit -m "<what you did>"`. ' +
+  'Verification checks only a clean, committed HEAD, so uncommitted files fail the attempt.';
+
+/**
  * What the loop host needs from the mission Act path BEFORE the missions runtime exists: the ACP
  * runners and the goal runner are built first, the runtime last (`createAgentLoop`). The binding is
  * the one object they share; `composeLoopMissions` calls `bind` once the runtime exists. Until then
@@ -297,7 +307,11 @@ export function createMissionActBinding(deps: {
       return;
     }
     const turn = (): AsyncGenerator<AgentEvent> =>
-      native(sessionKey, `${firstMessage}\n\n${BOX_NOTE}`, { ...o, containedExec: true });
+      native(
+        sessionKey,
+        `${firstMessage}\n\n${BOX_NOTE}${PLAN_KEY.test(sessionKey) ? '' : ` ${COMMIT_NOTE}`}`,
+        { ...o, containedExec: true },
+      );
     // A planning turn runs in the box repo BEFORE the verifier's baseline: whatever it changed is
     // undone afterwards (`createPlanRepoGuard`, G-MSN-EXEC), or the turn fails closed.
     if (mission === null || !PLAN_KEY.test(sessionKey)) {

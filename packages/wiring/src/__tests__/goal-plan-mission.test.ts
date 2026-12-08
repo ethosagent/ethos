@@ -158,6 +158,10 @@ describe('a mission goal ATTEMPT turn', () => {
     const [mission, plain] = runs;
     expect(mission?.opts.readmitContainedExec).toBe('mission-goal');
     expect(mission?.message).toContain('/workspace/repo');
+    // Verification checks only a clean committed HEAD: the coder is told to commit (no auto-commit).
+    expect(mission?.message).toContain('git add -A && git commit -m "<what you did>"');
+    expect(mission?.message).toContain('uncommitted files fail the attempt');
+    expect(plain?.message).not.toContain('git commit');
     expect(mission?.opts.toolsetOverride).toContain('terminal');
     for (const t of HOST_FS_TOOLS) {
       expect(mission?.opts.toolsetOverride).not.toContain(t);

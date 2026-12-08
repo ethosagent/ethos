@@ -137,6 +137,23 @@ describe('withMissionWorkspace stamps the materialized commit', () => {
     expect(seen).toEqual([]);
   });
 
+  it('a dirty tree or detached HEAD returns a failing criterion that says what to do', async () => {
+    const want: Record<string, RegExp> = {
+      dirty_tree: /git add -A && git commit/,
+      detached_head: /check out the branch the work started on, then commit/,
+    };
+    for (const [code, gap] of Object.entries(want)) {
+      const w = withMissionWorkspace(verifier(converged), port({ ok: false, code }));
+      const r = await w.verify({ goal } as never);
+      expect(r.perCriterion).toHaveLength(1);
+      const c = r.perCriterion[0];
+      expect(c).toMatchObject({ id: 'workspace_committed', pass: false, status: 'fail' });
+      expect(c?.evidence).toBe(code);
+      expect(c?.gap).toMatch(gap);
+      expect(c?.gap).toContain('verification checks only the committed HEAD');
+    }
+  });
+
   it('any other materialize failure throws (fail closed) for verify, autoLock and captureBaseline', async () => {
     const seen: string[] = [];
     const w = withMissionWorkspace(
