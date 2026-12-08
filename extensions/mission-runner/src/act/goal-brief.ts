@@ -1,5 +1,6 @@
 import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { oneLine } from '../think/model-text';
+import { isVersionVerifyItem } from '../think/version-plan';
 import { diagnosesOf } from './diagnose';
 
 /** Longest summary line kept per earlier item, and the longest outcome kept for the mission. */
@@ -12,6 +13,13 @@ const OUTCOME_MAX = 300;
  */
 export const CONTINUE_EARLIER_WORK =
   "This item continues earlier work. Start from the repository as it is (it already contains the earlier items' work): inspect it first, verify the existing build and run still pass, and extend it. Do not recreate or replace existing files unless a step says so.";
+
+/**
+ * Shown to a version's verify goal (`isVersionVerifyItem`) instead of `CONTINUE_EARLIER_WORK`: it proves the
+ * integrated version, it does not build. Static text. A failure becomes fix items (`act/version-fix.ts`).
+ */
+export const VERIFY_ONLY =
+  "This item is verification only: do not change product code. Start from the repository as it is on the default branch (it holds every earlier item's work), draft checks with at least one executable test check that prove the version is done, run them and report. A failing check is a finding for a later fix item, not something to fix here.";
 
 /** One earlier item as one line: the title and the start of its brief (the brief states what the item delivers). */
 function earlierLine(item: BacklogItem, n: number): string {
@@ -139,8 +147,9 @@ export function buildGoalBrief(input: GoalBriefInput): string {
       'Done before this item, in order:',
       ...done.map((d, n) => earlierLine(d, n + 1)),
     );
-    lines.push('', CONTINUE_EARLIER_WORK);
   }
+  if (isVersionVerifyItem(item)) lines.push('', VERIFY_ONLY);
+  else if (done.length > 0) lines.push('', CONTINUE_EARLIER_WORK);
   lines.push('', ...checks, '## Item', item.bodyMd);
   return lines.join('\n');
 }

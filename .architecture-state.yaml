@@ -342,7 +342,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/versions.ts, line: 194, contains: "export class MissionVersions" }
   G-MSN-THINK:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
-    - { path: extensions/mission-runner/src/think/version-plan.ts, line: 63, contains: "export function parseVersionPlan" }
+    - { path: extensions/mission-runner/src/think/version-plan.ts, line: 69, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
     - { path: extensions/mission-runner/src/act/land.ts, line: 118, contains: "export class MissionLander" }
     - { path: extensions/mission-runner/src/act/land.ts, line: 170, contains: "const names = [base" }

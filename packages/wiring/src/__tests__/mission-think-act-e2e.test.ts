@@ -5,7 +5,7 @@
 //   4 verified on the committed sha  5 pushed and merged BY THE TICK through the real git_merge gate
 //   6 v0 achieved   7 v1 pre-mortem and lock.
 // Fakes only at the edges: the LLM (a scripted loop), the box (`gitRig`) and the CheckSandbox.
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
@@ -129,10 +129,19 @@ async function world(mode: 'yolo' | 'standard') {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-/** The goal runner's part, in-process: lock the creator's checks, commit in the box, verify, finish. */
-async function runTheGoal(w: World) {
+/**
+ * The goal runner's part, in-process: lock the creator's checks, commit in the box, verify, finish. `itemId`
+ * picks the goal (its `backlog:<item>` source session; absent: the only goal); `branch` and `file` are the
+ * coder's commit.
+ */
+async function runTheGoal(
+  w: World,
+  o: { itemId?: string; branch: string; file: string } = { branch: 'feat/x', file: 'b.txt' },
+) {
   const { r, g } = w;
-  const [goal] = r.goals.list() as Goal[];
+  const goal = (r.goals.list() as Goal[]).find(
+    (x) => o.itemId === undefined || x.sourceSession === `backlog:${o.itemId}`,
+  );
   if (goal === undefined) throw new Error('the tick created no goal');
   const store = new ReviewGoalStore(`${r.dataDir}/goals.db`);
   cleanups.push(() => store.close());
@@ -177,8 +186,8 @@ async function runTheGoal(w: World) {
   expect(await verifier.autoLock(fresh())).toBe(true);
   await verifier.captureBaseline(fresh());
   // The coder's work: a feature branch with one commit, in the box.
-  git(g.boxRepo, 'checkout', '-q', '-b', 'feat/x');
-  writeFileSync(join(g.boxRepo, 'b.txt'), 'feature');
+  git(g.boxRepo, 'checkout', '-q', '-b', o.branch);
+  writeFileSync(join(g.boxRepo, o.file), 'feature');
   git(g.boxRepo, 'add', '.');
   git(g.boxRepo, 'commit', '-q', '-m', 'feature');
   const sha = git(g.boxRepo, 'rev-parse', 'HEAD');
@@ -208,13 +217,16 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     expect(w.payload(locked)).toMatchObject({ version_id: 'v0', by: 'activation' });
     expect(w.script.prompts).toHaveLength(1); // v0 needs no pre-mortem: one plan turn
     const store = r.rawStore();
-    const [item] = store.listBacklog('m1');
+    const [item, verifyItem] = [...store.listBacklog('m1')].sort((a, b) => a.rank - b.rank);
     expect(item).toMatchObject({
       sourceKind: 'plan',
       versionId: 'v0',
       state: 'in_goal',
       kind: 'code',
     });
+    // The plan ends on the version's verify item (plan C1): adopted, waiting for the build item.
+    expect(verifyItem).toMatchObject({ title: 'Verify v0 on main', state: 'adopted' });
+    expect(verifyItem?.id.startsWith('vv-v0-')).toBe(true);
     expect(w.events('decision').some((e) => e.actor === 'mission:auto')).toBe(true);
     expect(r.started).toHaveLength(1);
     const holds = store.listReservations('m1').map((h) => h.id);
@@ -222,8 +234,14 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     expect(holds.some((id) => id.startsWith('goalhold:'))).toBe(true);
 
     // The goal runs outside the tick: verified at the commit the coder made.
-    const { sha, goal } = await runTheGoal(w);
-    expect(store.listBacklog('m1')[0]?.state).toBe('done');
+    const { sha, goal } = await runTheGoal(w, {
+      itemId: item?.id ?? '',
+      branch: 'feat/x',
+      file: 'b.txt',
+    });
+    const stateOf = (id: string | undefined) =>
+      store.listBacklog('m1').find((i) => i.id === id)?.state;
+    expect(stateOf(item?.id)).toBe('done');
 
     // A3: the goal's end lands it with NO tick (`onGoalEnded(completed)` → `MissionsRuntime.landNow`): the
     // branch is pushed and merged through the real git_merge gate.
@@ -234,7 +252,37 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     expect(git(g.bare, 'rev-parse', `refs/heads/mission/${goal.id}`)).toBe(sha);
     expect(store.getVersion('m1', 'v0')?.state).not.toBe('achieved');
 
-    // Tick 2: nothing left to land; it achieves v0.
+    // Tick 2: the build item landed, so the verify item starts on the integrated main, with one attempt.
+    await vi.waitFor(
+      async () => {
+        await r.rt.tick();
+        expect(stateOf(verifyItem?.id)).toBe('in_goal');
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    const verifyGoal = (r.goals.list() as Goal[]).find(
+      (x) => x.sourceSession === `backlog:${verifyItem?.id}`,
+    );
+    expect(verifyGoal?.maxAttempts).toBe(1);
+    expect(verifyGoal?.goalText).toContain('verification only');
+    expect(store.getVersion('m1', 'v0')?.state).not.toBe('achieved');
+
+    // The verify goal checks the integrated head (its commit sits on the build item's) and lands too. Each
+    // goal has its own box (`goal:<id>`); the rig maps every key to one dir, so the new box starts empty.
+    rmSync(g.boxRepo, { recursive: true, force: true });
+    mkdirSync(g.boxRepo, { recursive: true });
+    const verified = await runTheGoal(w, {
+      itemId: verifyItem?.id ?? '',
+      branch: 'verify/v0',
+      file: 'verify.txt',
+    });
+    expect(stateOf(verifyItem?.id)).toBe('done');
+    await vi.waitFor(() => expect(git(g.bare, 'rev-parse', 'refs/heads/main')).toBe(verified.sha), {
+      timeout: 10_000,
+      interval: 50,
+    });
+
+    // Tick 3: nothing left to land; it achieves v0.
     const second = await vi.waitFor(
       async () => {
         const t = await r.rt.tick();
@@ -274,11 +322,13 @@ describe('the Think to Act path in standard mode', () => {
     expect(locked?.actor).toBe('cli');
     expect(w.payload(locked)).toMatchObject({ version_id: 'v0', by: 'activation' });
     expect(await w.r.rt.openQuestions('m1')).toEqual([]);
-    const items = w.r.rawStore().listBacklog('m1');
-    expect(items).toHaveLength(1);
+    const items = [...w.r.rawStore().listBacklog('m1')].sort((a, b) => a.rank - b.rank);
+    // The build item and the version's verify item (plan C1), which waits for it.
+    expect(items).toHaveLength(2);
     // An in-grant, in-budget item of the locked version is adopted as the mission itself (D4), not as
     // `mission:auto`: standard mode never writes a YOLO decision.
     expect(items[0]?.state).toBe('in_goal');
+    expect(items[1]?.state).toBe('adopted');
     expect(w.events('decision').some((e) => e.actor === 'mission:auto')).toBe(false);
     expect(w.r.started).toHaveLength(1);
   });

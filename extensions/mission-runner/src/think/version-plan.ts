@@ -1,9 +1,15 @@
-import type { Mission, MissionStoreNoUpdate, MissionVersion } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Mission,
+  MissionCharter,
+  MissionStoreNoUpdate,
+  MissionVersion,
+} from '@ethosagent/types';
 import { z } from 'zod';
 import { currentVersion } from '../current-version';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
-import { fyiPayloads, Text } from './model-text';
+import { fyiPayloads, oneLine, Text } from './model-text';
 import { premortemsOf } from './premortem';
 
 /** Most items one version plan holds; a longer answer is refused whole. */
@@ -82,6 +88,48 @@ export const planItemId = (
   title: string,
 ): string => `plan-${versionId}-${sha256(`${specSha256}\n${index}\n${title}`).slice(0, 12)}`;
 
+/** The id prefix of a version's verify item (`versionVerifyItemId`). */
+const VERIFY_PREFIX = 'vv-';
+
+/**
+ * The id of the version's one verify item (plan C1): deterministic from the version and its spec hash, so a
+ * second host derives the same row. Prefix `vv-`, which no other item id has (`planItemId` is `plan-`).
+ */
+export const versionVerifyItemId = (versionId: string, specSha256: string): string =>
+  `${VERIFY_PREFIX}${versionId}-${sha256(specSha256).slice(0, 12)}`;
+
+/** THE test for a version's verify item: a `plan` item whose id is a `versionVerifyItemId`. */
+export const isVersionVerifyItem = (item: Pick<BacklogItem, 'id' | 'sourceKind'>): boolean =>
+  item.sourceKind === 'plan' && item.id.startsWith(VERIFY_PREFIX);
+
+/** Most characters of the verify item's body (the backlog body cap). */
+const VERIFY_BODY_MAX = 4_000;
+
+/**
+ * The verify item's brief, deterministic and written without a model: the version's done-when, the charter's
+ * north star and each locked premortem check, as one line (the brief is shown in a backlog row).
+ */
+export function versionVerifyBody(
+  doneWhenMd: string,
+  northStar: { metric: string; target: number } | undefined,
+  premortemChecks: ReadonlyArray<{ id: string; text: string }>,
+): string {
+  const parts = [
+    'Verification only: do not change product code.',
+    `On the current default branch, draft and run checks that prove: ${oneLine(doneWhenMd, 2_000)}.`,
+    ...(northStar === undefined
+      ? []
+      : [`North star: ${oneLine(northStar.metric, 120)} = ${northStar.target}.`]),
+    ...(premortemChecks.length === 0
+      ? []
+      : [
+          `Required checks: ${premortemChecks.map((c) => `${oneLine(c.id, 64)} (${oneLine(c.text, 300)})`).join('; ')}.`,
+        ]),
+    'At least one executable test check.',
+  ];
+  return parts.join(' ').slice(0, VERIFY_BODY_MAX);
+}
+
 const AttemptMarker = z.object({ plan_attempt: z.string(), outcome: z.string() });
 
 export interface MissionPlannerDeps {
@@ -116,7 +164,10 @@ export type PlanOutcome =
  * `fyi` marker `{plan_attempt: <spec sha>, outcome}`; markers are the attempt count, so the cap
  * `MAX_PLAN_ATTEMPTS` holds across ticks and restarts (limitation: no back-off between attempts). With
  * no port or the cap reached it writes ONE item whose body is the version's done-when plus an `fyi`
- * `plan_fallback`. Adoption is the Act bridge's (`act/plan-adopt.ts`). Pinned by `version-plan.test.ts`.
+ * `plan_fallback`. Every written plan, the fallback too, ends with the version's verify item (plan C1:
+ * `versionVerifyItemId`, title "Verify <v> on main", body `versionVerifyBody`, `backlog_item` role
+ * `version_verify`), and a plan written before it existed gets it on the next call. Adoption is the Act
+ * bridge's (`act/plan-adopt.ts`). Pinned by `version-plan.test.ts`.
  */
 export class MissionPlanner {
   readonly #deps: MissionPlannerDeps;
@@ -125,7 +176,10 @@ export class MissionPlanner {
     this.#deps = deps;
   }
 
-  async ensure(mission: Mission): Promise<PlanOutcome> {
+  async ensure(
+    mission: Mission,
+    charter?: Pick<MissionCharter, 'north_star'>,
+  ): Promise<PlanOutcome> {
     const { store } = this.#deps;
     // A lost, ended or abandoned tick writes nothing, not even the fallback plan and its fyi.
     if (this.#deps.tickLock?.lost() === true) return 'discarded';
@@ -137,33 +191,44 @@ export class MissionPlanner {
     ) {
       return 'not_ready';
     }
-    const has = store
-      .listBacklog(mission.id)
-      .some((i) => i.sourceKind === 'plan' && i.versionId === version.versionId);
-    if (has) return 'exists';
     const specSha256 = version.specSha256;
     const events = store.listEvents(mission.id);
+    const checks =
+      premortemsOf(events, version.versionId)
+        .at(-1)
+        ?.premortem.checks.map((c) => ({ id: c.id, text: c.text })) ?? [];
+    const verify = { northStar: charter?.north_star, checks };
+    const planned = store
+      .listBacklog(mission.id)
+      .filter((i) => i.sourceKind === 'plan' && i.versionId === version.versionId);
+    if (planned.length > 0) {
+      // A plan written before the verify item existed gets it now, so every version ends on one.
+      if (!planned.some(isVersionVerifyItem)) this.#write(mission, version, specSha256, [], verify);
+      return 'exists';
+    }
     const attempts = fyiPayloads(events, AttemptMarker).filter(
       (m) => m.plan_attempt === specSha256,
     ).length;
     if (this.#deps.llm === undefined || attempts >= MAX_PLAN_ATTEMPTS) {
-      this.#write(mission, version, specSha256, [
-        {
-          title: `Build ${version.versionId}`,
-          bodyMd: version.doneWhenMd,
-          kind: 'code',
-          covers: [],
-        },
-      ]);
+      this.#write(
+        mission,
+        version,
+        specSha256,
+        [
+          {
+            title: `Build ${version.versionId}`,
+            bodyMd: version.doneWhenMd,
+            kind: 'code',
+            covers: [],
+          },
+        ],
+        verify,
+      );
       this.#fyi(mission, version, 'plan_fallback', {
         reason: this.#deps.llm === undefined ? 'no_planner' : 'attempts_exhausted',
       });
       return 'fallback';
     }
-    const checks =
-      premortemsOf(events, version.versionId)
-        .at(-1)
-        ?.premortem.checks.map((c) => ({ id: c.id, text: c.text })) ?? [];
     const stateBefore = store.getMission(mission.id)?.state;
     let raw: unknown;
     let threw = false;
@@ -190,6 +255,7 @@ export class MissionPlanner {
       version,
       specSha256,
       plan.map((p) => ({ ...p, bodyMd: `${p.bodyMd} Check: ${p.check}` })),
+      verify,
     );
     return 'planned';
   }
@@ -248,13 +314,33 @@ export class MissionPlanner {
     version: MissionVersion,
     specSha256: string,
     plan: Array<Pick<PlanItem, 'title' | 'bodyMd' | 'kind' | 'covers'>>,
+    verify: {
+      northStar: { metric: string; target: number } | undefined;
+      checks: ReadonlyArray<{ id: string; text: string }>;
+    },
   ): void {
     const { store, audit } = this.#deps;
     const run = this.#deps.atomic ?? (<T>(fn: () => T): T => fn());
     const base = store.listBacklog(mission.id).reduce((max, i) => Math.max(max, i.rank), 0);
+    // The build items, then ALWAYS the one deterministic verify item last (plan C1): no model writes it.
+    const rows = [
+      ...plan.map((p, index) => ({
+        ...p,
+        id: planItemId(version.versionId, specSha256, index, p.title),
+        role: undefined,
+      })),
+      {
+        id: versionVerifyItemId(version.versionId, specSha256),
+        title: `Verify ${version.versionId} on main`,
+        bodyMd: versionVerifyBody(version.doneWhenMd, verify.northStar, verify.checks),
+        kind: 'code' as const,
+        covers: verify.checks.map((c) => c.id),
+        role: 'version_verify' as const,
+      },
+    ];
     run(() => {
-      plan.forEach((p, index) => {
-        const id = planItemId(version.versionId, specSha256, index, p.title);
+      rows.forEach((p, index) => {
+        const { id } = p;
         if (!store.listBacklog(mission.id).some((i) => i.id === id)) {
           store.insertBacklogItem({
             id,
@@ -280,6 +366,7 @@ export class MissionPlanner {
               sourceKind: 'plan',
               sourceRef: version.versionId,
               covers: p.covers,
+              ...(p.role !== undefined ? { role: p.role } : {}),
             },
           });
         }

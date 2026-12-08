@@ -318,6 +318,7 @@ export function createMissionGoalPort(
         title: input.title,
         goalText: input.bodyMd,
         maxCostUsd: input.maxCostUsd,
+        ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
       });
       await startGoal(goal.id);
       return { id: goal.id };

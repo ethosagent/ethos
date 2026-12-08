@@ -532,7 +532,7 @@ export class MissionRunner {
           // An abandoned run (`#bounded`) or a lost lock goes no further: no plan, no Think turn.
           if (this.#stopped(signal)) return null;
           // A locked version with no plan items gets its plan before the bridge adopts anything.
-          await this.#deps.planner?.ensure(current);
+          await this.#deps.planner?.ensure(current, checked.charter);
         } catch (err) {
           this.#fail(mission.id, err, facts);
         }

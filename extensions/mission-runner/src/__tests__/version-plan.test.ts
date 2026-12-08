@@ -4,12 +4,15 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  isVersionVerifyItem,
   MAX_PLAN_ATTEMPTS,
   MAX_PLAN_ITEMS,
   MissionPlanner,
   parseVersionPlan,
   planItemId,
   type VersionPlanPort,
+  versionVerifyBody,
+  versionVerifyItemId,
 } from '../think/version-plan';
 import { world } from './question-fixtures';
 import { V0 } from './version-fixtures';
@@ -111,6 +114,7 @@ describe('MissionPlanner.ensure', () => {
     expect(items.map((i) => [i.title, i.state, i.versionId, i.kind])).toEqual([
       ['first', 'proposed', 'v0', 'code'],
       ['second', 'proposed', 'v0', 'other'],
+      ['Verify v0 on main', 'proposed', 'v0', 'code'],
     ]);
     expect(items[0]?.rank).toBeLessThan(items[1]?.rank ?? 0);
     expect(items[0]?.bodyMd).toBe('Do first Check: first works');
@@ -145,9 +149,10 @@ describe('MissionPlanner.ensure', () => {
     const again = new MissionPlanner({ llm: llm.port, store: w.h.view, audit: w.h.audit });
     expect(await again.ensure(w.h.mission())).toBe('fallback');
     expect(llm.calls).toHaveLength(MAX_PLAN_ATTEMPTS);
-    const [only, ...rest] = planItems();
+    const [only, verify, ...rest] = planItems();
     expect(rest).toEqual([]);
     expect(only).toMatchObject({ bodyMd: 'sign-up works', state: 'proposed', versionId: 'v0' });
+    expect(verify && isVersionVerifyItem(verify)).toBe(true);
     expect(fyis('plan_fallback')).toHaveLength(1);
   });
 
@@ -165,8 +170,92 @@ describe('MissionPlanner.ensure', () => {
     const { w, p, lockV0, planItems, fyis } = planner(undefined);
     await lockV0();
     expect(await p.ensure(w.h.mission())).toBe('fallback');
-    expect(planItems()).toHaveLength(1);
+    expect(planItems()).toHaveLength(2);
     expect(fyis('plan_fallback')).toHaveLength(1);
     expect(await p.ensure(w.h.mission())).toBe('exists');
+  });
+});
+
+// Plan C1: every plan ends on ONE deterministic verify item, written without a model.
+describe('the version verify item', () => {
+  const NORTH = { north_star: { metric: 'auth_e2e_pass_rate', target: 1 } };
+
+  it('is always last, with the done-when, the north star and role version_verify', async () => {
+    const llm = scripted([{ items: [item('first'), item('second')] }]);
+    const { w, p, lockV0, planItems } = planner(llm.port);
+    await lockV0();
+    expect(await p.ensure(w.h.mission(), NORTH)).toBe('planned');
+    const items = [...planItems()].sort((a, b) => a.rank - b.rank);
+    const last = items.at(-1);
+    expect(items.filter(isVersionVerifyItem)).toEqual([last]);
+    const spec = w.h.store.listVersions('m1').find((v) => v.versionId === 'v0')?.specSha256 ?? '';
+    expect(last).toMatchObject({
+      id: versionVerifyItemId('v0', spec),
+      title: 'Verify v0 on main',
+      kind: 'code',
+      sourceKind: 'plan',
+      versionId: 'v0',
+    });
+    expect(last?.id).toMatch(/^vv-v0-[0-9a-f]{12}$/);
+    expect(last?.bodyMd).toBe(
+      'Verification only: do not change product code. On the current default branch, draft and run checks that prove: sign-up works. North star: auth_e2e_pass_rate = 1. At least one executable test check.',
+    );
+    const event = w.h.store
+      .listEvents('m1')
+      .find((e) => e.kind === 'backlog_item' && e.refId === last?.id);
+    expect(JSON.parse(event?.payloadJson ?? '{}')).toMatchObject({ role: 'version_verify' });
+    // A build item's event carries no role.
+    const first = w.h.store
+      .listEvents('m1')
+      .find((e) => e.kind === 'backlog_item' && e.refId === items[0]?.id);
+    expect(JSON.parse(first?.payloadJson ?? '{}').role).toBeUndefined();
+  });
+
+  it('the fallback plan ends on it too', async () => {
+    const { w, p, lockV0, planItems } = planner(undefined);
+    await lockV0();
+    expect(await p.ensure(w.h.mission(), NORTH)).toBe('fallback');
+    const items = [...planItems()].sort((a, b) => a.rank - b.rank);
+    expect(items.map((i) => isVersionVerifyItem(i))).toEqual([false, true]);
+    expect(items[1]?.bodyMd).toContain('prove: sign-up works.');
+    expect(items[1]?.bodyMd).toContain('North star: auth_e2e_pass_rate = 1.');
+  });
+
+  it('names each premortem check as required', () => {
+    expect(
+      versionVerifyBody('x', undefined, [
+        { id: 'c1', text: 'a used token is rejected' },
+        { id: 'c2', text: 'the session rotates' },
+      ]),
+    ).toBe(
+      'Verification only: do not change product code. On the current default branch, draft and run checks that prove: x. Required checks: c1 (a used token is rejected); c2 (the session rotates). At least one executable test check.',
+    );
+  });
+
+  it('a plan written before the verify item existed gets it on the next call', async () => {
+    const { w, p, lockV0, planItems } = planner(undefined);
+    await lockV0();
+    w.h.store.insertBacklogItem({
+      id: 'plan-old',
+      missionId: 'm1',
+      versionId: 'v0',
+      sourceKind: 'plan',
+      sourceRef: 'v0',
+      title: 'Old build',
+      bodyMd: 'old',
+      kind: 'code',
+      rank: 5,
+    });
+    expect(await p.ensure(w.h.mission())).toBe('exists');
+    const items = [...planItems()].sort((a, b) => a.rank - b.rank);
+    expect(items.map((i) => i.id)).toEqual(['plan-old', expect.stringMatching(/^vv-v0-/)]);
+    expect(await p.ensure(w.h.mission())).toBe('exists');
+    expect(planItems()).toHaveLength(2);
+  });
+
+  it('isVersionVerifyItem is the one test: a vv- id on a plan item', () => {
+    expect(isVersionVerifyItem({ id: 'vv-v0-abc', sourceKind: 'plan' })).toBe(true);
+    expect(isVersionVerifyItem({ id: 'vv-v0-abc', sourceKind: 'brief' })).toBe(false);
+    expect(isVersionVerifyItem({ id: 'plan-v0-abc', sourceKind: 'plan' })).toBe(false);
   });
 });

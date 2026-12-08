@@ -10,11 +10,12 @@ import type {
   MissionStore,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
-import { retryCounts } from '../retry-item';
+import { retryCounts, skippedByMission } from '../retry-item';
 import { sha256 } from '../sha256';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { briefOptions, type IntakeBrief, type MissionBriefPort } from '../think/brief-intake';
+import { isVersionVerifyItem } from '../think/version-plan';
 import { yoloActive } from '../yolo-active';
 import {
   type AdoptVerdict,
@@ -65,6 +66,8 @@ export interface MissionGoalPort {
     maxCostUsd: number;
     /** Set for a retried item (its retry count, 1 and up): a new goal, not the failed one it already had. */
     attempt?: number;
+    /** The goal's attempt budget; set to 1 for a version's verify item, so a failure makes fix items, never a patch. */
+    maxAttempts?: number;
   }): Promise<{ id: string }>;
 }
 
@@ -294,7 +297,9 @@ export const briefItemId = (explorationId: string, option: string): string =>
  * 1b. Plan items. Before any goal starts, the `proposed` items the version planner wrote for the
  *    current locked version (`source_kind` `plan`) are adopted through the same conditions by
  *    `adoptPlanItems` (`plan-adopt.ts`, pinned by `plan-adopt.test.ts`); only one `code` goal is
- *    in flight at a time because goals share the one box and repo.
+ *    in flight at a time because goals share the one box and repo. A version's verify item
+ *    (`isVersionVerifyItem`) starts only once every other plan item of its version is finished
+ *    (`othersFinished`), and its goal gets `maxAttempts: 1` (plan C1; `bridge.test.ts`).
  * Idempotence across hosts is the stores' atomicity, never an in-memory set (`bridge.test.ts`,
  * "dedupes on backlogItemId", "two bridges on one db file"). Limitations: the adopt-time budget
  * check is advisory (the hold above is the enforcing one); a crash between `decide` and
@@ -572,6 +577,13 @@ export class ActBridge {
       .sort((a, b) => a.rank - b.rank);
     const events = store.listEvents(mission.id);
     for (const listed of todo) {
+      // A version's verify item runs only on the integrated main: after every other plan item of it.
+      if (
+        isVersionVerifyItem(listed) &&
+        !othersFinished(store.listBacklog(mission.id), listed, events)
+      ) {
+        continue;
+      }
       // A requeued seed block waits 10 minutes; a code goal never builds on earlier work nobody accepted.
       const waits = await this.#startWait(mission, charter, listed, events);
       if (waits !== undefined) {
@@ -664,6 +676,7 @@ export class ActBridge {
           workspaceKey: actor,
           runner,
           maxCostUsd,
+          ...(isVersionVerifyItem(item) ? { maxAttempts: 1 } : {}),
         });
       } catch (err) {
         budget.release(holdId, actor);
@@ -676,6 +689,23 @@ export class ActBridge {
       }
     }
   }
+}
+
+/**
+ * True when every OTHER plan item of `verify`'s version is finished: `done`, or `rejected` by the mission's own
+ * skip (`skippedByMission`), the same exemption `MissionVersions.achieveIfDone` makes. Anything else (moving,
+ * failed, parked, rejected by a person) keeps the verify item waiting (plan C1).
+ */
+export function othersFinished(
+  backlog: readonly BacklogItem[],
+  verify: BacklogItem,
+  events: readonly MissionEvent[],
+): boolean {
+  return backlog
+    .filter(
+      (i) => i.sourceKind === 'plan' && i.versionId === verify.versionId && i.id !== verify.id,
+    )
+    .every((i) => i.state === 'done' || (i.state === 'rejected' && skippedByMission(events, i.id)));
 }
 
 /** True when the option names a repo or path (a `code` item): its effects are not just sandbox-local. */

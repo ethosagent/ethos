@@ -416,6 +416,7 @@ export {
   unmappedRisks,
 } from './think/premortem';
 export {
+  isVersionVerifyItem,
   MAX_PLAN_ATTEMPTS,
   MAX_PLAN_ITEMS,
   MissionPlanner,
@@ -426,6 +427,8 @@ export {
   planItemId,
   type VersionPlanInput,
   type VersionPlanPort,
+  versionVerifyBody,
+  versionVerifyItemId,
 } from './think/version-plan';
 export {
   type AutoDecision,
