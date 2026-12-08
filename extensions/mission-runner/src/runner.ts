@@ -18,7 +18,7 @@ import { charterToday, hostTimeZone } from './charter';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
-import { type BlockedFacts, BlockedTracker } from './tell/blocked';
+import { type BlockedFacts, BlockedTracker, failedMessage } from './tell/blocked';
 import type { MissionReportCharter, MissionReporter, ReportJob, ReportLock } from './tell/reporter';
 import { briefIntake, type MissionBriefPort } from './think/brief-intake';
 import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
@@ -520,6 +520,7 @@ export class MissionRunner {
           await this.#deps.planner?.ensure(current);
         } catch (err) {
           this.#report(mission.id, err);
+          facts.failed = failedMessage(err);
         }
         // `act.run` takes no signal: check before calling it, and again before the writes after it. A
         // Think turn may have run with the lock given back: an owner pause or stop in that time ends it.
@@ -539,6 +540,7 @@ export class MissionRunner {
           if (achieve !== undefined) facts.achieve = achieve;
         } catch (err) {
           this.#report(mission.id, err);
+          facts.failed = failedMessage(err);
         }
         // A landing or an achieve can end after the lock was lost or the owner moved the mission.
         if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
@@ -552,6 +554,12 @@ export class MissionRunner {
         // The mission stays active: the next tick retries, and the bridge's claims are idempotent.
         this.#report(mission.id, err);
         outcome = 'error';
+        // `act.run` itself threw: no observe ran, so a repeated failure is shown here (`tick_failed`).
+        try {
+          this.#blocked.observe(current, checked.charter, { failed: failedMessage(err) });
+        } catch (observeErr) {
+          this.#report(mission.id, observeErr);
+        }
       }
     }
     // Not `#gone`: `#blocked.observe` may have paused the mission itself, and that pause is reported.

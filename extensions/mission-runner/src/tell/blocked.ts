@@ -26,6 +26,7 @@ export const BLOCKED_CODES = [
   'goal_awaiting_approval',
   'goal_no_checks',
   'no_progress',
+  'tick_failed',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
 
@@ -51,8 +52,14 @@ export function blockedCopy(
   code: BlockedCode,
   id: string,
   item?: FailedItem,
+  detail?: string,
 ): { sentence: string; fix: string } {
   switch (code) {
+    case 'tick_failed':
+      return {
+        sentence: `The mission keeps hitting an error: ${detail ?? 'unknown error'}`,
+        fix: 'Check `ethos errors --recent 5` and the server log; the mission retries on its own at the next check.',
+      };
     case 'v0_unlocked':
       return {
         sentence: 'The first version is not locked, so nothing can start.',
@@ -175,6 +182,7 @@ export function noteBlocked(
   mission: Pick<Mission, 'id'>,
   code: BlockedCode,
   item?: FailedItem,
+  detail?: string,
 ): boolean {
   if (openBlockedAll(deps.store.listEvents(mission.id)).some((r) => r.code === code)) return false;
   deps.audit.append({
@@ -183,7 +191,7 @@ export function noteBlocked(
     actor: 'system',
     refStore: 'missions',
     refId: code,
-    payload: { code, cleared: false, ...blockedCopy(code, mission.id, item) },
+    payload: { code, cleared: false, ...blockedCopy(code, mission.id, item, detail) },
   });
   return true;
 }
@@ -217,6 +225,14 @@ export interface BlockedFacts {
   goal?: { awaiting: boolean; noChecks?: boolean; others?: boolean };
   /** Whether the merge asked CI and CI was not green. */
   land?: { ciNotGreen: boolean };
+  /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
+  failed?: string;
+}
+
+/** What `tick_failed` shows of a thrown value: its first line, at most 200 characters. */
+export function failedMessage(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return (text.split('\n')[0] ?? '').slice(0, 200).trim() || 'unknown error';
 }
 
 const NOT_PROGRESS: ReadonlySet<string> = new Set(['report', 'fyi', 'blocked']);
@@ -233,6 +249,7 @@ const AFTER: Readonly<Partial<Record<BlockedCode, number>>> = {
   no_item_source: 2,
   ci_not_green_repeated: 3,
   no_progress: 6,
+  tick_failed: 2,
 };
 
 export interface BlockedTrackerDeps extends BlockedDeps {
@@ -295,10 +312,17 @@ export class BlockedTracker {
       checks.push(['goal_no_checks', none]);
     }
     if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
+    checks.push(['tick_failed', facts.failed !== undefined]);
     for (const [code, holds] of checks) {
       // `refused` opens the posture reason; a tick that got this far acted, so it ends it.
       if (this.#held(mission.id, code, holds)) {
-        noteBlocked(this.#deps, mission, code, code === 'item_failed' ? stuck : undefined);
+        noteBlocked(
+          this.#deps,
+          mission,
+          code,
+          code === 'item_failed' ? stuck : undefined,
+          code === 'tick_failed' ? facts.failed : undefined,
+        );
       } else clearBlocked(this.#deps, mission, code);
     }
   }
