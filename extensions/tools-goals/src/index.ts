@@ -484,14 +484,14 @@ function dropMissingLockFiles(
   const notes: string[] = [];
   const checks = spec.checks.map((c): ExecutableCheck => {
     if ((c.kind !== 'test' && c.kind !== 'command') || !c.lockFiles) return c;
-    const keep = c.lockFiles.filter((p) => present.has(p));
-    for (const p of c.lockFiles) {
-      if (present.has(p)) continue;
+    const missing = c.lockFiles.filter((p) => !present.has(p));
+    if (missing.length === 0) return c;
+    for (const p of missing) {
       notes.push(
         `check ${c.id} listed ${p} in lockFiles, but it does not exist yet, so it is not locked; only files that exist now can be locked`,
       );
     }
-    return keep.length === c.lockFiles.length ? c : { ...c, lockFiles: keep };
+    return { ...c, lockFiles: c.lockFiles.filter((p) => present.has(p)) };
   });
   return { spec: notes.length === 0 ? spec : { ...spec, checks }, notes };
 }
