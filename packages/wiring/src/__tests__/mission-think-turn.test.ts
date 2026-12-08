@@ -2,6 +2,9 @@
 // and settled at the turn's actual cost. Enforcers: `createMissionThinkTurn` (the hold, the drain,
 // `roomAudience`, `toolsetExclude`) and `firstJsonBlock` (the answer is data, parsed later by zod).
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentEvent } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import {
@@ -10,6 +13,8 @@ import {
   THINK_HOLD_USD,
   type ThinkTurnInput,
 } from '../mission-think-turn';
+import { createMissionTickLock } from '../mission-tick-lock';
+import { tryAcquireMissionWriteLock } from '../mission-write-lock';
 
 const INPUT: ThinkTurnInput = {
   missionId: 'm1',
@@ -139,10 +144,65 @@ describe('createMissionThinkTurn', () => {
     expect(r.calls.some((c) => c.startsWith('settle:'))).toBe(true);
   });
 
-  it('a loop that throws releases the hold', async () => {
+  it('a loop that throws before any cost releases the hold', async () => {
     const r = rig(answer('{}'), { throwAt: 1 });
     await expect(r.turn(INPUT)).rejects.toThrow('loop blew up');
     expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5', 'release:think-m1-plan-v0-1']);
+  });
+
+  it('a loop that throws after it cost money settles that cost, not a release (M1)', async () => {
+    // Events: text, text, usage 0.01, usage 0.02, done; the loop throws at index 3, after 0.01 was spent.
+    const r = rig(answer('{}'), { throwAt: 3 });
+    await expect(r.turn(INPUT)).rejects.toThrow('loop blew up');
+    expect(r.calls).toEqual(['reserve:think-m1-plan-v0-1:0.5', 'settle:think-m1-plan-v0-1:0.01']);
+  });
+
+  it('the model call runs with the tick lock given back; the hold and the settle run under it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'think-lock-'));
+    try {
+      const first = await tryAcquireMissionWriteLock(dir, 0);
+      if (!first.ok) throw new Error('setup');
+      const held = createMissionTickLock({ dataDir: dir, release: first.release });
+      const seen: string[] = [];
+      let open: () => void = () => {};
+      const slow = new Promise<void>((r) => {
+        open = r;
+      });
+      const turn = createMissionThinkTurn({
+        loop: {
+          run: () =>
+            (async function* () {
+              const owner = await tryAcquireMissionWriteLock(dir, 0);
+              seen.push(`owner:${owner.ok}`);
+              if (owner.ok) owner.release();
+              await slow;
+              yield { type: 'done', text: '```json\n{}\n```', turnCount: 1 } as AgentEvent;
+            })(),
+        },
+        registeredTools: () => [],
+        budget: {
+          reserve: async () => {
+            seen.push(`reserve:${(await tryAcquireMissionWriteLock(dir, 0)).ok ? 'free' : 'held'}`);
+            return { ok: true, reservation: {} } as never;
+          },
+          settle: () => {
+            seen.push('settle');
+            return null;
+          },
+          release: () => null,
+        },
+        store: { listReservations: () => [] },
+      });
+      const running = held.run(() => turn(INPUT));
+      await new Promise((r) => setTimeout(r, 20));
+      open();
+      expect(await running).toEqual({});
+      // The reserve ran with the lock held (the probe was refused), the owner got it mid-call.
+      expect(seen).toEqual(['reserve:held', 'owner:true', 'settle']);
+      held.release();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

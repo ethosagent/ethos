@@ -15,6 +15,7 @@ import type { ComposeMissionsDeps } from './compose-missions-types';
 import { onDefaultBranch } from './mission-default-branch';
 import { planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionThinkTurn } from './mission-think-turn';
+import { tickLockState } from './mission-tick-lock';
 import { createVersionVerifier } from './mission-version-verifier';
 
 // The Think half of the production Think to Act path, composed (plan missions, `think-act-design`):
@@ -40,6 +41,7 @@ export interface ThinkParts {
   questions: Pick<QuestionPartsDeps, 'premortem' | 'verifier'>;
   /** For `MissionRunner`: the planner that turns a locked version into backlog items. */
   runner: {
+    tickLock: typeof tickLockState;
     planner: MissionPlanner;
     lander?: MissionLander;
     goalApprover?: MissionGoalApprover;
@@ -130,6 +132,8 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
   return {
     questions: { ...(premortem ? { premortem } : {}), verifier },
     runner: {
+      // The tick gives its write lock back during a Think turn or git call (`mission-tick-lock.ts`).
+      tickLock: tickLockState,
       ...(lander ? { lander } : {}),
       // YOLO locks the checks its own goal drafted (owner decision 4); absent a port, goals wait for a person.
       ...(deps.goalApproval

@@ -145,6 +145,12 @@ export interface PremortemDeps {
   llm?: PremortemPort | undefined;
   store: Pick<MissionStore, 'listEvents'>;
   audit: Pick<MissionAudit, 'append'>;
+  /**
+   * Asked after the draft returns: false (the mission moved on, or the version changed, while the
+   * model ran with the caller's write lock given back) writes nothing and returns the newest
+   * record as it was. Absent: always current. Pinned by `think-stale.test.ts`.
+   */
+  stillCurrent?: () => boolean;
 }
 
 /**
@@ -188,8 +194,9 @@ export async function ensurePremortem(
   try {
     raw = await deps.llm.draft({ ...input, ...(newest ? { previous: newest.premortem } : {}) });
   } catch {
-    return failed('error');
+    return deps.stillCurrent?.() === false ? newest : failed('error');
   }
+  if (deps.stillCurrent?.() === false) return newest;
   const premortem = parsePremortem(raw);
   if (premortem === null) return failed('unparseable');
   return { eventId: write({ ...premortem }).id, premortem };

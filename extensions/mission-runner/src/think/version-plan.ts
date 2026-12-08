@@ -87,14 +87,21 @@ export interface MissionPlannerDeps {
   llm?: VersionPlanPort | undefined;
   store: Pick<
     MissionStoreNoUpdate,
-    'listVersions' | 'listBacklog' | 'insertBacklogItem' | 'listEvents' | 'hasEvent'
+    'getMission' | 'listVersions' | 'listBacklog' | 'insertBacklogItem' | 'listEvents' | 'hasEvent'
   >;
   audit: Pick<MissionAudit, 'append'>;
   /** One write transaction on the handle the audit appends to; absent, `fn` just runs. */
   atomic?: <T>(fn: () => T) => T;
 }
 
-export type PlanOutcome = 'exists' | 'planned' | 'failed' | 'fallback' | 'not_ready';
+export type PlanOutcome =
+  | 'exists'
+  | 'planned'
+  | 'failed'
+  | 'fallback'
+  | 'not_ready'
+  /** The model answered after the mission left `active` or the version's spec changed: nothing is written. */
+  | 'discarded';
 
 /**
  * Turns a locked version's done-when into backlog items (the Think half of Think to Act).
@@ -153,7 +160,9 @@ export class MissionPlanner {
       premortemsOf(events, version.versionId)
         .at(-1)
         ?.premortem.checks.map((c) => ({ id: c.id, text: c.text })) ?? [];
+    const stateBefore = store.getMission(mission.id)?.state;
     let raw: unknown;
+    let threw = false;
     try {
       raw = await this.#deps.llm.draft({
         missionId: mission.id,
@@ -162,8 +171,14 @@ export class MissionPlanner {
         ...(checks.length > 0 ? { premortemChecks: checks } : {}),
       });
     } catch {
-      return this.#failed(mission, version, specSha256, 'error');
+      threw = true;
     }
+    // The draft may have run with the caller's write lock given back (`outsideTickLock`): the owner
+    // can have paused or stopped the mission, or changed the spec, meanwhile. Pinned by `think-stale.test.ts`.
+    if (!this.#stillCurrent(mission.id, stateBefore, version.versionId, specSha256)) {
+      return 'discarded';
+    }
+    if (threw) return this.#failed(mission, version, specSha256, 'error');
     const plan = parseVersionPlan(raw, checks);
     if (plan === null) return this.#failed(mission, version, specSha256, 'unparseable');
     this.#write(
@@ -173,6 +188,23 @@ export class MissionPlanner {
       plan.map((p) => ({ ...p, bodyMd: `${p.bodyMd} Check: ${p.check}` })),
     );
     return 'planned';
+  }
+
+  /** The mission is in the state it was in before the draft, and the version still carries the spec sha and has no plan item. */
+  #stillCurrent(
+    missionId: string,
+    stateBefore: Mission['state'] | undefined,
+    versionId: string,
+    specSha256: string,
+  ): boolean {
+    const { store } = this.#deps;
+    if (store.getMission(missionId)?.state !== stateBefore) return false;
+    const now = store.listVersions(missionId).find((v) => v.versionId === versionId);
+    if (now?.specSha256 !== specSha256) return false;
+    if (now.state !== 'locked' && now.state !== 'in_progress') return false;
+    return !store
+      .listBacklog(missionId)
+      .some((i) => i.sourceKind === 'plan' && i.versionId === versionId);
   }
 
   #failed(

@@ -473,8 +473,24 @@ export class MissionVersions {
     if (!lockable(version)) return fail('not_lockable');
     const yolo = yoloActive(mission.mode, await this.#deps.constitution());
     if (!this.#isFirst(mission, version)) {
+      const stateBefore = this.#deps.store.getMission(mission.id)?.state;
       await ensurePremortem(
-        { llm: this.#deps.premortem, store: this.#deps.store, audit: this.#deps.audit },
+        {
+          llm: this.#deps.premortem,
+          store: this.#deps.store,
+          audit: this.#deps.audit,
+          // The draft may run with the caller's write lock given back: the mission or the version
+          // may have moved meanwhile, and then the draft is dropped, not written.
+          stillCurrent: () => {
+            const now = this.#find(mission.id, versionId);
+            return (
+              this.#deps.store.getMission(mission.id)?.state === stateBefore &&
+              now !== undefined &&
+              lockable(now) &&
+              now.doneWhenMd === version.doneWhenMd
+            );
+          },
+        },
         {
           missionId: mission.id,
           versionId,

@@ -3,6 +3,7 @@ import type { Constitution, Storage } from '@ethosagent/types';
 import type { BreakerSends } from './compose-missions-breaker';
 import type { MissionsTickReport } from './compose-missions-types';
 import type { WakeRuntime } from './compose-missions-wake';
+import { createMissionTickLock } from './mission-tick-lock';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
 export interface MissionTickDeps {
@@ -19,6 +20,8 @@ export interface MissionTickDeps {
   wake: Pick<WakeRuntime, 'claimDue'>;
   reconcileQuietly(missionId: string, listed: readonly string[]): Promise<void>;
   reportLock: ReportLock;
+  /** How long the tick waits to take its lock back after a slow call; default 15 s. */
+  writeLockWaitMs?: number;
   /** Aborted by `dispose`. */
   signal: AbortSignal;
   warn(message: string): void;
@@ -47,11 +50,22 @@ export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTic
       let runner: MissionRunner;
       let sendBreakerCards: BreakerSends;
       let startWakes: () => void = () => {};
+      // The Think turns and the landing give the lock back while they run (`outsideTickLock`).
+      const held = createMissionTickLock({
+        dataDir: d.dataDir,
+        release: lock.release,
+        ...(d.writeLockWaitMs !== undefined ? { waitMs: d.writeLockWaitMs } : {}),
+      });
       try {
         if (d.disposed()) return { skipped: 'disposed' };
         runner = d.build().runner;
         // Phase 1, under the lock: decide, collect facts, write the report rows.
-        result = await runner.tick({ deferReports: true });
+        result = await held.run(() => runner.tick({ deferReports: true }));
+        // The lock could not be taken again after a slow call: this tick holds nothing, so writes nothing.
+        if (held.lost()) {
+          d.warn('mission tick stopped: the write lock stayed busy after a Think turn or landing');
+          return { skipped: 'locked', holderPid: null, message: 'missions_busy' };
+        }
         // Task 3.3: trip the breaker for failures settled since the last tick; cards go out below.
         sendBreakerCards = await d.breakerPass();
         startWakes = await d.wake.claimDue(); // claims under the lock; the turns start below
@@ -64,7 +78,7 @@ export function createMissionTick(d: MissionTickDeps): () => Promise<MissionsTic
         startWakes();
         throw err;
       } finally {
-        lock.release();
+        held.release();
       }
       // Phases 2 and 3, lock released: the sends and the report turns; each store write re-takes the lock.
       try {

@@ -114,6 +114,13 @@ export interface MissionRunnerDeps {
    * the bridge started the goals. Absent: a goal that parks in `awaiting_approval` waits for a person.
    */
   goalApprover?: Pick<MissionGoalApprover, 'approveParked'>;
+  /**
+   * The caller's write lock, when it gives it back during a slow Think turn or landing
+   * (`outsideTickLock`). `yielding`: such a call is running, so a mission's tick timeout waits for it
+   * (each call has its own timeout). `lost`: the lock could not be taken again, so the tick stops and
+   * writes nothing. Absent: the caller holds its lock throughout. Pinned by `tick-lock-yield.test.ts`.
+   */
+  tickLock?: { yielding(): boolean; lost(): boolean };
   /** The clock `stop.ends_on` is read against; default the system clock. */
   now?: () => Date;
   /** The zone `stop.ends_on` is read in when the charter names none; default the host's zone. */
@@ -257,6 +264,7 @@ export class MissionRunner {
     const result: TickResult = { enabled, onErrorFailures: 0, missions: [] };
     if (enabled) this.#resumeDisabled(constitution.missions?.maxConcurrent);
     for (const mission of store.listMissions({ state: 'active' })) {
+      if (this.#deps.tickLock?.lost() === true) break;
       try {
         const settled = await this.#bounded(mission.id, (signal) =>
           this.#tickMission(mission, enabled, constitution, signal),
@@ -270,7 +278,7 @@ export class MissionRunner {
         result.missions.push({ id: mission.id, outcome: 'error' });
       }
     }
-    if (enabled) {
+    if (enabled && this.#deps.tickLock?.lost() !== true) {
       await this.#endPausedExpired(result);
       await this.#planFinal();
     }
@@ -320,8 +328,15 @@ export class MissionRunner {
     const ms = this.#deps.tickTimeoutMs ?? MISSION_TICK_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), ms);
-      timer.unref?.();
+      // A call that runs with the caller's lock given back has its own timeout: wait for it.
+      const arm = () => {
+        timer = setTimeout(
+          () => (this.#deps.tickLock?.yielding() === true ? arm() : resolve('timeout')),
+          ms,
+        );
+        timer.unref?.();
+      };
+      arm();
     });
     try {
       const done = await Promise.race([run, timeout]);
@@ -486,8 +501,9 @@ export class MissionRunner {
         } catch (err) {
           this.#report(mission.id, err);
         }
-        // `act.run` takes no signal: check before calling it, and again before the writes after it.
-        if (signal.aborted) return null;
+        // `act.run` takes no signal: check before calling it, and again before the writes after it. A
+        // Think turn may have run with the lock given back: an owner pause or stop in that time ends it.
+        if (this.#gone(mission.id, signal)) return null;
         const ran = await this.#deps.act.run(current, checked.charter);
         if (signal.aborted) return null;
         this.#deps.versions?.markStarted(current, ran);
@@ -498,7 +514,7 @@ export class MissionRunner {
           if (goal !== undefined) facts.goal = goal;
           const land = await this.#deps.lander?.landVerified(current);
           if (land !== undefined) facts.land = land;
-          if (signal.aborted) return null;
+          if (this.#gone(mission.id, signal)) return null;
           const achieve = await this.#deps.versions?.achieveIfDone?.(current);
           if (achieve !== undefined) facts.achieve = achieve;
         } catch (err) {
@@ -519,6 +535,15 @@ export class MissionRunner {
     if (signal.aborted) return null;
     await this.#tell(current, checked.charter);
     return { outcome };
+  }
+
+  /**
+   * True when this mission's tick must write nothing more: it timed out, the caller lost its lock, or
+   * the row is no longer `active` (a pause or stop landed while a slow call ran without the lock).
+   */
+  #gone(missionId: string, signal: AbortSignal): boolean {
+    if (signal.aborted || this.#deps.tickLock?.lost() === true) return true;
+    return this.#deps.store.getMission(missionId)?.state !== 'active';
   }
 
   /**
