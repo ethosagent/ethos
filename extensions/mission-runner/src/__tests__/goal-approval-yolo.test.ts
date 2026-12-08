@@ -105,6 +105,31 @@ describe('MissionGoalApprover.approveParked', () => {
     });
   });
 
+  it('a goal parked with no drafted checks is awaiting and says no checks exist, once', async () => {
+    const r = rig({ results: { g1: { ok: false, code: 'no_draft' } } });
+    expect(await r.run()).toEqual({ awaiting: true, noChecks: true });
+    await r.run();
+    const fyis = r.events.filter((e) => e.kind === 'fyi');
+    expect(fyis).toHaveLength(1);
+    expect(fyis[0]?.payload).toMatchObject({
+      code: 'goal_awaiting_approval',
+      reason_code: 'no_draft',
+      goal_id: 'g1',
+    });
+  });
+
+  it('a weak spec is awaiting but not "no checks"', async () => {
+    const r = rig({ results: { g1: { ok: false, code: 'weak_spec' } } });
+    expect(await r.run()).toEqual({ awaiting: true, noChecks: false });
+  });
+
+  it('strong drafts parked in awaiting_approval are approved on the very next tick (YOLO)', async () => {
+    const r = rig({ results: { g1: { ok: true, tier: 'T1' } } });
+    expect(await r.run()).toEqual({ awaiting: false, noChecks: false });
+    expect(r.approved).toEqual(['g1']);
+    expect(r.decisions).toHaveLength(1);
+  });
+
   it('only in-goal items with a goal are asked about', async () => {
     const r = rig({
       items: [

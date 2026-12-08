@@ -152,6 +152,8 @@ export function createMissionActBinding(deps: {
       const provider = await bound().providerOf(missionId);
       if (provider === undefined) return null;
       const manager = await deps.sandbox.managerFor(provider);
+      // A host with no manager for the provider (`null`) has no box: callers treat that as such.
+      if (!manager) return null;
       // The seed, the plan guard and the verify reads run in the SAME box as the goal's own terminal,
       // which execs under the run lease (`holderFor`). Under the process holder they would claim the
       // row first and the lease's terminal would be refused as superseded. No lease registered

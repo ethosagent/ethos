@@ -38,11 +38,21 @@ export class MissionGoalApprover {
     this.#deps = deps;
   }
 
-  /** `awaiting` is true when a goal was left parked this tick (a refusal other than `not_parked`): `BlockedTracker` shows it. */
-  async approveParked(mission: Pick<Mission, 'id' | 'mode'>): Promise<{ awaiting: boolean }> {
+  /**
+   * `awaiting` is true when a goal was left parked this tick (a refusal other than `not_parked`):
+   * `BlockedTracker` shows it. `noChecks` is true when one of them is parked with NO drafted checks
+   * (`no_draft`): nothing can be approved, so its blocked reason (`goal_no_checks`) names the command
+   * that drafts them instead of asking for an approval that cannot happen.
+   */
+  async approveParked(
+    mission: Pick<Mission, 'id' | 'mode'>,
+  ): Promise<{ awaiting: boolean; noChecks: boolean }> {
     const { view, audit, port } = this.#deps;
-    if (!yoloActive(mission.mode, await this.#deps.constitution())) return { awaiting: false };
+    if (!yoloActive(mission.mode, await this.#deps.constitution())) {
+      return { awaiting: false, noChecks: false };
+    }
     let awaiting = false;
+    let noChecks = false;
     for (const item of view.listBacklog(mission.id)) {
       if (item.state !== 'in_goal' || item.goalId === null) continue;
       const goalId = item.goalId;
@@ -70,6 +80,7 @@ export class MissionGoalApprover {
       }
       if (result.code === 'not_parked') continue;
       awaiting = true;
+      if (result.code === 'no_draft') noChecks = true;
       const refId = `goal-approval:${goalId}:${result.code}`;
       if (view.hasEvent(mission.id, 'fyi', refId)) continue;
       audit.append({
@@ -87,6 +98,6 @@ export class MissionGoalApprover {
         },
       });
     }
-    return { awaiting };
+    return { awaiting, noChecks };
   }
 }

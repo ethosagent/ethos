@@ -127,6 +127,25 @@ describe('report facts: blocked, failures and version moves', () => {
     expect(missionReportIsEmpty(f)).toBe(false);
   });
 
+  it('a goal parked for its checks is told in Observations, with why', () => {
+    const f = factsFor([
+      fyi('2026-12-08T05:05:00.000Z', {
+        code: 'goal_awaiting_approval',
+        reason_code: 'no_draft',
+        goal_id: 'g1',
+      }),
+      fyi('2026-12-08T05:05:30.000Z', {
+        code: 'goal_awaiting_approval',
+        reason_code: 'weak_spec',
+        goal_id: 'g2',
+      }),
+    ]);
+    const text = f.observations.join(' ');
+    expect(text).toMatch(/g1.*no checks/i);
+    expect(text).toMatch(/g2.*only weak checks/i);
+    expect(missionReportIsEmpty(f)).toBe(false);
+  });
+
   it('land_blocked, a refused spend and a finished version are told', () => {
     const f = factsFor([
       fyi('2026-12-08T05:05:00.000Z', { code: 'land_blocked', title: 'Could not land Add login' }),

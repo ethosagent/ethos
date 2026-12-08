@@ -24,6 +24,7 @@ export const BLOCKED_CODES = [
   'ci_not_green_repeated',
   'verifier_unverifiable',
   'goal_awaiting_approval',
+  'goal_no_checks',
   'no_progress',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
@@ -102,6 +103,12 @@ export function blockedCopy(
       return {
         sentence: 'A goal is waiting for its checks to be approved by a person.',
         fix: 'Read the checks with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id>`.',
+      };
+    case 'goal_no_checks':
+      return {
+        sentence:
+          'A goal finished planning with no checks drafted, so there is nothing to approve.',
+        fix: 'Draft the checks yourself with `ethos goals checks draft <goal id>`, then approve them with `ethos goals approve <goal id>`.',
       };
     case 'no_progress':
       return {
@@ -203,8 +210,8 @@ export function clearBlocked(
 export interface BlockedFacts {
   /** `achieveIfDone`'s answer; `blocked` is its refusal code, absent when nothing refused. */
   achieve?: { blocked?: string };
-  /** Whether a goal's checks are waiting for a person. */
-  goal?: { awaiting: boolean };
+  /** Whether a goal's checks are waiting for a person; `noChecks`: one is parked with none drafted at all. */
+  goal?: { awaiting: boolean; noChecks?: boolean };
   /** Whether the merge asked CI and CI was not green. */
   land?: { ciNotGreen: boolean };
 }
@@ -276,7 +283,11 @@ export class BlockedTracker {
     }
     const stuck = this.#spentRetries(mission.id);
     checks.push(['item_failed', stuck !== undefined]);
-    if (facts.goal !== undefined) checks.push(['goal_awaiting_approval', facts.goal.awaiting]);
+    if (facts.goal !== undefined) {
+      const none = facts.goal.awaiting && facts.goal.noChecks === true;
+      checks.push(['goal_awaiting_approval', facts.goal.awaiting && !none]);
+      checks.push(['goal_no_checks', none]);
+    }
     if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
     for (const [code, holds] of checks) {
       // `refused` opens the posture reason; a tick that got this far acted, so it ends it.

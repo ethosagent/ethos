@@ -90,6 +90,21 @@ describe('blocked events: one case per code', () => {
     expect(r.opened().map((x) => x.p.code)).toEqual(['goal_awaiting_approval']);
   });
 
+  it('goal_no_checks: a goal parked with nothing drafted names the command that drafts them', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true, noChecks: true } });
+    const open = r.opened();
+    expect(open.map((x) => x.p.code)).toEqual(['goal_no_checks']);
+    expect(open[0]?.p.sentence).toMatch(/no checks/i);
+    expect(open[0]?.p.fix).toContain('ethos goals checks draft');
+    r.observe({ goal: { awaiting: false, noChecks: false } });
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['goal_no_checks', false],
+      ['goal_no_checks', true],
+    ]);
+  });
+
   it('ci_not_green_repeated: only on the third tick in a row', () => {
     const r = rig();
     withItem(r);

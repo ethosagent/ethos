@@ -348,6 +348,16 @@ function collectStory(
   for (const { p } of fyis(events, 'land_blocked')) {
     observations.push(`${text(p.title) ?? 'A change could not be landed'}.`);
   }
+  for (const { p } of fyis(events, 'goal_awaiting_approval')) {
+    const goal = text(p.goal_id) ?? 'A goal';
+    observations.push(
+      text(p.reason_code) === 'no_draft'
+        ? `Goal ${goal} is parked with no checks drafted, so nothing could be approved.`
+        : text(p.reason_code) === 'weak_spec'
+          ? `Goal ${goal} is parked: it has only weak checks, which a person must approve.`
+          : `Goal ${goal} is parked: its checks could not be approved automatically.`,
+    );
+  }
   for (const { p } of fyis(events, 'budget_refused')) {
     observations.push(
       `A spend of $${num(p.usd)} was refused (${text(p.refusal) ?? 'over a cap'}).`,
