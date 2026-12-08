@@ -14,7 +14,12 @@ const PLANNING_DIRECTIVE_BEFORE =
   '(reading files, searching, web lookups) — but do NOT make any changes: this ' +
   'phase is planning only. Produce a concise, actionable PLAN in markdown with ' +
   'numbered steps toward the goal, the key assumptions you are making, and the ' +
-  'main risks. Output only the plan.';
+  'main risks. Output only the plan.' +
+  // Continuity guidance for every goal (mission items continue earlier work), pinned literally.
+  '\n\nThe first plan step is always: inspect the existing repository and verify that what is already ' +
+  'there builds and runs, before changing anything. Never plan to recreate work the repository ' +
+  'already has. When the goal text contains numbered steps (Step 1, Step 2, ...), the plan follows ' +
+  'them in order and keeps them prescriptive, adding only what is missing (exact commands, files).';
 const AUTONOMY_BEFORE =
   'This is an autonomous goal run with no interactive user available. Do NOT ask ' +
   'questions or request clarification. Make reasonable assumptions, decide, and ' +
@@ -102,6 +107,18 @@ describe('GoalRunner planning prompt and verifier drafting', () => {
     expect(firstMessage.startsWith(`Goal: Do the thing\n\n${PLANNING_DIRECTIVE_BEFORE}\n\n`)).toBe(
       true,
     );
+  });
+
+  it('every mode: the plan prompt says verify-existing-first and follow the numbered steps', async () => {
+    for (const mode of [undefined, 'off' as const, 'required' as const]) {
+      const { firstMessage, prependSystem } = await planPrompts(mode);
+      for (const text of [firstMessage, prependSystem]) {
+        expect(text).toContain('inspect the existing repository and verify');
+        expect(text).toContain('builds and runs, before changing anything');
+        expect(text).toContain('Never plan to recreate work the repository already has');
+        expect(text).toContain('follows them in order and keeps them prescriptive');
+      }
+    }
   });
 
   it('mode required: planning prompt carries the drafting paragraph', async () => {

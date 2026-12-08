@@ -32,6 +32,17 @@ export const GOAL_PLANNING_DIRECTIVE =
   'main risks. Output only the plan.';
 
 /**
+ * Part of the planning directive for every goal. Static text (same for every goal): the prompt prefix stays
+ * cacheable, pinned by packages/core/src/__tests__/prompt-prefix-stability.test.ts. The mission steps it
+ * refers to arrive in the goal text (`buildGoalBrief`, extensions/mission-runner), never here.
+ */
+export const GOAL_CONTINUITY_PARAGRAPH =
+  'The first plan step is always: inspect the existing repository and verify that what is already ' +
+  'there builds and runs, before changing anything. Never plan to recreate work the repository ' +
+  'already has. When the goal text contains numbered steps (Step 1, Step 2, ...), the plan follows ' +
+  'them in order and keeps them prescriptive, adding only what is missing (exact commands, files).';
+
+/**
  * Appended to the planning directive when `verifierMode` is not `off`. Static
  * text (same for every goal): the prompt prefix stays cacheable, pinned by
  * packages/core/src/__tests__/prompt-prefix-stability.test.ts. The tool it
@@ -87,9 +98,8 @@ export function renderGoalPrompt(goal: Goal, verifier: GoalVerifierPort | undefi
 
 /** The planning directive; the drafting paragraph is added only when the verifier is on. */
 export function planningDirective(verifierMode: GoalRunnerVerifierMode): string {
-  return verifierMode === 'off'
-    ? GOAL_PLANNING_DIRECTIVE
-    : `${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_DRAFTING_PARAGRAPH}`;
+  const base = `${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_CONTINUITY_PARAGRAPH}`;
+  return verifierMode === 'off' ? base : `${base}\n\n${GOAL_DRAFTING_PARAGRAPH}`;
 }
 
 /**
