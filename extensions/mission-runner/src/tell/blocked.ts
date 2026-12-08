@@ -119,7 +119,7 @@ export function blockedCopy(
         fix: 'Draft the checks yourself with `ethos goals checks draft <goal id>`, read them with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id> --rev <n> --sha <prefix>`.',
       };
     case 'goal_needs_review': {
-      // `detail` is `<goal id>\n<reason>` (`reviewDetail`).
+      // `detail` is `<goal id>\n<reason>` (`BlockedTracker`).
       const [goal = '<goal id>', ...rest] = (detail ?? '').split('\n');
       const reason = rest.join(' ').replace(/\s+/g, ' ').trim();
       const clipped = reason.length > 160 ? `${reason.slice(0, 157)}...` : reason;

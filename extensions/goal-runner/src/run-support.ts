@@ -44,7 +44,7 @@ export function trackToolEnd(
   };
 }
 
-/** Error codes/messages treated as transient:the attempt is retried in place
+/** Error codes/messages treated as transient: the attempt is retried in place
  *  with backoff instead of terminally failing the goal. Covers rate limits
  *  (429/rate_limit), provider overload (529/overloaded), timeouts (including
  *  the loop's `streaming_timeout` code), and network-level failures. */

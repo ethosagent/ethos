@@ -98,7 +98,7 @@ export class MissionGoalApprover {
         // Not waiting for checks; it may be waiting for a review instead. Reported, never decided here:
         // no auto-retry (a lock violation would loop).
         const asked = port.reviewOf?.(goalId);
-        if (asked === undefined || asked === null) continue;
+        if (!asked) continue;
         const reason = asked.reason.replace(/\s+/g, ' ').trim().slice(0, 200);
         review ??= { goalId, reason };
         const seen = `goal-review:${goalId}:${reason}`;
