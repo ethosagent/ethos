@@ -11,7 +11,7 @@
 import type { GoalSpend } from './workspace-port';
 
 /** The `code` of the `error` event, and the stable start of the `errorText`, of a cost-cap stop. */
-export const BUDGET_STOP_CODE = 'budget_exceeded';
+const BUDGET_STOP_CODE ='budget_exceeded';
 export const COST_CAP_PREFIX = "Stopped at the goal's cost cap";
 
 interface BudgetStop {

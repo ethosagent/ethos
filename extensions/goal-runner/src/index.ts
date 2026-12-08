@@ -941,8 +941,9 @@ export class GoalRunner {
                 stopForBudget(controller, this.ws, goal, costUsd);
               }
               break;
-            case 'error':
-              this.store.appendEvent(goal.id, 'error', budgetStopEvent(controller.signal, event));
+            case 'error': {
+              const stopped = budgetStopEvent(controller.signal, event);
+              this.store.appendEvent(goal.id, 'error', stopped);
               if (
                 transientRetries < TRANSIENT_RETRY_DELAYS_MS.length &&
                 isTransientError(event.error, event.code)
@@ -952,8 +953,9 @@ export class GoalRunner {
                 transientRetryError = event.error;
                 break;
               }
-              fatalError = budgetStopEvent(controller.signal, event).error;
+              fatalError = stopped.error;
               break;
+            }
             case 'done':
               // The whole reply — a `returnDirect` answer arrives only as
               // `done.text`, after any preamble THIS attempt streamed;
