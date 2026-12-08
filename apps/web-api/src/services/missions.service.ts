@@ -18,6 +18,7 @@ import {
   MissionsLevelOutputSchema,
   type MissionsListInputSchema,
   MissionsListOutputSchema,
+  MissionsLiveOutputSchema,
   MissionsPreflightOutputSchema,
   MissionsQuestionsOutputSchema,
   MissionsRedoOutputSchema,
@@ -416,6 +417,16 @@ export class MissionsService {
         payloadJson: e.payloadJson,
       })),
     });
+  }
+
+  /**
+   * The live view (`MissionsRuntime.liveOf`, plan B2): 404 for a mission that does not exist, and while
+   * missions are off (the runtime answers null for both). `/sse/missions/:id/live` polls this.
+   */
+  async live(id: string): Promise<Out<typeof MissionsLiveOutputSchema>> {
+    const live = await (await this.opts.runtime()).liveOf(id);
+    if (live === null) throw notFound(id);
+    return MissionsLiveOutputSchema.parse(live);
   }
 
   private async change(

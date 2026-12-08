@@ -1,5 +1,6 @@
 import {
   MissionsListOutputSchema,
+  MissionsLiveOutputSchema,
   MissionsStateChangeOutputSchema,
 } from '@ethosagent/web-contracts';
 import { describe, expect, it } from 'vitest';
@@ -38,6 +39,26 @@ describe('missions RPC over a bearer API key', () => {
     const out = await h.bodyAs(res, MissionsListOutputSchema);
     expect(out.missions.map((m) => m.id)).toEqual(['m1']);
     expect(out.missions[0]?.status.sentence.length).toBeGreaterThan(0);
+  });
+
+  it('missions:read reads the live view over RPC and over /sse/missions/:id/live (plan B2)', async () => {
+    await h.seedMission();
+    await h.boot();
+    const reader = await keyWith(['missions:read']);
+    const rpc = await h.call('missions/live', { id: 'm1' }, reader);
+    expect(rpc.status).toBe(200);
+    const live = await h.bodyAs(rpc, MissionsLiveOutputSchema);
+    expect(live.missionId).toBe('m1');
+    expect(live.now.sentence.length).toBeGreaterThan(0);
+    const abort = new AbortController();
+    const sse = await h.get('/sse/missions/m1/live', reader, abort.signal);
+    expect(sse.status).toBe(200);
+    abort.abort();
+    await sse.body?.cancel().catch(() => undefined);
+    const other = await keyWith(['sessions:read']);
+    expect((await h.get('/sse/missions/m1/live', other)).status).toBe(403);
+    expect((await h.call('missions/live', { id: 'm1' }, other)).status).toBe(403);
+    expect((await h.call('missions/live', { id: 'nope' }, reader)).status).toBe(404);
   });
 
   it('missions:read does not allow a write; missions:write does', async () => {

@@ -133,6 +133,7 @@ export const SCOPE_MAP: Record<string, Record<string, string>> = {
     list: 'missions:read',
     get: 'missions:read',
     timeline: 'missions:read',
+    live: 'missions:read',
     reports: 'missions:read',
     questions: 'missions:read',
     answerQuestion: 'missions:write',
@@ -330,6 +331,9 @@ export function dualAuth(opts: DualAuthOptions): MiddlewareHandler {
         // SCOPE_MAP entry. Treat any session stream as a read of that session so it
         // requires `sessions:read` (and doesn't fail closed as an "unmapped method").
         if (c.req.path.startsWith('/sse/sessions/')) return 'sessions:read';
+        // A mission's live stream (`/sse/missions/<id>/live`, routes/mission-sse.ts) is the same read
+        // as `missions.live`. Pinned by __tests__/routes/missions-bearer-scope.test.ts.
+        if (c.req.path.startsWith('/sse/missions/')) return 'missions:read';
 
         const requiredScope = opts.scopeForPath(rpcPath);
         if (requiredScope === COOKIE_ONLY) {

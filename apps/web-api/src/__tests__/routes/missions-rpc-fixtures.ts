@@ -126,6 +126,9 @@ export function useMissionsRpc() {
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ json: input }),
     });
+  /** A GET outside `/rpc` (the `/sse/missions/:id/live` stream); aborted by `signal` so the stream ends. */
+  const get = (path: string, headers: Record<string, string>, signal?: AbortSignal) =>
+    app.request(path, { headers, ...(signal ? { signal } : {}) });
   const as = (): Record<string, string> => ({ cookie, ...SAME });
   const envelope = z.object({ json: z.unknown() });
   const body = async (res: Response): Promise<unknown> => {
@@ -163,6 +166,7 @@ export function useMissionsRpc() {
     seedDraft,
     boot,
     call,
+    get,
     as,
     body,
     bodyAs,

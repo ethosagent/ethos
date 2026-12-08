@@ -1653,6 +1653,240 @@
     },
     "route": {}
   },
+  "missions.live": {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "meta": {},
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "feed": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "category": {
+                "enum": [
+                  "work",
+                  "decision",
+                  "landing",
+                  "blocked",
+                  "budget",
+                  "version"
+                ],
+                "type": "string"
+              },
+              "goalId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "itemId": {
+                "type": "string"
+              },
+              "sentence": {
+                "type": "string"
+              },
+              "tone": {
+                "enum": [
+                  "neutral",
+                  "success",
+                  "warning",
+                  "error"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "category",
+              "tone",
+              "sentence"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "attempt": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "ethosBug": {
+                "type": "boolean"
+              },
+              "goalId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "n": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "phase": {
+                "enum": [
+                  "not_started",
+                  "planning",
+                  "awaiting_checks",
+                  "running",
+                  "verifying",
+                  "in_review",
+                  "retrying",
+                  "diagnosing",
+                  "landing",
+                  "done",
+                  "failed",
+                  "blocked",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "work",
+                  "verify",
+                  "fix"
+                ],
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "versionId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "n",
+              "id",
+              "title",
+              "versionId",
+              "state",
+              "role",
+              "goalId",
+              "phase",
+              "label"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "missionId": {
+          "type": "string"
+        },
+        "now": {
+          "additionalProperties": false,
+          "properties": {
+            "phase": {
+              "enum": [
+                "not_started",
+                "planning",
+                "awaiting_checks",
+                "running",
+                "verifying",
+                "in_review",
+                "retrying",
+                "diagnosing",
+                "landing",
+                "done",
+                "failed",
+                "blocked",
+                "skipped"
+              ],
+              "type": "string"
+            },
+            "sentence": {
+              "type": "string"
+            },
+            "tone": {
+              "enum": [
+                "neutral",
+                "success",
+                "warning",
+                "error"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "sentence",
+            "tone"
+          ],
+          "type": "object"
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "active",
+            "paused",
+            "stopped",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "missionId",
+        "state",
+        "now",
+        "items",
+        "feed",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "route": {}
+  },
   "missions.pause": {
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

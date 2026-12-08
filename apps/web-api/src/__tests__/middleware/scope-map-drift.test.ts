@@ -61,8 +61,15 @@ describe('SCOPE_MAP.missions — read, four taps, rest cookie-only', () => {
       .map(([m]) => m)
       .sort();
 
-  it('missions:read covers the five reads', () => {
-    expect(pick('missions:read')).toEqual(['get', 'list', 'questions', 'reports', 'timeline']);
+  it('missions:read covers the six reads', () => {
+    expect(pick('missions:read')).toEqual([
+      'get',
+      'list',
+      'live',
+      'questions',
+      'reports',
+      'timeline',
+    ]);
   });
 
   it('missions:write covers answer, pause, resume and undo only', () => {

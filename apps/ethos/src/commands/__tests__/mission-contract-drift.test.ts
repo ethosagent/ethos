@@ -10,13 +10,15 @@ import {
 import {
   MISSION_CHARTER_FIELD_KEYS,
   MISSION_CLI_VERBS,
+  MISSION_PHASE_ICONS,
   MISSIONS_SETTINGS_FIELD_KEYS,
+  MissionGoalPhaseSchema,
   MissionLevelSchema,
   MissionModeSchema,
   MissionPreflightCheckSchema,
   MissionStateSchema,
 } from '@ethosagent/web-contracts';
-import { MissionCharterSchema, type PreflightCheckId } from '@ethosagent/wiring';
+import { GOAL_PHASES, MissionCharterSchema, type PreflightCheckId } from '@ethosagent/wiring';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -115,5 +117,10 @@ describe('missions contract drift', () => {
     expect([...MissionPreflightCheckSchema.shape.id.options].sort()).toEqual(
       Object.keys(checks).sort(),
     );
+  });
+
+  it('the live view phases (plan B2) are exactly the runner goal phases, in order', () => {
+    expect([...MissionGoalPhaseSchema.options]).toEqual([...GOAL_PHASES]);
+    expect(Object.keys(MISSION_PHASE_ICONS)).toEqual([...GOAL_PHASES]);
   });
 });

@@ -300,6 +300,7 @@
     "missions.get",
     "missions.ideaDecide",
     "missions.list",
+    "missions.live",
     "missions.pause",
     "missions.preflight",
     "missions.promote",

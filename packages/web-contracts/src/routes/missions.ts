@@ -13,6 +13,8 @@ import {
   MissionsLevelOutputSchema,
   MissionsListInputSchema,
   MissionsListOutputSchema,
+  MissionsLiveInputSchema,
+  MissionsLiveOutputSchema,
   MissionsPauseInputSchema,
   MissionsPreflightInputSchema,
   MissionsPreflightOutputSchema,
@@ -49,6 +51,8 @@ export const missions = {
   list: oc.input(MissionsListInputSchema).output(MissionsListOutputSchema),
   get: oc.input(MissionsGetInputSchema).output(MissionsGetOutputSchema),
   timeline: oc.input(MissionsTimelineInputSchema).output(MissionsTimelineOutputSchema),
+  /** The live view (plan B2): now line, item phases, mission feed. `/sse/missions/:id/live` streams it. */
+  live: oc.input(MissionsLiveInputSchema).output(MissionsLiveOutputSchema),
   activate: oc.input(MissionsActivateInputSchema).output(MissionsStateChangeOutputSchema),
   pause: oc.input(MissionsPauseInputSchema).output(MissionsStateChangeOutputSchema),
   resume: oc.input(MissionsResumeInputSchema).output(MissionsStateChangeOutputSchema),

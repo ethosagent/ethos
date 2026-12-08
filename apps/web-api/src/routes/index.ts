@@ -23,6 +23,7 @@ import { codexAuthRoutes } from './codex-auth';
 import { type CronFireTrigger, cronRoutes } from './cron';
 import { goalSseRoutes } from './goal-sse';
 import { kanbanSseRoutes } from './kanban-sse';
+import { missionSseRoutes } from './mission-sse';
 import { openAiRoutes } from './openai';
 import { openapiRoutes } from './openapi';
 import type { RouteModule } from './route-module';
@@ -489,6 +490,8 @@ export function createRoutes(opts: CreateRoutesOptions): Hono {
   app.route('/sse', sseRoutes({ chat: opts.services.chat }));
   app.route('/sse', goalSseRoutes({ goals: opts.services.goals }));
   app.route('/sse', kanbanSseRoutes({ kanban: opts.services.kanban }));
+  // Plan B2: one mission's live view (`missions:read` for a bearer key, dual-auth.ts).
+  app.route('/sse', missionSseRoutes({ missions: opts.services.missions }));
   // Plan 08 Task 1.5.4: one workspace's live activity (cookie-only: no SCOPE_MAP entry).
   app.route('/sse', sandboxSseRoutes({ sandboxes: opts.services.sandboxes }));
   if (opts.services.systemBus) {
