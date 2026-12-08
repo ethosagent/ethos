@@ -38,9 +38,11 @@ export class MissionGoalApprover {
     this.#deps = deps;
   }
 
-  async approveParked(mission: Pick<Mission, 'id' | 'mode'>): Promise<void> {
+  /** `awaiting` is true when a goal was left parked this tick (a refusal other than `not_parked`): `BlockedTracker` shows it. */
+  async approveParked(mission: Pick<Mission, 'id' | 'mode'>): Promise<{ awaiting: boolean }> {
     const { view, audit, port } = this.#deps;
-    if (!yoloActive(mission.mode, await this.#deps.constitution())) return;
+    if (!yoloActive(mission.mode, await this.#deps.constitution())) return { awaiting: false };
+    let awaiting = false;
     for (const item of view.listBacklog(mission.id)) {
       if (item.state !== 'in_goal' || item.goalId === null) continue;
       const goalId = item.goalId;
@@ -67,6 +69,7 @@ export class MissionGoalApprover {
         continue;
       }
       if (result.code === 'not_parked') continue;
+      awaiting = true;
       const refId = `goal-approval:${goalId}:${result.code}`;
       if (view.hasEvent(mission.id, 'fyi', refId)) continue;
       audit.append({
@@ -84,5 +87,6 @@ export class MissionGoalApprover {
         },
       });
     }
+    return { awaiting };
   }
 }

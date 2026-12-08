@@ -18,6 +18,7 @@ import { charterToday, hostTimeZone } from './charter';
 import type { MissionCharterService } from './charter-service';
 import type { MissionStateMachine } from './state-machine';
 import type { MissionAudit } from './tell/audit';
+import { type BlockedFacts, BlockedTracker } from './tell/blocked';
 import type { MissionReportCharter, MissionReporter, ReportJob, ReportLock } from './tell/reporter';
 import { briefIntake, type MissionBriefPort } from './think/brief-intake';
 import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
@@ -32,7 +33,9 @@ type RunnerStore = Pick<
   | 'getEvent'
   | 'listEvents'
   | 'insertBacklogItem'
->;
+> &
+  /** Read by `BlockedTracker` for the version and budget reasons; a store without them skips those two. */
+  Partial<Pick<MissionStoreNoUpdate, 'listVersions' | 'spentToday'>>;
 
 /**
  * Think's read side as the tick uses it (D3). `available` is false while the initiative ledger does
@@ -210,6 +213,9 @@ export class MissionRunner {
   /** Missions whose charter could not be read for a final report; logged once per process, not per tick. */
   readonly #warnedUnavailable = new Set<string>();
 
+  /** Turns what each acting tick saw into `blocked` events (`tell/blocked.ts`); its counts are in memory. */
+  readonly #blocked: BlockedTracker;
+
   /** How many times `onError` itself threw, over the runner's life; each tick also reports its own count. */
   get onErrorFailures(): number {
     return this.#failures;
@@ -221,6 +227,11 @@ export class MissionRunner {
       store: deps.store,
       audit: deps.audit,
       estimateUsd: deps.estimateUsd,
+    });
+    this.#blocked = new BlockedTracker({
+      store: deps.store,
+      audit: deps.audit,
+      ...(deps.now !== undefined ? { now: deps.now } : {}),
     });
   }
 
@@ -447,6 +458,7 @@ export class MissionRunner {
     const refusal = await this.#actingRefusal(current, checked.charter);
     if (signal.aborted) return null;
     if (refusal !== null) {
+      this.#blocked.refused(current, refusal.code);
       // Same pattern as `allowYolo` turned off: pause as the system, with the reason on the row and
       // in the `state_changed` event; the paused mission owes the owner a report (`#planFinal`).
       this.#deps.machine.transition(
@@ -460,6 +472,7 @@ export class MissionRunner {
     await this.#think(current);
     if (signal.aborted) return null;
     let outcome: TickOutcome = 'idle';
+    const facts: BlockedFacts = {};
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
       outcome = 'shadow';
@@ -481,14 +494,22 @@ export class MissionRunner {
         // Verified commits land (level 2+), then a finished version is achieved. Neither failure
         // stops the tick: both are retried on the next one.
         try {
-          await this.#deps.goalApprover?.approveParked(current);
-          await this.#deps.lander?.landVerified(current);
+          const goal = await this.#deps.goalApprover?.approveParked(current);
+          if (goal !== undefined) facts.goal = goal;
+          const land = await this.#deps.lander?.landVerified(current);
+          if (land !== undefined) facts.land = land;
           if (signal.aborted) return null;
-          await this.#deps.versions?.achieveIfDone?.(current);
+          const achieve = await this.#deps.versions?.achieveIfDone?.(current);
+          if (achieve !== undefined) facts.achieve = achieve;
         } catch (err) {
           this.#report(mission.id, err);
         }
         outcome = 'acted';
+        try {
+          this.#blocked.observe(current, checked.charter, facts);
+        } catch (err) {
+          this.#report(mission.id, err);
+        }
       } catch (err) {
         // The mission stays active: the next tick retries, and the bridge's claims are idempotent.
         this.#report(mission.id, err);

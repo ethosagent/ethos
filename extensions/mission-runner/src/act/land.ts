@@ -49,14 +49,19 @@ export class MissionLander {
     this.#deps = deps;
   }
 
-  async landVerified(mission: Pick<Mission, 'id' | 'level'>): Promise<void> {
+  /** `ciNotGreen` is true when this tick's merge was refused for want of green CI (`BlockedTracker` counts it). */
+  async landVerified(mission: Pick<Mission, 'id' | 'level'>): Promise<{ ciNotGreen: boolean }> {
+    return { ciNotGreen: await this.#land(mission) };
+  }
+
+  async #land(mission: Pick<Mission, 'id' | 'level'>): Promise<boolean> {
     const { view, goals, port } = this.#deps;
-    if (mission.level < 2) return;
+    if (mission.level < 2) return false;
     const items = view
       .listBacklog(mission.id)
       .filter((i) => i.sourceKind === 'plan' && i.state === 'done' && i.goalId !== null)
       .sort((a, b) => a.rank - b.rank);
-    if (items.length === 0) return;
+    if (items.length === 0) return false;
     const remote = await port.remoteOf(mission.id);
     for (const item of items) {
       const goalId = item.goalId;
@@ -64,26 +69,27 @@ export class MissionLander {
       if (goalId === null || goal?.verificationLevel !== 'verified' || !goal.verifiedSha) continue;
       if (remote === undefined) {
         this.#block(mission.id, item, goalId, 'no_git_grant');
-        return;
+        return false;
       }
       if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
       const branch = await port.branchOf(mission.id, goalId, goal.verifiedSha);
       if (branch === undefined) {
         this.#block(mission.id, item, goalId, 'no_branch');
-        return;
+        return false;
       }
       const args = { remote, branch };
       const pushed = await port.call(mission.id, goalId, 'git_push', args);
       if (!pushed.ok) {
         this.#block(mission.id, item, goalId, pushed.code);
-        return;
+        return false;
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
       if (!merged.ok && merged.code !== 'ci_not_green') {
         this.#block(mission.id, item, goalId, merged.code);
       }
-      return;
+      return !merged.ok && merged.code === 'ci_not_green';
     }
+    return false;
   }
 
   /** One `fyi` per goal and reason code: the refId carries both, `hasEvent` is the dedupe. */

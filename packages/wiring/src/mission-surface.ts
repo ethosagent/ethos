@@ -29,12 +29,14 @@ import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
 import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
 import {
+  type BlockedReason,
   BUILTIN_CODING_AGENT,
   breakerStatusOf,
   type CodingAgentRegistry,
   type MissionPosturePorts,
   type MissionRuntimePorts,
   type MissionStatus,
+  openBlockedOf,
   type PausedClass,
   type PreflightProbes,
   type PreflightResult,
@@ -183,7 +185,7 @@ export function missionStatusOf(
   m: Mission,
   view: Pick<MissionsReadView, 'listEvents' | 'listBacklog'>,
   ctx: { personalityName: string | null; enabled: boolean },
-): MissionStatus & { pausedClasses?: PausedClass[] } {
+): MissionStatus & { pausedClasses?: PausedClass[]; blocked?: BlockedReason } {
   let last: string | undefined;
   let next: string | undefined;
   if (m.state === 'active' && m.level > 0) {
@@ -204,10 +206,14 @@ export function missionStatusOf(
   }
   const paused = m.state === 'active' ? pausedClassesOf(view.listEvents(m.id)) : [];
   const breaker = breakerStatusOf(paused);
+  // An open `blocked` reason (`noteBlocked`): the same words on every surface, with what to do.
+  const blocked =
+    m.state === 'active' || m.state === 'paused' ? openBlockedOf(view.listEvents(m.id)) : undefined;
   return {
     ...renderMissionStatus({
       mission: m,
       ...(breaker !== undefined ? { breaker } : {}),
+      ...(blocked !== undefined ? { blocked } : {}),
       personality: ctx.personalityName === null ? null : { name: ctx.personalityName },
       missionsEnabled: ctx.enabled,
       ...(last !== undefined ? { last } : {}),
@@ -215,6 +221,7 @@ export function missionStatusOf(
     }),
     // Every surface reads the paused classes from here, so a pause is never only on a chat card.
     ...(paused.length > 0 ? { pausedClasses: paused } : {}),
+    ...(blocked !== undefined ? { blocked } : {}),
   };
 }
 

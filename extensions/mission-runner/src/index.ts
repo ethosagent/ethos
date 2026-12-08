@@ -275,6 +275,18 @@ export {
   type TimelineEntry,
 } from './tell/audit';
 export {
+  BLOCKED_CODES,
+  type BlockedCode,
+  type BlockedFacts,
+  type BlockedReason,
+  BlockedTracker,
+  blockedCopy,
+  clearBlocked,
+  noteBlocked,
+  openBlockedAll,
+  openBlockedOf,
+} from './tell/blocked';
+export {
   type DemoEmbedPort,
   type DemoShowing,
   renderDemoSection,

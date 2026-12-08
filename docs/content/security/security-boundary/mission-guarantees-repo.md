@@ -92,9 +92,17 @@ These ten rows continue the mission rows on [What does the mission safety envelo
 - **Verify it yourself.** `pnpm vitest run extensions/mission-runner/src/__tests__/goal-approval-yolo.test.ts packages/wiring/src/__tests__/mission-goal-approval.test.ts`.
 - **If you need more.** Use standard mode, where the owner approves every goal.
 
+### G-MSN-BLOCKED — A condition that stops a mission is shown once, with what to do {#g-msn-blocked}
+
+- **Claim.** When a running mission is stopped by a condition (the first version not locked, nothing to work on, an unconfirmed sandbox, a spent day budget, items all set aside, CI red three ticks running, a version that cannot be verified, a goal waiting for approval, or six runs with no progress), it writes one `blocked` event for that condition with a plain sentence and the command or setting that fixes it, and one `cleared` marker when the condition ends. A condition that lasts many ticks is one timeline row, not one per tick. Every surface reads the same words through `missionStatusOf`.
+- **Enforced at.** [`blocked.ts:142`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/tell/blocked.ts#L142) (`noteBlocked`, the only writer of an open `blocked` event; `BlockedTracker.observe` drives it each tick).
+- **Explicitly not covered.** That the cause is found: a code names the likeliest cause and a fix to try. The tick counts behind the three-in-a-row and six-run codes are in memory, so a restart starts them again.
+- **Verify it yourself.** `pnpm vitest run extensions/mission-runner/src/__tests__/mission-blocked.test.ts extensions/mission-runner/src/__tests__/mission-status-copy.test.ts`.
+- **If you need more.** Run `ethos missions preflight <id>` before you start a mission; it names the same stalls up front.
+
 ## Trade-offs
 
-Splitting the mission rows over two pages keeps each inside the docs size limit, at the cost of one more click to reach these ten. The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
+Splitting the mission rows over two pages keeps each inside the docs size limit, at the cost of one more click to reach these eleven. The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
 
 ## See also
 

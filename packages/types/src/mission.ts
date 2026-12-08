@@ -81,6 +81,7 @@ export type MissionEventKind =
   | 'validator_passed'
   | 'validator_failed'
   | 'breaker'
+  | 'blocked'
   | 'grant_changed'
   | 'level_changed'
   | 'mode_changed'

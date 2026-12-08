@@ -59,6 +59,8 @@ export const MissionStatusSchema = z.object({
   sentence: z.string(),
   verb: z.enum(MISSION_STATUS_VERBS).nullable(),
   pausedClasses: z.array(MissionPausedClassSchema).optional(),
+  /** What stops the mission now and what to do (`noteBlocked`); already folded into `sentence`, present so a surface can style it. */
+  blocked: z.object({ code: z.string(), sentence: z.string(), fix: z.string() }).optional(),
 });
 export type MissionStatus = z.infer<typeof MissionStatusSchema>;
 

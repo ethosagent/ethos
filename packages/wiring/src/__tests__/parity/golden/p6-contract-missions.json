@@ -320,6 +320,26 @@
             "status": {
               "additionalProperties": false,
               "properties": {
+                "blocked": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "sentence": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "sentence",
+                    "fix"
+                  ],
+                  "type": "object"
+                },
                 "pausedClasses": {
                   "items": {
                     "additionalProperties": false,
@@ -836,6 +856,26 @@
             "status": {
               "additionalProperties": false,
               "properties": {
+                "blocked": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "sentence": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "sentence",
+                    "fix"
+                  ],
+                  "type": "object"
+                },
                 "pausedClasses": {
                   "items": {
                     "additionalProperties": false,
@@ -1369,6 +1409,26 @@
               "status": {
                 "additionalProperties": false,
                 "properties": {
+                  "blocked": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "fix": {
+                        "type": "string"
+                      },
+                      "sentence": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "sentence",
+                      "fix"
+                    ],
+                    "type": "object"
+                  },
                   "pausedClasses": {
                     "items": {
                       "additionalProperties": false,

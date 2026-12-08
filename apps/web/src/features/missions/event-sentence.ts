@@ -70,6 +70,22 @@ function hasText(payloadJson: string): boolean {
   }
 }
 
+/** A `blocked` event: its own words and fix while open, "It is moving again" once cleared (`noteBlocked`). */
+function blockedSentence(payloadJson: string): string {
+  try {
+    const p: unknown = JSON.parse(payloadJson);
+    if (isRecord(p)) {
+      if (p.cleared === true) return 'It is moving again';
+      if (typeof p.sentence === 'string' && typeof p.fix === 'string') {
+        return `${p.sentence} ${p.fix}`;
+      }
+    }
+  } catch {
+    // fall through to the generic line
+  }
+  return 'Something is stopping it';
+}
+
 /**
  * The sentence for an event, or null when it is not shown: an `fyi` with no text is an internal marker
  * (drift, discovery attempts). Pinned by `__tests__/event-sentence.test.ts`.
@@ -82,6 +98,7 @@ export function eventSentence(e: EventLike, personalityName: string): string | n
     const verb = to === null ? undefined : STATE_VERB[to];
     return `${who} ${verb ?? 'changed its state'}`;
   }
+  if (e.kind === 'blocked') return blockedSentence(e.payloadJson);
   const make = KIND_SENTENCE[e.kind];
   return make ? make(who) : `${who} made a change`;
 }

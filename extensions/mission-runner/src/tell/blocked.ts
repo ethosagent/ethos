@@ -1,0 +1,278 @@
+import type {
+  Mission,
+  MissionCharter,
+  MissionEvent,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
+import type { MissionAudit } from './audit';
+
+/**
+ * The live "blocked" reason (P7): a condition that stops a mission, shown while it runs with what to
+ * do about it. ONE event kind, `blocked`, with payload `{ code, cleared, sentence?, fix? }`: an open
+ * one has `cleared: false` and the owner-facing words; the marker that ends it has `cleared: true`.
+ * Chosen over a second kind (`blocked_cleared`) because it changes one union member, not two.
+ */
+export const BLOCKED_CODES = [
+  'v0_unlocked',
+  'no_item_source',
+  'posture_unknown',
+  'budget_exhausted',
+  'all_items_parked',
+  'ci_not_green_repeated',
+  'verifier_unverifiable',
+  'goal_awaiting_approval',
+  'no_progress',
+] as const;
+export type BlockedCode = (typeof BLOCKED_CODES)[number];
+
+export interface BlockedReason {
+  code: BlockedCode;
+  sentence: string;
+  fix: string;
+}
+
+/**
+ * Owner-facing words for each code: no internal terms, and a fix that names the exact command or
+ * config key (like the preflight Fix lines). Pinned by `mission-blocked.test.ts`, "blocked copy",
+ * and the "no internal words" case of `mission-status-copy.test.ts`.
+ */
+export function blockedCopy(code: BlockedCode, id: string): { sentence: string; fix: string } {
+  switch (code) {
+    case 'v0_unlocked':
+      return {
+        sentence: 'The first version is not locked, so nothing can start.',
+        fix: `Run \`ethos missions questions\` and answer what is waiting, or run \`ethos missions show ${id}\` to see why.`,
+      };
+    case 'no_item_source':
+      return {
+        sentence: 'There is nothing to work on yet.',
+        fix: `Link an initiative under \`initiatives\` in the mission file, then run \`ethos missions show ${id}\`.`,
+      };
+    case 'posture_unknown':
+      return {
+        sentence: 'It could not confirm it runs inside a safe sandbox, so it did not act.',
+        fix: `Run \`ethos missions preflight ${id}\`, follow its Fix lines, then \`ethos missions resume ${id}\`.`,
+      };
+    case 'budget_exhausted':
+      return {
+        sentence: "Today's spending limit is used up.",
+        fix: 'Wait until tomorrow, or raise `grant.spend.usd_per_day` in the mission file.',
+      };
+    case 'all_items_parked':
+      return {
+        sentence: 'Every item in this version failed or was set aside.',
+        fix: `Run \`ethos missions show ${id}\` to see which, then change the version's \`done_when\` in the mission file.`,
+      };
+    case 'ci_not_green_repeated':
+      return {
+        sentence:
+          'The checks on the repository have failed three times in a row, so nothing is merged.',
+        fix: `Open the failing check on the repository and fix it, then run \`ethos missions show ${id}\` to watch the next merge.`,
+      };
+    case 'verifier_unverifiable':
+      return {
+        sentence: 'The finished version cannot be proven to work.',
+        fix: 'Set `goals.verifier.mode: required` in config.yaml, then run `ethos missions preflight` to confirm.',
+      };
+    case 'goal_awaiting_approval':
+      return {
+        sentence: 'A goal is waiting for its checks to be approved by a person.',
+        fix: 'Read the checks with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id>`.',
+      };
+    case 'no_progress':
+      return {
+        sentence: 'Nothing has changed for several runs.',
+        fix: `Run \`ethos missions show ${id}\` to see what it is waiting on, or \`ethos missions preflight ${id}\`.`,
+      };
+  }
+}
+
+type BlockedPayload = { code: BlockedCode; cleared: boolean; sentence?: string; fix?: string };
+
+function payloadOf(e: MissionEvent): BlockedPayload | null {
+  if (e.kind !== 'blocked') return null;
+  try {
+    const p: unknown = JSON.parse(e.payloadJson);
+    if (typeof p !== 'object' || p === null) return null;
+    const code: unknown = Reflect.get(p, 'code');
+    const found = BLOCKED_CODES.find((c) => c === code);
+    if (found === undefined) return null;
+    const sentence: unknown = Reflect.get(p, 'sentence');
+    const fix: unknown = Reflect.get(p, 'fix');
+    return {
+      code: found,
+      cleared: Reflect.get(p, 'cleared') === true,
+      ...(typeof sentence === 'string' ? { sentence } : {}),
+      ...(typeof fix === 'string' ? { fix } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The open reasons (oldest first): per code, the newest event decides. */
+export function openBlockedAll(events: readonly MissionEvent[]): BlockedReason[] {
+  const open = new Map<BlockedCode, BlockedReason>();
+  for (const e of events) {
+    const p = payloadOf(e);
+    if (p === null) continue;
+    open.delete(p.code);
+    if (!p.cleared && p.sentence !== undefined && p.fix !== undefined) {
+      open.set(p.code, { code: p.code, sentence: p.sentence, fix: p.fix });
+    }
+  }
+  return [...open.values()];
+}
+
+/** The newest open reason, or `undefined`: what `renderMissionStatus` gets as `blocked`. */
+export function openBlockedOf(events: readonly MissionEvent[]): BlockedReason | undefined {
+  return openBlockedAll(events).at(-1);
+}
+
+export interface BlockedDeps {
+  store: Pick<MissionStoreNoUpdate, 'listEvents'>;
+  audit: Pick<MissionAudit, 'append'>;
+}
+
+/**
+ * Opens a blocked reason. The ONLY writer of an open `blocked` event: at most one is open per code,
+ * so a condition that holds for many ticks is one timeline row. Returns true when it wrote.
+ * Enforcer of G-MSN-BLOCKED; pinned by `mission-blocked.test.ts`.
+ */
+export function noteBlocked(
+  deps: BlockedDeps,
+  mission: Pick<Mission, 'id'>,
+  code: BlockedCode,
+): boolean {
+  if (openBlockedAll(deps.store.listEvents(mission.id)).some((r) => r.code === code)) return false;
+  deps.audit.append({
+    missionId: mission.id,
+    kind: 'blocked',
+    actor: 'system',
+    refStore: 'missions',
+    refId: code,
+    payload: { code, cleared: false, ...blockedCopy(code, mission.id) },
+  });
+  return true;
+}
+
+/** Ends an open reason with a `cleared` marker; a code that is not open writes nothing. */
+export function clearBlocked(
+  deps: BlockedDeps,
+  mission: Pick<Mission, 'id'>,
+  code: BlockedCode,
+): boolean {
+  if (!openBlockedAll(deps.store.listEvents(mission.id)).some((r) => r.code === code)) return false;
+  deps.audit.append({
+    missionId: mission.id,
+    kind: 'blocked',
+    actor: 'system',
+    refStore: 'missions',
+    refId: code,
+    payload: { code, cleared: true },
+  });
+  return true;
+}
+
+/** What one tick learned. A field that is absent was not checked this tick: its code is left alone. */
+export interface BlockedFacts {
+  /** `achieveIfDone`'s answer; `blocked` is its refusal code, absent when nothing refused. */
+  achieve?: { blocked?: string };
+  /** Whether a goal's checks are waiting for a person. */
+  goal?: { awaiting: boolean };
+  /** Whether the merge asked CI and CI was not green. */
+  land?: { ciNotGreen: boolean };
+}
+
+const NOT_PROGRESS: ReadonlySet<string> = new Set(['report', 'fyi', 'blocked']);
+const VERIFIER_CODES: ReadonlySet<string> = new Set([
+  'not_verified',
+  'verifier_error',
+  'no_verifier',
+]);
+const VERSION_LIVE: ReadonlySet<string> = new Set(['locked', 'in_progress', 'achieved', 'parked']);
+
+/** Ticks a condition must hold before it is shown (a normal first tick must not flash a reason). */
+const AFTER: Readonly<Partial<Record<BlockedCode, number>>> = {
+  v0_unlocked: 2,
+  no_item_source: 2,
+  ci_not_green_repeated: 3,
+  no_progress: 6,
+};
+
+export interface BlockedTrackerDeps extends BlockedDeps {
+  store: Pick<MissionStoreNoUpdate, 'listEvents' | 'listBacklog'> &
+    Partial<Pick<MissionStoreNoUpdate, 'listVersions' | 'spentToday'>>;
+  now?: () => Date;
+}
+
+/**
+ * Turns what a tick saw into `blocked` events, once per code (`noteBlocked`) and a `cleared` marker
+ * when the condition ends (`clearBlocked`). The per-code tick counts are in memory and reset on a
+ * restart, so a condition that needs N ticks needs them again after one. Called by
+ * `MissionRunner.#tickMission` for level 1 and up.
+ */
+export class BlockedTracker {
+  readonly #deps: BlockedTrackerDeps;
+  readonly #streak = new Map<string, number>();
+  readonly #mark = new Map<string, string>();
+
+  constructor(deps: BlockedTrackerDeps) {
+    this.#deps = deps;
+  }
+
+  /** The acting check refused (`posture_unknown`, `posture_unchecked`): shown at once; others are not blocked reasons. */
+  refused(mission: Pick<Mission, 'id'>, refusalCode: string): void {
+    if (refusalCode === 'posture_unknown' || refusalCode === 'posture_unchecked') {
+      noteBlocked(this.#deps, mission, 'posture_unknown');
+    }
+  }
+
+  observe(mission: Mission, charter: MissionCharter, facts: BlockedFacts): void {
+    if (mission.level < 1) return;
+    const { store } = this.#deps;
+    const day = (this.#deps.now?.() ?? new Date()).toISOString().slice(0, 10);
+    const spent = store.spentToday?.(day, mission.id) ?? { spentUsd: 0, heldUsd: 0 };
+    const perDay = charter.grant.spend?.usd_per_day;
+    const first = [...(store.listVersions?.(mission.id) ?? [])].sort(
+      (a, b) => a.ordinal - b.ordinal,
+    )[0];
+    const checks: Array<[BlockedCode, boolean]> = [
+      ['posture_unknown', false],
+      ['budget_exhausted', perDay !== undefined && spent.spentUsd + spent.heldUsd >= perDay],
+      ['v0_unlocked', first !== undefined && !VERSION_LIVE.has(first.state)],
+      ['no_item_source', store.listBacklog(mission.id).length === 0],
+      ['no_progress', this.#stalled(mission.id)],
+    ];
+    if (facts.achieve !== undefined) {
+      const b = facts.achieve.blocked;
+      checks.push(['all_items_parked', b === 'item_not_done']);
+      checks.push(['verifier_unverifiable', b !== undefined && VERIFIER_CODES.has(b)]);
+    }
+    if (facts.goal !== undefined) checks.push(['goal_awaiting_approval', facts.goal.awaiting]);
+    if (facts.land !== undefined) checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
+    for (const [code, holds] of checks) {
+      // `refused` opens the posture reason; a tick that got this far acted, so it ends it.
+      if (this.#held(mission.id, code, holds)) noteBlocked(this.#deps, mission, code);
+      else clearBlocked(this.#deps, mission, code);
+    }
+  }
+
+  /** True once the condition has held `AFTER[code]` ticks (default 1) in a row. */
+  #held(missionId: string, code: BlockedCode, holds: boolean): boolean {
+    const key = `${missionId}:${code}`;
+    const n = holds ? (this.#streak.get(key) ?? 0) + 1 : 0;
+    this.#streak.set(key, n);
+    return holds && n >= (AFTER[code] ?? 1);
+  }
+
+  /** True when no event but a report, an fyi or a blocked marker arrived since the last look (`#held` counts the ticks). */
+  #stalled(missionId: string): boolean {
+    const events = this.#deps.store.listEvents(missionId, { limit: 50 });
+    const latest = [...events].reverse().find((e) => !NOT_PROGRESS.has(e.kind))?.id ?? '';
+    const before = this.#mark.get(missionId);
+    this.#mark.set(missionId, latest);
+    // The first look only records where things stand.
+    return before !== undefined && before === latest;
+  }
+}

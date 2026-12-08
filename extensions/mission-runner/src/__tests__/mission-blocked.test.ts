@@ -1,0 +1,238 @@
+// P7: a condition that stops a mission is written once as a `blocked` event, cleared when it is gone.
+// Enforcer of "one blocked event per code": `noteBlocked` (tell/blocked.ts), the only writer, driven
+// by `BlockedTracker.observe` once per tick. Pinned here, one case per code, plus the dedupe and the clear.
+
+import type { MissionEvent } from '@ethosagent/types';
+import { describe, expect, it } from 'vitest';
+import {
+  BLOCKED_CODES,
+  type BlockedFacts,
+  BlockedTracker,
+  noteBlocked,
+  openBlockedOf,
+} from '../tell/blocked';
+import { briefPort, CHARTER, goalPort, hostSetup } from './bridge-fixtures';
+
+function rig(over: { spent?: number; v0State?: string } = {}) {
+  const h = hostSetup({
+    level: 1,
+    mode: 'yolo',
+    briefs: briefPort([]).port,
+    goals: goalPort().port,
+  });
+  const store = {
+    ...h.view,
+    ...(over.spent !== undefined
+      ? { spentToday: () => ({ spentUsd: over.spent as number, heldUsd: 0 }) }
+      : {}),
+    ...(over.v0State !== undefined
+      ? {
+          listVersions: () =>
+            [{ ordinal: 0, versionId: 'v0', state: over.v0State }] as unknown as ReturnType<
+              typeof h.view.listVersions
+            >,
+        }
+      : {}),
+  };
+  const tracker = new BlockedTracker({ store, audit: h.audit });
+  const observe = (facts: BlockedFacts = {}) => tracker.observe(h.mission(), CHARTER, facts);
+  const events = (): Array<{ e: MissionEvent; p: Record<string, unknown> }> =>
+    h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'blocked')
+      .map((e) => ({ e, p: JSON.parse(e.payloadJson) as Record<string, unknown> }));
+  const opened = () => events().filter((x) => x.p.cleared === false);
+  return { h, tracker, observe, events, opened };
+}
+
+/** A fresh mission has one backlog item, so no_item_source and no_progress stay quiet unless asked. */
+function withItem(r: ReturnType<typeof rig>) {
+  r.h.store.insertBacklogItem({
+    id: 'i1',
+    missionId: 'm1',
+    sourceKind: 'owner',
+    title: 'i1',
+    bodyMd: '',
+    kind: 'other',
+    rank: 1,
+  });
+}
+
+describe('blocked events: one case per code', () => {
+  it('posture_unknown: a refused posture check', () => {
+    const r = rig();
+    r.tracker.refused(r.h.mission(), 'posture_unknown');
+    r.tracker.refused(r.h.mission(), 'posture_unchecked');
+    expect(r.opened().map((x) => x.p.code)).toEqual(['posture_unknown']);
+  });
+
+  it('all_items_parked: a plan item ended failed, parked or rejected', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ achieve: { blocked: 'item_not_done' } });
+    expect(r.opened().map((x) => x.p.code)).toEqual(['all_items_parked']);
+  });
+
+  it.each(['not_verified', 'verifier_error', 'no_verifier'])(
+    'verifier_unverifiable: the version check answered %s',
+    (code) => {
+      const r = rig();
+      withItem(r);
+      r.observe({ achieve: { blocked: code } });
+      expect(r.opened().map((x) => x.p.code)).toEqual(['verifier_unverifiable']);
+    },
+  );
+
+  it('goal_awaiting_approval: a goal check waits for a person', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true } });
+    expect(r.opened().map((x) => x.p.code)).toEqual(['goal_awaiting_approval']);
+  });
+
+  it('ci_not_green_repeated: only on the third tick in a row', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ land: { ciNotGreen: true } });
+    r.observe({ land: { ciNotGreen: true } });
+    expect(r.opened()).toEqual([]);
+    r.observe({ land: { ciNotGreen: true } });
+    expect(r.opened().map((x) => x.p.code)).toEqual(['ci_not_green_repeated']);
+  });
+
+  it('ci_not_green_repeated: a green tick resets the count', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ land: { ciNotGreen: true } });
+    r.observe({ land: { ciNotGreen: true } });
+    r.observe({ land: { ciNotGreen: false } });
+    r.observe({ land: { ciNotGreen: true } });
+    expect(r.opened()).toEqual([]);
+  });
+
+  it('budget_exhausted: today spend has reached the day cap', () => {
+    const r = rig({ spent: 10 });
+    withItem(r);
+    r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['budget_exhausted']);
+  });
+
+  it('v0_unlocked: the first version is still not locked on the second tick', () => {
+    const r = rig({ v0State: 'scoped' });
+    withItem(r);
+    r.observe();
+    expect(r.opened()).toEqual([]);
+    r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['v0_unlocked']);
+  });
+
+  it('no_item_source: nothing to work on for two ticks', () => {
+    const r = rig();
+    r.observe();
+    expect(r.opened()).toEqual([]);
+    r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['no_item_source']);
+  });
+
+  it('no_progress: six ticks with no new event other than report and fyi', () => {
+    const r = rig();
+    withItem(r);
+    r.observe();
+    for (let i = 0; i < 5; i++) r.observe();
+    expect(r.opened()).toEqual([]);
+    r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['no_progress']);
+  });
+
+  it('no_progress: a report or fyi does not count as progress', () => {
+    const r = rig();
+    withItem(r);
+    r.observe();
+    for (let i = 0; i < 5; i++) {
+      r.h.audit.append({ missionId: 'm1', kind: 'fyi', actor: 'system', payload: { n: i } });
+      r.observe();
+    }
+    r.h.audit.append({ missionId: 'm1', kind: 'report', actor: 'system', payload: {} });
+    r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['no_progress']);
+  });
+
+  it('no_progress: a real event resets the count and clears an open one', () => {
+    const r = rig();
+    withItem(r);
+    for (let i = 0; i < 7; i++) r.observe();
+    expect(r.opened().map((x) => x.p.code)).toEqual(['no_progress']);
+    r.h.audit.append({ missionId: 'm1', kind: 'action', actor: 'system', payload: { title: 'x' } });
+    r.observe();
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['no_progress', false],
+      ['no_progress', true],
+    ]);
+  });
+});
+
+describe('blocked events: dedupe and clear', () => {
+  it('a condition that holds for many ticks writes one event, not one per tick', () => {
+    const r = rig();
+    withItem(r);
+    for (let i = 0; i < 5; i++) r.observe({ goal: { awaiting: true } });
+    expect(r.events()).toHaveLength(1);
+  });
+
+  it('is cleared once when the condition is gone, and not again', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true } });
+    r.observe({ goal: { awaiting: false } });
+    r.observe({ goal: { awaiting: false } });
+    expect(r.events().map((x) => [x.p.code, x.p.cleared])).toEqual([
+      ['goal_awaiting_approval', false],
+      ['goal_awaiting_approval', true],
+    ]);
+  });
+
+  it('opens again when the condition comes back after a clear', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true } });
+    r.observe({ goal: { awaiting: false } });
+    r.observe({ goal: { awaiting: true } });
+    expect(r.opened()).toHaveLength(2);
+  });
+
+  it('a second code opens beside the first (one open per code)', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true }, achieve: { blocked: 'item_not_done' } });
+    expect(
+      r
+        .opened()
+        .map((x) => x.p.code)
+        .sort(),
+    ).toEqual(['all_items_parked', 'goal_awaiting_approval']);
+  });
+
+  it('openBlockedOf reads the newest open one and none after it clears', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal: { awaiting: true } });
+    const open = openBlockedOf(r.h.store.listEvents('m1'));
+    expect(open?.code).toBe('goal_awaiting_approval');
+    r.observe({ goal: { awaiting: false } });
+    expect(openBlockedOf(r.h.store.listEvents('m1'))).toBeUndefined();
+  });
+});
+
+describe('blocked copy', () => {
+  const INTERNAL = /\b(port|ports|tick|ticks|posture|sha|yolo|ledger|premortem)\b/i;
+
+  it.each(BLOCKED_CODES)('%s: plain sentence and a fix that names a command or key', (code) => {
+    const r = rig();
+    noteBlocked({ store: r.h.view, audit: r.h.audit }, r.h.mission(), code);
+    const p = r.opened().find((x) => x.p.code === code)?.p;
+    expect(typeof p?.sentence).toBe('string');
+    expect(typeof p?.fix).toBe('string');
+    expect(`${p?.sentence} ${p?.fix}`).not.toMatch(INTERNAL);
+    expect(p?.fix).toMatch(/`[^`]+`/);
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BLOCKED_CODES, blockedCopy } from '../tell/blocked';
 import { type MissionStatusInput, renderMissionStatus, renderNoMission } from '../tell/status';
 
 const NAME = 'Habit Coach';
@@ -145,6 +146,41 @@ describe('renderMissionStatus: one sentence and one verb per row of the status t
         expect(c.got.sentence.includes(word), `${c.name}: "${c.got.sentence}" has ${word}`).toBe(
           false,
         );
+      }
+    }
+  });
+
+  it('a blocked reason reads as its sentence and fix with Review, after a waiting question', () => {
+    const blocked = {
+      sentence: 'There is nothing to work on yet.',
+      fix: 'Link one under `initiatives`.',
+    };
+    expect(row({ blocked }, { level: 1 })).toEqual({
+      sentence: 'There is nothing to work on yet. Link one under `initiatives`.',
+      verb: 'Review',
+    });
+    expect(row({ blocked, waitingOn: 'x' }).verb).toBe('Answer');
+    expect(row({ missionsEnabled: false, blocked }).sentence).toBe('Missions are off.');
+    // On a paused mission the reason follows the pause sentence.
+    expect(
+      row({ blocked }, { state: 'paused', pausedReasonCode: 'charter_invalid' }).sentence,
+    ).toBe(
+      'Paused: the mission no longer checks out. There is nothing to work on yet. Link one under `initiatives`.',
+    );
+  });
+
+  it('every blocked code renders with no internal word outside a backticked command or key', () => {
+    for (const code of BLOCKED_CODES) {
+      const s = row({ blocked: blockedCopy(code, 'm1') }, { level: 1 });
+      expect(s.verb).toBe('Review');
+      const plain = s.sentence.replace(/`[^`]*`/g, '');
+      for (const word of BANNED)
+        expect(plain.includes(word), `${code}: "${plain}" has ${word}`).toBe(false);
+      for (const word of ['port', 'tick', 'posture', 'sha', 'premortem']) {
+        expect(
+          new RegExp(`\\b${word}\\b`, 'i').test(plain),
+          `${code}: "${plain}" has ${word}`,
+        ).toBe(false);
       }
     }
   });

@@ -219,7 +219,7 @@ register_anchors:
 
   G-MSN-ACTIVE:
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
-    - { path: extensions/mission-runner/src/runner.ts, line: 152, contains: "export const MISSIONS_DISABLED" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 155, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
@@ -337,6 +337,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/land.ts, line: 45, contains: "export class MissionLander" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
+  G-MSN-BLOCKED:
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 142, contains: "export function noteBlocked" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and

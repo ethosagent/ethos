@@ -40,6 +40,8 @@ export interface MissionStatusInput {
   missionsEnabled?: boolean;
   /** An open question for the owner; the parked item is named. */
   waitingOn?: string;
+  /** What stops the mission now and what to do about it (`openBlockedOf`); read from its `blocked` events. */
+  blocked?: { sentence: string; fix: string };
   /** The day budget is spent; `resumesAt` is a local time the caller already formatted. */
   budgetSpent?: { resumesAt: string };
   /** A tripped circuit breaker: the action class and how many failures. */
@@ -113,7 +115,9 @@ export function renderMissionStatus(input: MissionStatusInput): MissionStatus {
         };
       default:
         return {
-          sentence: `Paused: ${PLAIN_PAUSE[m.pausedReasonCode] ?? 'it needs a look'}.`,
+          sentence: `Paused: ${PLAIN_PAUSE[m.pausedReasonCode] ?? 'it needs a look'}.${
+            input.blocked === undefined ? '' : ` ${input.blocked.sentence} ${input.blocked.fix}`
+          }`,
           verb: 'Review',
         };
     }
@@ -124,6 +128,9 @@ export function renderMissionStatus(input: MissionStatusInput): MissionStatus {
       sentence: `${name} is waiting on you: ${input.waitingOn}. This stays parked until you answer. The rest continues.`,
       verb: 'Answer',
     };
+  }
+  if (input.blocked !== undefined) {
+    return { sentence: `${input.blocked.sentence} ${input.blocked.fix}`, verb: 'Review' };
   }
   if (input.breaker !== undefined) {
     return {
