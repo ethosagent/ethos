@@ -26,7 +26,7 @@ import {
   runMissionPreflight,
   saveMissionsSettings,
 } from '@ethosagent/wiring';
-import { splitJson, writeJson } from '../json-output';
+import { splitJson, writeStdout } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 import { runEventVerb } from './missions-event';
 import { renderPreflight } from './missions-preflight';
@@ -764,8 +764,9 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
       env,
       shellEnv: process.env,
     });
-    if (out.raw !== undefined) process.stdout.write(out.raw);
-    else if (json) writeJson({ ok: true, ...out.data });
+    // Awaited: a big export piped to `jq` is cut at the pipe buffer if the process exits first.
+    if (out.raw !== undefined) await writeStdout(out.raw);
+    else if (json) await writeStdout(`${JSON.stringify({ ok: true, ...out.data })}\n`);
     else for (const line of out.lines) console.log(line);
     if (out.exitCode) process.exitCode = out.exitCode;
   } finally {
