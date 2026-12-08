@@ -275,5 +275,7 @@ describe('report turn: memory', () => {
       // drain
     }
     expect(opts.skipMemoryPrefetch).toBe(true);
+    // No AGENTS.md / CLAUDE.md from the host cwd (`skip-project-context.test.ts`).
+    expect(opts.skipProjectContext).toBe(true);
   });
 });

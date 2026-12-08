@@ -111,6 +111,9 @@ export function createMissionThinkTurn(deps: MissionThinkTurnDeps) {
           abortSignal: abort.signal,
           // MSN-002: no personality memory in a mission turn's prompt.
           skipMemoryPrefetch: true,
+          // No AGENTS.md / CLAUDE.md from the host's cwd: the mission's repo is not it
+          // (`mission-no-host-context.test.ts`; `RunOptions.skipProjectContext`).
+          skipProjectContext: true,
           toolsetOverride: [],
           toolsetExclude: [...deps.registeredTools()],
         })) {

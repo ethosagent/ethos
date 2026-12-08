@@ -69,7 +69,8 @@ export function createGoalAttempt(deps: {
         : {}),
       ...(o.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
       // MSN-002: a mission's goal turn never reads personality memory (`goal-audience.test.ts`).
-      ...(isMissionOrigin(o.origin) ? { skipMemoryPrefetch: true } : {}),
+      // Nor host-cwd AGENTS.md / CLAUDE.md: its repo is the box (`mission-no-host-context.test.ts`).
+      ...(isMissionOrigin(o.origin) ? { skipMemoryPrefetch: true, skipProjectContext: true } : {}),
       // ADR 0015: forwarded only for a mission origin whose binding proved the exec is in the box;
       // core re-checks the rest (`admitsMissionContainedExec`).
       ...readmitFor(o),
@@ -116,7 +117,7 @@ export function createGoalPlan(deps: {
       ...(o.personalityId ? { personalityId: o.personalityId } : {}),
       ...(o.userId ? { userId: o.userId } : {}),
       // MSN-002: a mission goal turn never reads personality memory (also a `readmitFor` proof).
-      ...(mission ? { skipMemoryPrefetch: true } : {}),
+      ...(mission ? { skipMemoryPrefetch: true, skipProjectContext: true } : {}),
       ...readmit,
       toolsetOverride,
       ...(toolsetExclude ? { toolsetExclude } : {}),

@@ -41,6 +41,8 @@ export function createMissionReportTurn(deps: MissionReportTurnDeps): MissionRep
         abortSignal: input.abortSignal,
         // MSN-002: no personality memory in a mission turn's prompt (`mission-report-turn.test.ts`, "passes skipMemoryPrefetch").
         skipMemoryPrefetch: true,
+        // No host-cwd AGENTS.md / CLAUDE.md (`mission-no-host-context.test.ts`).
+        skipProjectContext: true,
         toolsetOverride: [],
         toolsetExclude: [...deps.registeredTools()],
       }),

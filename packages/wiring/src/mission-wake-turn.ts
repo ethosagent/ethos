@@ -29,6 +29,8 @@ export function createMissionWakeTurn(deps: MissionWakeTurnDeps): WakeTurnPort {
         // `private` audience would prefetch personality memory into the prompt (context-assembly.ts);
         // a mission never reads it (MSN-002). Pinned by `mission-wake-turn.test.ts`.
         skipMemoryPrefetch: true,
+        // No host-cwd AGENTS.md / CLAUDE.md (`mission-no-host-context.test.ts`).
+        skipProjectContext: true,
       }),
   };
 }

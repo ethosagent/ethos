@@ -89,6 +89,7 @@ describe('createMissionThinkTurn', () => {
       initiator: 'system',
       personalityId: 'engineer',
       skipMemoryPrefetch: true,
+      skipProjectContext: true,
       toolsetOverride: [],
       toolsetExclude: ['read_file', 'mcp__srv__lookup'],
       sessionKey: 'mission:m1:think:plan:v0:a1',

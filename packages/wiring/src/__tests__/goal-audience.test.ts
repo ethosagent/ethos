@@ -69,6 +69,13 @@ describe('createGoalAttempt skipMemoryPrefetch', () => {
   it('is not set for a web origin', () => {
     expect(run('web').skipMemoryPrefetch).toBeUndefined();
   });
+
+  // A mission's repo is the box, not the host cwd: no host AGENTS.md / CLAUDE.md in the prompt.
+  // Enforcer: `createGoalAttempt` sets skipProjectContext; core skips the file-context injector.
+  it('skips the host project context for a mission origin only', () => {
+    expect(run('mission:m1').skipProjectContext).toBe(true);
+    expect(run('web').skipProjectContext).toBeUndefined();
+  });
 });
 
 // Security review L3: "a mission goal's toolset never lists the host file tools" must hold for a

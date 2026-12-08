@@ -38,6 +38,7 @@ describe('createMissionWakeTurn', () => {
           personalityId: 'engineer',
           abortSignal: signal,
           skipMemoryPrefetch: true,
+          skipProjectContext: true,
         },
       },
     ]);

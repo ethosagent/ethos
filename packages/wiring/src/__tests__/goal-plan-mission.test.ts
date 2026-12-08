@@ -85,6 +85,7 @@ describe('a mission goal planning turn', () => {
     const { message, opts } = runs[0] ?? { message: '', opts: {} as RunOptions };
     expect(opts.readmitContainedExec).toBe('mission-goal');
     expect(opts.skipMemoryPrefetch).toBe(true);
+    expect(opts.skipProjectContext).toBe(true);
     expect(opts.toolsetOverride).toContain('terminal');
     expect(opts.toolsetOverride).toContain('goal_propose_checks');
     for (const t of HOST_FS_TOOLS) expect(opts.toolsetOverride).not.toContain(t);
@@ -132,6 +133,7 @@ describe('a non-mission goal planning turn is unchanged', () => {
       const { message, opts } = runs[0] ?? { message: '', opts: {} as RunOptions };
       expect(opts.readmitContainedExec).toBeUndefined();
       expect(opts.skipMemoryPrefetch).toBeUndefined();
+      expect(opts.skipProjectContext).toBeUndefined();
       expect(opts.toolsetOverride).toEqual([
         'read_file',
         'search_files',
