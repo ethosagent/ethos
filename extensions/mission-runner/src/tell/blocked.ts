@@ -4,9 +4,9 @@ import type {
   MissionEvent,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
+import type { ActBridgeResult } from '../act/bridge';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts } from '../retry-item';
-import type { ActBridgeResult } from '../act/bridge';
 import type { MissionAudit } from './audit';
 
 /**
