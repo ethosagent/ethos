@@ -52,7 +52,9 @@ describe('BUILTIN_SANDBOX_PROVIDERS', () => {
         logger: noopLogger,
       });
       expect(p.capabilities.provider, name).toBe(name);
-      expect(await p.isAvailable(), name).toBe(false);
+      // `docker` is local: it is truly available whenever Docker is running on the machine, so only
+      // the cloud providers must read as unavailable offline.
+      if (name !== 'docker') expect(await p.isAvailable(), name).toBe(false);
     }
   });
 
