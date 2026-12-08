@@ -23,6 +23,7 @@ import {
   unmappedRisks,
 } from '../think/premortem';
 import { yoloActive } from '../yolo-active';
+import { type ActivationSignature, signedActivation } from './activation';
 import type { ActBridgeResult } from './bridge';
 
 /** The verifier behind `achieve`: plan 03's goal verifier running the locked version suite in its sandbox. */
@@ -44,6 +45,7 @@ export interface MissionVersionsDeps {
     | 'setVersionState'
     | 'listBacklog'
     | 'listEvents'
+    | 'getMission'
   >;
   audit: Pick<MissionAudit, 'append'>;
   questions: Pick<
@@ -71,8 +73,19 @@ export interface AdvanceResult {
   asked?: string;
 }
 
-/** Who approved a version's scope: the owner, 24 hours of silence at level 4, or the mission under YOLO. */
-export type ScopeBy = 'owner' | 'silence' | 'auto';
+/**
+ * Who approved a version's scope: the owner, 24 hours of silence at level 4, the mission under YOLO,
+ * or (v0 only) the owner's activation sha.
+ */
+export type ScopeBy = 'owner' | 'silence' | 'auto' | 'activation';
+
+/** A decided scope on its way to the lock. `actor` and `signedEventId` are set for `activation` only. */
+interface Scope {
+  by: ScopeBy;
+  specSha256: string;
+  actor?: MissionActor;
+  signedEventId?: string;
+}
 export type ScopeCode =
   | 'not_found'
   | 'not_lockable'
@@ -158,15 +171,16 @@ const STALL_CODE = 'premortem_stalled';
  * - `achieve(mission, versionId)` marks a locked version `achieved` only when `VersionVerifierPort`
  *   reports its suite passed at level `verified` (`version-achieved.test.ts`).
  * - `advance`, run by `MissionRunner.tick` before the Act bridge, closes the open questions of a mission
- *   that is now in YOLO, makes sure a row exists for every charter version (idempotent), leaves the FIRST
- *   version alone (its sign-off is the owner's, at activation) and locks the current later one.
+ *   that is now in YOLO, makes sure a row exists for every charter version (idempotent) and locks the
+ *   current one. v0 is signed by the owner's activation: the draft to active `state_changed` event
+ *   (owner actor) carries the charter sha it activated (`signedActivation`), and while the row still
+ *   carries that sha and v0's done-when is still the charter's, v0 locks with `by: 'activation'` and no
+ *   question (actor the activating owner, `mission:auto` under YOLO; the event names the signing event
+ *   as `signed_event_id`). A moved sha takes the question path (`version-v0-activation.test.ts`).
  *   An override to "Not yet" un-locks a version that has not started (`MissionDecisionService.decide`).
  *   `markStarted` moves a locked version to `in_progress` once one of its items has a goal.
  *
- * Not built here, and said plainly: nothing calls `achieve` yet and `composeMissions` binds neither the
- * `PremortemPort` nor the `VersionVerifierPort`, so in production a version after v0 does not lock until
- * they are; the version suite is the spec's text, not yet a `VerifierSpec`; v0 never locks in
- * production (`advance` skips the first version and nothing calls `lock(v0)`); the level-4 "24 hours of silence is consent"
+ * Not built here, and said plainly: the version suite is the spec's text, not yet a `VerifierSpec`; the level-4 "24 hours of silence is consent"
  * sender (`renderClockSentence`) is only the sentence; the silent consent leaves the question open on the
  * web page. The version row is written once from the charter (`#ensureRows`), so an edited charter
  * done-when does not reach an existing row. Pinned by `mission-yolo-never-waits.test.ts`.
@@ -184,10 +198,23 @@ export class MissionVersions {
     this.#ensureRows(mission, charter);
     const versions = [...store.listVersions(mission.id)].sort((a, b) => a.ordinal - b.ordinal);
     const current = versions.find((v) => v.state !== 'achieved' && v.state !== 'parked');
-    // LIMITATION: the first version is skipped here and nothing calls `lock(v0)`, so v0 never locks in
-    // production (its sign-off is the owner's at activation, which is not wired).
-    if (current === undefined || current === versions[0]) return {};
-    if (!lockable(current)) return {};
+    if (current === undefined || !lockable(current)) return {};
+    if (current === versions[0]) {
+      // v0: the owner's activation sha signs it. A row that moved since (a charter saved after
+      // activation) is not signed, so it takes the question path like any other version.
+      const signed = this.#activation(mission, charter, current);
+      if (signed === 'spec_changed') return {};
+      if (signed !== null) {
+        const yolo = yoloActive(mission.mode, await this.#deps.constitution());
+        const result = await this.#finish(mission, current, {
+          by: 'activation',
+          specSha256: specOf(current, null).specSha256,
+          actor: yolo ? 'mission:auto' : signed.actor,
+          signedEventId: signed.eventId,
+        });
+        return result.ok ? { locked: current.versionId } : {};
+      }
+    }
     // One model call per tick: `#decideAndLock` decides once and reuses the decision.
     const { result, created } = await this.#decideAndLock(mission, current);
     if (result.ok) return { locked: current.versionId };
@@ -235,15 +262,29 @@ export class MissionVersions {
    * `missions.allowYolo` is still on once the premortem and question awaits are done. Pinned by
    * `version-review-fixes.test.ts`, "allowYolo turned off during the scope step".
    */
-  async #finish(
-    mission: Mission,
-    v: MissionVersion,
-    scope: { by: ScopeBy; specSha256: string },
-  ): Promise<LockResult> {
-    if (scope.by === 'auto' && !yoloActive(mission.mode, await this.#deps.constitution())) {
+  async #finish(mission: Mission, v: MissionVersion, scope: Scope): Promise<LockResult> {
+    const auto = scope.by === 'auto' || scope.actor === 'mission:auto';
+    if (auto && !yoloActive(mission.mode, await this.#deps.constitution())) {
       return { ok: false, code: 'awaiting_owner' };
     }
     return this.#lock(mission, v, scope);
+  }
+
+  /**
+   * v0's signature: the owner's activation event whose sha the row still carries, and a v0 whose
+   * done-when is still the charter's (`spec_changed` otherwise, so a rewritten done-when is never
+   * locked under the old signature). Null when nothing signs it.
+   */
+  #activation(
+    mission: Mission,
+    charter: MissionCharter,
+    v: MissionVersion,
+  ): ActivationSignature | 'spec_changed' | null {
+    const { store } = this.#deps;
+    const row = store.getMission(mission.id) ?? mission;
+    const signed = signedActivation(store.listEvents(mission.id), row.charterSha256);
+    if (signed === null) return null;
+    return charter.versions[0]?.done_when === v.doneWhenMd ? signed : 'spec_changed';
   }
 
   /** One `fyi` per version when a lock is refused for want of a mapped premortem; not repeated on later ticks. */
@@ -465,19 +506,16 @@ export class MissionVersions {
   }
 
   /** `scoped` plus the `version_scoped` event, once (a version already `scoped` is left alone). */
-  #markScoped(
-    mission: Mission,
-    v: MissionVersion,
-    scope: { by: ScopeBy; specSha256: string },
-  ): void {
+  #markScoped(mission: Mission, v: MissionVersion, scope: Scope): void {
     if (v.state !== 'draft') return;
     this.#deps.store.setVersionState(mission.id, v.versionId, 'scoped', scope.by);
     const actor: MissionActor =
-      scope.by === 'auto'
+      scope.actor ??
+      (scope.by === 'auto'
         ? 'mission:auto'
         : scope.by === 'silence'
           ? 'system'
-          : missionActor(mission.id);
+          : missionActor(mission.id));
     this.#deps.audit.append({
       missionId: mission.id,
       kind: 'version_scoped',
@@ -494,15 +532,22 @@ export class MissionVersions {
    * again inside it, so a spec that changed since the question was asked does not lock, and a version
    * after v0 without a fully mapped premortem never does (the enforcer of `premortem_unmapped`).
    */
-  #lock(
-    mission: Mission,
-    asked: MissionVersion,
-    scope: { by: ScopeBy; specSha256: string },
-  ): LockResult {
+  #lock(mission: Mission, asked: MissionVersion, scope: Scope): LockResult {
     const { store, audit, questions } = this.#deps;
     return this.#run((): LockResult => {
       const fresh = this.#find(mission.id, asked.versionId);
       if (fresh === undefined || !lockable(fresh)) return { ok: false, code: 'not_lockable' };
+      // The enforcer of "v0 locks only on the owner's activation sha": the signature is read again in
+      // the transaction that locks, so a charter saved after the first read cannot ride on it.
+      if (scope.by === 'activation') {
+        const row = store.getMission(mission.id) ?? mission;
+        if (
+          signedActivation(store.listEvents(mission.id), row.charterSha256)?.eventId !==
+          scope.signedEventId
+        ) {
+          return { ok: false, code: 'spec_changed' };
+        }
+      }
       const pm = this.#premortemOf(mission, fresh);
       if (!pm.ok) return pm;
       const spec = specOf(fresh, pm.record?.premortem ?? null);
@@ -522,12 +567,14 @@ export class MissionVersions {
       audit.append({
         missionId: mission.id,
         kind: 'version_locked',
-        actor: scope.by === 'auto' ? 'mission:auto' : missionActor(mission.id),
+        actor: scope.actor ?? (scope.by === 'auto' ? 'mission:auto' : missionActor(mission.id)),
         refStore: 'missions',
         refId: fresh.versionId,
         payload: {
           version_id: fresh.versionId,
           spec_sha256: spec.specSha256,
+          by: scope.by,
+          ...(scope.signedEventId === undefined ? {} : { signed_event_id: scope.signedEventId }),
           ...(pm.record === null ? {} : { premortem_event_id: pm.record.eventId }),
         },
       });

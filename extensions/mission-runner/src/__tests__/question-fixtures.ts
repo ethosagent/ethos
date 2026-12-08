@@ -4,6 +4,7 @@
 import type {
   BeforeToolCallPayload,
   Constitution,
+  MissionActor,
   MissionCharter,
   MissionGrant,
   MissionToolMetaTable,
@@ -64,6 +65,8 @@ export interface WorldOptions {
   allowYolo?: boolean;
   /** Replaces or adds `MissionVersions` deps; `premortem` defaults to a fake that maps every risk. */
   versionsDeps?: Partial<MissionVersionsDeps>;
+  /** Who activated the draft mission (default `web:admin`). */
+  activator?: MissionActor;
 }
 
 const MAPPED_PREMORTEM: PremortemPort = {
@@ -76,7 +79,13 @@ const MAPPED_PREMORTEM: PremortemPort = {
 export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
   const goals = goalPort();
   const briefs = briefPort([]);
-  const h: BridgeSetup = hostSetup({ mode, level: 1, briefs: briefs.port, goals: goals.port });
+  const h: BridgeSetup = hostSetup({
+    mode,
+    level: 1,
+    briefs: briefs.port,
+    goals: goals.port,
+    ...(o.activator ? { activator: o.activator } : {}),
+  });
   const c = charterOf(mode, o.versions);
   /** The constitution every part reads; a test flips `allowYolo` to switch a yolo mission on. */
   const constitution: { now: Constitution } = {

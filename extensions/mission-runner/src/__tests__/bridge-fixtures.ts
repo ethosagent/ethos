@@ -2,7 +2,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteMissionStore } from '@ethosagent/mission-store';
-import type { Constitution, Mission, MissionBudgetCaps, MissionCharter } from '@ethosagent/types';
+import type {
+  Constitution,
+  Mission,
+  MissionActor,
+  MissionBudgetCaps,
+  MissionCharter,
+} from '@ethosagent/types';
 import {
   ActBridge,
   type ActBridgeDeps,
@@ -117,6 +123,8 @@ export function hostSetup(opts: {
   goals: MissionGoalPort;
   over?: Partial<ActBridgeDeps>;
   idPrefix?: string;
+  /** Who activates the draft mission (the activation sha signs v0). Default `web:admin`. */
+  activator?: MissionActor;
 }): BridgeSetup {
   const store = new SQLiteMissionStore(opts.file ?? ':memory:');
   let n = 0;
@@ -135,7 +143,11 @@ export function hostSetup(opts: {
       mode: opts.mode ?? 'standard',
       traceId: 'trace-m1',
     });
-    machine.transition('m1', { state: 'active', expectedCharterSha256: sha }, 'web:admin');
+    machine.transition(
+      'm1',
+      { state: 'active', expectedCharterSha256: sha },
+      opts.activator ?? 'web:admin',
+    );
   }
   const view = createMissionStoreView(store);
   const caps = opts.over?.caps ?? (async () => CAPS);

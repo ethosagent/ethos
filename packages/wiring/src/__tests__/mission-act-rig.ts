@@ -223,10 +223,26 @@ export function seedBrief(lazy: LazyInitiativeStore, option = 'Add a streak coun
   lazy.store.transitionExploration(e.id, 'briefed', 'test');
 }
 
+/**
+ * Marks v0 achieved before the first tick. Activation now locks v0 (`version-v0-activation.test.ts`),
+ * and a locked version refuses a brief's auto-adopt (`scopeOpen`, `scope_locked`); the tests that use
+ * this rig exercise the brief to goal path, not the scope lock, so they run in an unscoped mission.
+ */
+export function openScope(dataDir: string, missionId: string, doneWhen = 'it works'): void {
+  const s = new SQLiteMissionStore(join(dataDir, 'missions.db'));
+  try {
+    s.insertVersion({ missionId, versionId: 'v0', ordinal: 0, title: 'v0', doneWhenMd: doneWhen });
+    s.setVersionState(missionId, 'v0', 'achieved');
+  } finally {
+    s.close();
+  }
+}
+
 export async function activate(r: ActRig, id: string, yaml: string): Promise<void> {
   const res = await r.rt.save({ yaml, actor: { id: 'cli' } });
   if (!res.ok) throw new Error(`save failed: ${res.code} ${res.message}`);
   await r.rt.transition(id, { state: 'active', expectedCharterSha256: res.charterSha256 }, 'cli');
+  openScope(r.dataDir, id);
 }
 
 export const toolCtx = (over: Partial<ToolContext> = {}): ToolContext =>

@@ -90,6 +90,15 @@ describe('under YOLO nothing waits for the owner', () => {
     assertNoOwnerWait(w);
   });
 
+  it('the first tick locks v0 on the activation sha, as mission:auto, with no question', async () => {
+    const w = world('yolo');
+    await w.runner.tick();
+    expect(w.h.store.getVersion('m1', 'v0')?.state).toMatch(/^(locked|in_progress)$/);
+    const locked = w.h.store.listEvents('m1').find((e) => e.kind === 'version_locked');
+    expect(locked?.actor).toBe('mission:auto');
+    assertNoOwnerWait(w);
+  });
+
   it('version vN achieved: vN+1 is locked and its first goal started with no owner input', async () => {
     const w = world('yolo', { versions: [V0, V1] });
     seedVersions(w);

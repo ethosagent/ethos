@@ -749,6 +749,11 @@ export class MissionStateMachine {
     if (moves || pauseChanged || stopChanged) {
       emit('state_changed', {
         state: { from: mission.state, to },
+        // The activation sha: the charter the owner signed. `MissionVersions.advance` locks v0 only
+        // while the row still carries it (`version-v0-activation.test.ts`).
+        ...(mission.state === 'draft' && to === 'active'
+          ? { charter_sha256: mission.charterSha256 }
+          : {}),
         ...(to === 'paused' ? { paused: true } : {}),
         ...(to === 'paused' && pausedCode !== null ? { reason_code: pausedCode } : {}),
         ...(to === 'paused' && pausedMsg !== null ? { reason: pausedMsg } : {}),

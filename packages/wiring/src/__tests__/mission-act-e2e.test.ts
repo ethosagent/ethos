@@ -30,6 +30,7 @@ import type { MissionsRuntime } from '../compose-missions';
 import { DisposerStack } from '../disposer-stack';
 import { createLazyInitiativeStore, type LazyInitiativeStore } from '../initiatives';
 import { createMissionActBinding } from '../mission-act-binding';
+import { openScope } from './mission-act-rig';
 
 let home: string;
 let dataDir: string;
@@ -231,6 +232,7 @@ async function activate(r: Rig, id = 'm1', level = 1) {
   const res = await r.rt.save({ yaml: charter(id, level), actor: { id: 'cli' } });
   if (!res.ok) throw new Error(`save failed: ${res.code} ${res.message}`);
   await r.rt.transition(id, { state: 'active', expectedCharterSha256: res.charterSha256 }, 'cli');
+  openScope(dataDir, id, 'it works');
 }
 
 const toolCtx = (sessionKey: string): ToolContext =>
