@@ -89,6 +89,18 @@ describe('createMissionWorkspaceMounts', () => {
     await expect(m.mountFor(spec('goal:g2'))).rejects.toThrow(/workspace_folder_marker_mismatch/);
   });
 
+  it('a restore asks with claim: false: it vets and answers the path but creates nothing', async () => {
+    folders['m-g1'] = '~/work/fresh';
+    const out = await bound().mountFor(spec('goal:g1'), { claim: false });
+    expect(out).toEqual({ hostPath: join(home, 'work', 'fresh') });
+    expect(existsSync(join(home, 'work'))).toBe(false);
+  });
+
+  it('refuses a hidden folder under home at creation', async () => {
+    folders['m-g1'] = '~/.config/git';
+    await expect(bound().mountFor(spec('goal:g1'))).rejects.toThrow(/workspace_folder_hidden/);
+  });
+
   it('refuses a folder inside the state dir', async () => {
     folders['m-g1'] = join(stateDir, 'x');
     await expect(bound().mountFor(spec('goal:g1'))).rejects.toThrow(/workspace_folder_state_dir/);

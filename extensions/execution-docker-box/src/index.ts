@@ -49,6 +49,7 @@ import {
   assertBoxId,
   assertContainerId,
   assertTags,
+  BOX_REPO_DIR,
   boxName,
   DEFAULT_IMAGE,
   execArgs,
@@ -56,6 +57,7 @@ import {
   killExecArgs,
   MANAGED_LABEL,
   MANAGED_VALUE,
+  mountsArgs,
   runArgs,
   STOP_GRACE_SEC,
   WRITE_SCRIPT,
@@ -111,6 +113,7 @@ export interface DockerBoxDeps {
    */
   workspaceMount?: (
     spec: SandboxSpec,
+    o?: { claim: boolean },
   ) => Promise<{ hostPath: string } | undefined> | { hostPath: string } | undefined;
 }
 
@@ -126,6 +129,10 @@ const InspectRow = z.object({
   State: z.object({ Status: z.string() }),
   Config: z.object({ Labels: z.record(z.string(), z.string()).nullable() }),
 });
+
+const MountsRow = z.array(
+  z.object({ Type: z.string(), Source: z.string(), Destination: z.string() }),
+);
 
 const tail = (s: string): string => s.trim().slice(-500);
 
@@ -349,8 +356,42 @@ export function createDockerBoxProvider(
       return { handle: h, performed: 'filesystem' as const };
     },
 
-    async restore(h, _spec) {
+    async restore(h, spec) {
       const name = await owned(h);
+      // `docker start` re-binds whatever the box was created with (review 6 M2): vet again (no claim) and
+      // compare with the box's own bind source before it starts. Pinned by __tests__/restore-mount.test.ts.
+      if (deps.workspaceMount !== undefined) {
+        const refuse = (why: string) =>
+          new SandboxProviderError('unknown', false, `restore refused: ${why}`);
+        let want: { hostPath: string } | undefined;
+        try {
+          want = await deps.workspaceMount(spec, { claim: false });
+        } catch (err) {
+          throw refuse(
+            `workspace folder refused: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        const m = await call(mountsArgs(name));
+        if (m.exitCode !== 0) throw failure(m, 'docker inspect (mounts)');
+        let json: unknown;
+        try {
+          json = JSON.parse(m.stdout.toString('utf8').trim() || '[]');
+        } catch {
+          throw refuse('the box mounts could not be read');
+        }
+        const parsed = MountsRow.safeParse(json ?? []);
+        if (!parsed.success) throw refuse('the box mounts could not be read');
+        const bound = parsed.data.filter((x) => x.Destination === BOX_REPO_DIR);
+        const same =
+          want === undefined
+            ? bound.length === 0
+            : bound.length === 1 && bound[0]?.Source === want.hostPath;
+        if (!same) {
+          throw refuse(
+            'the box folder does not match the mission workspace folder as vetted now; recreate the box',
+          );
+        }
+      }
       const r = await call(['start', name]);
       if (r.exitCode !== 0) throw failure(r, 'docker start');
       return { handle: h, processesPreserved: false };

@@ -232,4 +232,8 @@ export const inspectArgs = (name: string): string[] => [
   name,
 ];
 
+/** The box's mounts as JSON (`{{json .Mounts}}`): what a restore compares with the vetted folder. */
+export const MOUNTS_FORMAT = '{{json .Mounts}}';
+export const mountsArgs = (name: string): string[] => ['inspect', '--format', MOUNTS_FORMAT, name];
+
 export const WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"';

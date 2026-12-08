@@ -118,6 +118,34 @@ describe.skipIf(!ready)(`docker box provider against a live daemon (${image})`, 
     }
   }, 120_000);
 
+  // Review 6 M2, for real: the bind source docker reports is the string the vet answers, so a restore of
+  // an unchanged box starts, and one whose vetted folder moved is refused without a `docker start`.
+  it('restore re-vets: starts when the bind source matches, refuses when the vetted folder changed', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'ethos-ws-live-')));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'ethos-ws-live-')));
+    try {
+      let answer = folder;
+      const p = createDockerBoxProvider(
+        { config: {}, secrets: noSecrets, logger: silentLogger },
+        { workspaceMount: async () => ({ hostPath: answer }) },
+      );
+      const h = await p.create(specOf({ template: image }));
+      created.push(h.providerId);
+      await p.hibernate(h, 'filesystem');
+      expect(await p.status(h)).toBe('hibernated');
+      answer = other;
+      await expect(p.restore(h, specOf({ template: image }))).rejects.toThrow(/does not match/);
+      expect(await p.status(h)).toBe('hibernated');
+      answer = folder;
+      await p.restore(h, specOf({ template: image }));
+      expect(await p.status(h)).toBe('running');
+      await p.destroy(h);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it('kills the running command when the timeout fires', async () => {
     const p = makeProvider();
     const h = await p.create(specOf({ template: image }));

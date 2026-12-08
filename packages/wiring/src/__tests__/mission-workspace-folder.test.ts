@@ -113,6 +113,80 @@ describe('vetWorkspaceFolder: refusals', () => {
   });
 });
 
+// Review 6 H1: an agent-drafted or careless folder must not land where the owner's own tools auto-load config.
+describe('vetWorkspaceFolder: hidden and Library folders', () => {
+  it('refuses a hidden component at or below home, whether or not the folder exists', () => {
+    for (const p of ['.config/git', '.ssh', 'work/.cache/x', '.ipython', '.config/fish/conf.d']) {
+      expect(refusal(join(env.home, p), check)).toBe('workspace_folder_hidden');
+    }
+  });
+  it('refuses a ~ path with a hidden component, with a fix that names a plain folder', () => {
+    const r = vetWorkspaceFolder('~/.config/git', 'm1', env, check);
+    expect(!r.ok && r.code).toBe('workspace_folder_hidden');
+    expect(!r.ok && r.fix).toMatch(/ethos-work/);
+  });
+  it('refuses anything under ~/Library (LaunchAgents, Application Support)', () => {
+    expect(refusal(join(env.home, 'Library', 'LaunchAgents'), check)).toBe(
+      'workspace_folder_library',
+    );
+    expect(refusal(join(env.home, 'Library'), check)).toBe('workspace_folder_library');
+  });
+  it('still accepts a plain folder below home, and a hidden-looking name outside home', () => {
+    expect(vetWorkspaceFolder(join(env.home, 'ethos-work', 'm1'), 'm1', env, check).ok).toBe(true);
+    expect(vetWorkspaceFolder(join(root, 'elsewhere', '.dotty'), 'm1', env, check).ok).toBe(true);
+  });
+  it('refuses ~/.ethos and anything in it even when the active state dir is somewhere else', () => {
+    expect(refusal(join(env.home, '.ethos'), check)).toBe('workspace_folder_state_dir');
+    expect(refusal(join(env.home, '.ethos', 'missions', 'x'), check)).toBe(
+      'workspace_folder_state_dir',
+    );
+  });
+});
+
+// Review 6 M1: overlap is judged by identity (dev, ino) and realpath, not by comparing strings.
+describe('vetWorkspaceFolder: overlap by identity', () => {
+  const caseInsensitive = (): boolean => existsSync(join(root, 'STATE'));
+  it('refuses a folder inside the real dir that the state dir symlinks to', () => {
+    const real = join(root, 'real-state');
+    mkdirSync(real);
+    const link = join(root, 'state-link');
+    symlinkSync(real, link);
+    env = { ...env, stateDir: link };
+    expect(refusal(join(real, 'x'), check)).toBe('workspace_folder_state_dir');
+    expect(refusal(real, check)).toBe('workspace_folder_state_dir');
+  });
+  it('refuses a folder inside the real dir that the git remote symlinks to', () => {
+    const link = join(root, 'remote-link');
+    symlinkSync(join(root, 'remote.git'), link);
+    env = { ...env, gitRemote: link };
+    expect(refusal(join(root, 'remote.git', 'x'), check)).toBe('workspace_folder_git_remote');
+  });
+  it('refuses a folder above a symlinked verify dir', () => {
+    const real = join(root, 'cache', 'deep');
+    mkdirSync(real, { recursive: true });
+    const link = join(root, 'verify-link');
+    symlinkSync(real, link);
+    env = { ...env, verifyRoot: link };
+    expect(refusal(join(root, 'cache'), check)).toBe('workspace_folder_verify_dir');
+  });
+  it('refuses a case variant of the state dir on a case-insensitive filesystem', (ctx) => {
+    if (!caseInsensitive()) return ctx.skip();
+    expect(refusal(join(root, 'STATE', 'x'), check)).toBe('workspace_folder_state_dir');
+    expect(refusal(join(root, 'STATE'), check)).toBe('workspace_folder_state_dir');
+  });
+  it('refuses a case variant of ~/.ethos and of ~/Library on a case-insensitive filesystem', (ctx) => {
+    if (!caseInsensitive()) return ctx.skip();
+    mkdirSync(join(env.home, '.ethos'));
+    mkdirSync(join(env.home, 'Library'));
+    expect(refusal(join(env.home, '.ETHOS', 'x'), check)).toBe('workspace_folder_state_dir');
+    expect(refusal(join(env.home, 'LIBRARY', 'x'), check)).toBe('workspace_folder_library');
+  });
+  it('refuses a case variant of home itself on a case-insensitive filesystem', (ctx) => {
+    if (!caseInsensitive()) return ctx.skip();
+    expect(refusal(join(root, 'HOME'), check)).toBe('workspace_folder_home');
+  });
+});
+
 describe('vetWorkspaceFolder: acceptance and side effects', () => {
   it('a check (claim: false) creates nothing for a folder that does not exist', () => {
     const dir = join(env.home, 'new', 'deep');
