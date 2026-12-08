@@ -314,6 +314,39 @@ describe('GoalsService.resumeApproved (the host sweep, P28)', () => {
     expect(teamResumed).toEqual([theirs.id]);
   });
 
+  it('offers a needs_review goal (a retry queued by `goals review retry`) to its owning backend', async () => {
+    const reviewStore = new InMemoryGoalStore();
+    const g = reviewStore.create({
+      userId: 'u',
+      personalityId: 'main-p',
+      origin: 'cli',
+      title: 't',
+      goalText: 'x',
+    });
+    reviewStore.updateStatus(g.id, 'needs_review');
+    const offered: string[] = [];
+    const started: string[] = [];
+    const service = new GoalsService({
+      goals: {
+        store: reviewStore,
+        executor: {
+          ...recordingExecutor({ canExecute: true }),
+          // Stands in for GoalRunner.resumeApproved: it starts whatever the host offers it that is startable.
+          resumeApproved: async (owns?: (x: Goal) => boolean) => {
+            for (const x of reviewStore.list({ status: 'needs_review' })) {
+              if (owns && !owns(x)) continue;
+              offered.push(x.id);
+              started.push(x.id);
+            }
+            return started;
+          },
+        },
+      },
+    });
+    expect(await service.resumeApproved()).toEqual([g.id]);
+    expect(offered).toEqual([g.id]);
+  });
+
   it('is a no-op without a backend (onboarding)', async () => {
     expect(await new GoalsService({}).resumeApproved()).toEqual([]);
   });
