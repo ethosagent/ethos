@@ -42,7 +42,7 @@ import {
   type SandboxState,
   type SeedSnapshotRow,
 } from './ledger-port';
-import { claimCreatingRow } from './lifecycle-rows';
+import { adoptHold, claimCreatingRow } from './lifecycle-rows';
 import { readBox, type SandboxReadBox } from './read-lease';
 import {
   FILESYSTEM_RESTORE_NOTE,
@@ -92,11 +92,7 @@ export interface SandboxExecContext {
   secretBearing?: boolean;
   /** The egress plan of this exec's personality; a box it creates or restores gets it (D15). */
   egress?: EgressPlan;
-  /**
-   * A bounded cleanup (the ACP relay cleanup that kills the agent): skips the cost cap, never
-   * wakes a box (it throws unless the box is `running`) and does not wait behind a queued
-   * hibernate. Only `buildCleanupCommand`'s call site sets it.
-   */
+  /** A bounded cleanup (ACP relay): skips the cost cap, never wakes a box, skips queued hibernates. */
   teardown?: boolean;
 }
 
@@ -250,6 +246,11 @@ export class SandboxLifecycleManager {
   heartbeatAll(): void {
     for (const key of this.ledger.heartbeatMany([...this.held], this.clock()))
       this.held.delete(key);
+  }
+
+  /** Hand this process's own hold on `key` to `lease` (a resumed run); a foreign holder stays refused. */
+  adopt(key: string, lease: string): boolean {
+    return adoptHold(this.ledger, this.held, key, lease, this.clock());
   }
 
   // Running

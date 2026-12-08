@@ -50,3 +50,28 @@ export function claimCreatingRow(
     ...(s.region !== undefined ? { region: s.region } : {}),
   });
 }
+
+/**
+ * Hand this process's OWN hold on `key` (`held`: the holder its heartbeat refreshes) to `lease`:
+ * a CAS on the row's current holder, so a foreign or lost hold is never taken. True once `lease`
+ * holds the row; false when this process holds nothing for the key or the row moved on.
+ */
+export function adoptHold(
+  ledger: SandboxLedgerPort,
+  held: Map<string, string>,
+  key: string,
+  lease: string,
+  now: number,
+): boolean {
+  const from = held.get(key);
+  if (from === undefined) return false;
+  if (from === lease) return true;
+  const row = ledger.getByKey(key);
+  if (!row || row.holder !== from) return false;
+  const moved = ledger.transition(key, from, [row.state], row.state, {
+    holder: lease,
+    holderHeartbeatAt: now,
+  });
+  if (moved) held.set(key, lease);
+  return moved;
+}

@@ -107,6 +107,32 @@ describe('sandbox goal port', () => {
     expect(row?.providerSandboxId).toBe(id);
   });
 
+  it('a goal parked for approval keeps its box running (no parked call): the resumed run takes the row over', async () => {
+    const w = world();
+    const { rt, port } = boot(w);
+    await port.prefetch('g1', 'lease-1');
+    await exec(rt, 'echo plan > a.txt'); // the plan turn, under lease-1
+    // awaiting_approval maps to no workspace event (`workspaceEventFor`): lease-1 still holds the row
+    // while the approval materialize runs, then the resumed run's lease-2 asks for it.
+    await exec(rt, 'echo approved >> a.txt');
+    await port.prefetch('g1', 'lease-2'); // the resumed run
+    expect((await exec(rt, 'cat a.txt')).stdout).toMatch(/approved/);
+    expect((await rt.rows())[0]?.holder).toBe('lease-2');
+  });
+
+  it('a parked run releases its lease: later execs run as the process, and the next run adopts the row', async () => {
+    const w = world();
+    const { rt, port } = boot(w);
+    await port.prefetch('g1', 'lease-1');
+    await exec(rt, 'echo plan > a.txt');
+    await port.parked('g1', 'clarification');
+    expect(rt.holderOf('goal:g1')).toBeUndefined();
+    await exec(rt, 'echo approved >> a.txt'); // restores the hibernated box as the process holder
+    await port.prefetch('g1', 'lease-2'); // the resumed run
+    expect((await exec(rt, 'cat a.txt')).stdout).toMatch(/approved/);
+    expect((await rt.rows())[0]?.holder).toBe('lease-2');
+  });
+
   it('restart: a new runtime on the same ledger resumes the same providerId and files', async () => {
     const w = world();
     const a = boot(w);
