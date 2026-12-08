@@ -54,6 +54,7 @@ const STATUS_TONE: Record<string, string> = {
 const BANNERS: Record<string, string> = {
   test_infra_changed:
     'Test infrastructure changed during the work (test runner, config or scripts). Read the checks with care.',
+  infra_changed: 'Build or test tooling changed; no locked file depends on it.',
   lock_violation:
     'A locked file or the baseline no longer matches the lock. The result was not trusted.',
 };

@@ -2,7 +2,7 @@ import type { ExecutableCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { serializeListing } from '../manifest-listing';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   type FakeSandbox,
   LISTING,

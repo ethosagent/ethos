@@ -45,9 +45,11 @@
 //       exit is FAIL whatever `CheckRunResult.junitCause` says; only an exit-0 run whose cause is infra|limit (a failed
 //       or over-cap `docker cp`, our own result, P26) stays unverifiable, workspace or no cause fails; pinned by "P25 ...",
 //       "I-C ..." and "R3-1 exit %s with a null report ...".
-//   - worker-added or changed test infrastructure parks the attempt ................... `detectTestInfraChanges` ->
-//       flag `test_infra_changed` -> `buildVerdict` review; .git paths do not trip it. Pinned by "R6 conftest added...",
-//       "R6 locked test edited parks for review", "git noise is not test_infra_changed".
+//   - worker-added or changed test infrastructure parks the attempt WHEN THE LOCK STAGES A FILE ... `detectTestInfraChanges` ->
+//       flag `test_infra_changed` (`lock.payload.lockedFiles.length > 0`, or a `non-canonical path:` reason) ->
+//       `buildVerdict` review (`TAMPER_FLAGS`); .git paths do not trip it. With no locked file it is the informational
+//       flag `infra_changed`, which is not in `TAMPER_FLAGS` and never parks the attempt. Pinned by "R6 conftest added...",
+//       "R6 locked test edited parks for review", "git noise is not test_infra_changed" and verifier-infra-changed.test.ts.
 //   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
 //       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_MANIFESTS_BASELINE`, read in chunks of
 //       100), `packageReasons` re-reads the ones whose content-hash listing entry changed and compares with
@@ -83,8 +85,9 @@
 //     list), the runner fails it, and a verify without a baseline row is unverifiable. Pinned by "an EMPTY
 //     workspace is refused at capture".
 //   - A worker that changes dependencies, lockfiles, installer or runner config, or any non-metadata package.json key
-//     fails `test_infra_changed` (P27): a goal that adds a dependency cannot verify. Approve it with a check that does
-//     not depend on worker-changed dependencies, or run it unverified.
+//     fails `test_infra_changed` (P27) when the lock stages a file; with no locked file it is `infra_changed` and the
+//     checks decide. LIMITATION: with no locked files, a pass proves only that worker-written code and tooling produce
+//     the locked output.
 //   - Not detected (check authors must lock what `run` executes): scripts called indirectly by `run`, Makefile, justfile,
 //     custom-named setup files, tsconfig paths, other ecosystems (test-infra.ts header).
 //   - In-process forgery: the locked test imports worker source, so worker code inside the test process can write
@@ -474,7 +477,13 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
               `workspace changed during verification: package.json read does not match the listing (${found.unbound.join(', ').slice(0, 200)})`,
             );
           }
-          if (infra.length > 0) flags.push('test_infra_changed');
+          if (infra.length > 0) {
+            // Tamper only when the lock stages a file: with none, there is no locked output a patched runner could forge
+            // against a reviewer's expectation. A non-canonical path stays tamper (it hides what changed).
+            const anchored = ctx.lock.payload.lockedFiles.length > 0;
+            const tamper = anchored || infra.some((r) => r.startsWith('non-canonical path:'));
+            flags.push(tamper ? 'test_infra_changed' : 'infra_changed');
+          }
         } catch (err) {
           const cause = causeOf(err);
           demote(

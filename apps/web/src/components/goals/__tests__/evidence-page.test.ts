@@ -282,15 +282,16 @@ describe('EvidencePage header', () => {
     expect(writeText).toHaveBeenCalledWith(lock.payloadSha256);
   });
 
-  it('shows banners for test_infra_changed and lock_violation', () => {
+  it('shows banners for test_infra_changed, infra_changed and lock_violation', () => {
     const flagged = {
       ...attempt,
       verdict: {
         ...(attempt.verdict as NonNullable<typeof attempt.verdict>),
-        flags: ['test_infra_changed', 'lock_violation'],
+        flags: ['test_infra_changed', 'infra_changed', 'lock_violation'],
       },
     };
     render({ attempts: [flagged] });
+    expect(byId('banner-infra_changed')?.textContent).toContain('no locked file depends on it');
     expect(byId('banner-test_infra_changed')).not.toBeNull();
     expect(byId('banner-lock_violation')).not.toBeNull();
   });

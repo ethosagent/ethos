@@ -3,7 +3,7 @@ import { sha256Hex } from '../canonical';
 import { serializeListing } from '../manifest-listing';
 import type { WorkspaceManifest } from '../sandbox';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   type FakeSandbox,
   lockedGoal,

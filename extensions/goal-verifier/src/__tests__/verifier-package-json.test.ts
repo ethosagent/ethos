@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../canonical';
 import { serializeListing } from '../manifest-listing';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   cas,
   evidence,
@@ -351,7 +351,7 @@ describe('createGoalVerifier', () => {
     });
 
     it('a baseline with no manifests copy is flagged, never trusted', async () => {
-      const goal = await lockedGoal(spec([STRONG]));
+      const goal = await lockedGoal(spec([STRONG]), { lockedPaths: ['a.test.ts'] });
       const m = await sandbox.manifest();
       const text = JSON.stringify({ v: 1, gitHead: m.gitHead, listing: m.listing });
       await evidence.putLockedFile({

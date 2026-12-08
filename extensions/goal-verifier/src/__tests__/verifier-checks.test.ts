@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SandboxInspectionError } from '../docker-sandbox';
 import { type GoalVerifierDeps, MAX_JUDGE_EVIDENCE_CHARS, VerifyAbortedError } from '../verifier';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   type FakeSandbox,
   JUNIT_OK,

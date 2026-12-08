@@ -176,9 +176,10 @@ export function globMatches(glob: string, path: string): boolean {
  * package.json fails with `test_infra_changed`: a patched test runner could forge a passing report.
  * Pinned by test-infra.test.ts "P27 ..." and verifier-package-json.test.ts "E4", "P27 ...".
  *
- * Consequence (P27): a goal whose worker adds or bumps a dependency fails `test_infra_changed`. An
- * operator approves such a goal with a check that does not depend on worker-changed dependencies,
- * or runs it unverified.
+ * Consequence (P27): a goal whose worker adds or bumps a dependency fails `test_infra_changed` when the
+ * lock stages at least one locked file (`verifyLocked`, verifier.ts: `lock.payload.lockedFiles.length`).
+ * With no locked file the verifier flags `infra_changed` instead, which is not a tamper flag; a
+ * `non-canonical path:` reason stays tamper either way. This function reports reasons only.
  *
  * Limitations (no enforcer; the check author must lock what `run` executes):
  *   - scripts called indirectly by `run` (`node scripts/run-tests.js`, `./test.sh`), Makefile,

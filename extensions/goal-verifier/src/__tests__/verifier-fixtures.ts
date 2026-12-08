@@ -260,6 +260,8 @@ export async function lockedGoal(
     image?: string;
     imagesByDriver?: Record<string, string>;
     manifestSha256?: string;
+    /** The locked files, when the default (`a.test.ts` for a test check, none otherwise) is not what the spec stages. */
+    lockedPaths?: string[];
   } = {},
 ): Promise<Goal> {
   const goal = store.create({
@@ -271,7 +273,8 @@ export async function lockedGoal(
   });
   const text = opts.lockedText ?? LOCKED_TEXT;
   const sha = opts.lockedTextSha ?? sha256Hex(text);
-  const needsFile = s.checks.some((c) => c.kind === 'test');
+  const lockedPaths =
+    opts.lockedPaths ?? (s.checks.some((c) => c.kind === 'test') ? ['a.test.ts'] : []);
   // The lock records the sha256 of the listing the baseline will capture: the sandbox's first manifest.
   const firstManifest = sandbox.manifests[0];
   const baselineListing =
@@ -282,7 +285,7 @@ export async function lockedGoal(
     goalId: goal.id,
     goalTextSha256: sha256Hex(opts.goalText ?? goal.goalText),
     spec: s,
-    lockedFiles: needsFile ? [{ path: 'a.test.ts', sha256: sha, bytes: text.length }] : [],
+    lockedFiles: lockedPaths.map((path) => ({ path, sha256: sha, bytes: text.length })),
     baseline: {
       gitHead: null,
       manifestSha256: opts.manifestSha256 ?? sha256Hex(baselineListing),
@@ -290,8 +293,8 @@ export async function lockedGoal(
     sandbox: { image: opts.image ?? IMG, imagesByDriver: opts.imagesByDriver ?? {} },
     judge: { panel: [] },
   });
-  if (needsFile) {
-    await evidence.putLockedFile({ goalId: goal.id, path: 'a.test.ts', text, sha256: sha });
+  for (const path of lockedPaths) {
+    await evidence.putLockedFile({ goalId: goal.id, path, text, sha256: sha });
   }
   store.lockChecks({
     goalId: goal.id,
@@ -316,11 +319,17 @@ export const verifyOnce = (
     signal: extra.signal ?? new AbortController().signal,
   });
 
-export async function baselined(s: VerifierSpec) {
-  const goal = await lockedGoal(s);
+export async function baselined(s: VerifierSpec, opts: Parameters<typeof lockedGoal>[1] = {}) {
+  const goal = await lockedGoal(s, opts);
   await verifier.captureBaseline(goal);
   return goal;
 }
+
+/**
+ * `baselined` for a spec whose lock stages a file, as a test check does. A test-infra change is tamper
+ * (`test_infra_changed`) only then; without a locked file it is `infra_changed` (verifier.ts flag step).
+ */
+export const baselinedAnchored = (s: VerifierSpec) => baselined(s, { lockedPaths: ['a.test.ts'] });
 
 export const setSandboxed = (v: boolean): void => {
   sandboxed = v;
