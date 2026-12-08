@@ -153,7 +153,7 @@ register_anchors:
     - { path: packages/safety/watcher/src/rules.ts, line: 193, contains: "export function isExfilShapedTool" }
     - { path: packages/safety/watcher/src/rules.ts, line: 202, contains: "export function suspiciousSequenceRule" }
     - { path: packages/safety/watcher/src/rules.ts, line: 246, contains: "export function defaultRules" }
-    - { path: packages/wiring/src/build-agent-loop.ts, line: 641, contains: "defaultRules: watcherDefaultRules" }
+    - { path: packages/wiring/src/build-agent-loop.ts, line: 640, contains: "defaultRules: watcherDefaultRules" }
 
   G-CHAN:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 136, contains: "export function checkMessage" }
@@ -170,8 +170,8 @@ register_anchors:
   # and G-FS and a kernel path is cited by exactly one row, so the register
   # names them in prose without a line anchor.
   G-MEM:
-    - { path: packages/core/src/agent-loop/audience.ts, line: 175, contains: "export function resolveTurnAudience" }
-    - { path: packages/core/src/agent-loop/audience.ts, line: 280, contains: "export function sharedTurnDenyFor" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 179, contains: "export function resolveTurnAudience" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 284, contains: "export function sharedTurnDenyFor" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 181, contains: "resolveTurnAudience(requestedAudience" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 302, contains: "sharedTurnDenyFor(" }
     - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 550, contains: "withSharedAudienceExclusions(" }
@@ -319,7 +319,7 @@ register_anchors:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 241, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 261, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
