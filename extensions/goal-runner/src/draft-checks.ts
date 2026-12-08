@@ -6,8 +6,9 @@
 //       goal, a running goal and a missing goal, writing nothing" and "draftChecks overrides a small-goal skip but refuses
 //       verifier_off" (draft-checks.test.ts).
 //   - no retro-lock ................................. a goal with a lock is refused (`locked`) before the claim, and
-//       `LeasedGoalStore.resumeForDrafting` is conditional on `interrupted` / `needs_clarification`; pinned by the same
-//       tests and by goal-store resume-for-drafting.test.ts.
+//       `LeasedGoalStore.resumeForDrafting` is conditional on `interrupted` / `needs_clarification` (and `awaiting_approval`
+//       only for a goal `preflightDraft` found with no draft); pinned by the same tests and by goal-store
+//       resume-for-drafting.test.ts and "draftChecks drafts for a goal parked in awaiting_approval with no draft".
 //   - the drafted checks always park for a person ... `GoalRunner.draftChecks` calls `parkGoal`, never `verifier.autoLock`;
 //       pinned by "draftChecks never auto-locks: a strong T0 draft under autoApprove t0 still parks".
 //   - an operator's request overrides the size skips only ... `small`, `creator` and `origin` skips proceed; a skip with no
@@ -77,14 +78,17 @@ export function preflightDraft(
   d: DraftPreflightDeps,
   goalId: string,
 ):
-  | { ok: true; goal: Goal; verifier: GoalVerifierPort; attemptCount: number }
+  | { ok: true; goal: Goal; verifier: GoalVerifierPort; attemptCount: number; fromParked: boolean }
   | { ok: false; reason: DraftChecksRefusal } {
   if (!d.canRun || !d.verifier || !d.store.resumeForDrafting || !d.store.restoreAfterDrafting) {
     return { ok: false, reason: 'unavailable' };
   }
   const goal = d.store.get(goalId);
   if (!goal) return { ok: false, reason: 'not_found' };
-  if (goal.status !== 'interrupted' && goal.status !== 'needs_clarification') {
+  // A goal parked in awaiting_approval qualifies only with NO draft (the person has nothing to approve);
+  // one with a draft is approved or rejected, never re-drafted over.
+  const parkedBare = goal.status === 'awaiting_approval' && d.verifier.latestDraftRev(goalId) === 0;
+  if (goal.status !== 'interrupted' && goal.status !== 'needs_clarification' && !parkedBare) {
     return { ok: false, reason: 'wrong_status' };
   }
   if (d.store.getLock?.(goalId)) return { ok: false, reason: 'locked' };
@@ -92,7 +96,13 @@ export function preflightDraft(
   if (decision.outcome === 'skip' && !decision.reason) return { ok: false, reason: 'verifier_off' };
   const attempts = d.store.getAttempts(goalId);
   if (nextAttemptN(attempts) > goal.maxAttempts) return { ok: false, reason: 'no_attempts_left' };
-  return { ok: true, goal, verifier: d.verifier, attemptCount: attempts.length };
+  return {
+    ok: true,
+    goal,
+    verifier: d.verifier,
+    attemptCount: attempts.length,
+    fromParked: parkedBare,
+  };
 }
 
 export interface SettleDraftingDeps {

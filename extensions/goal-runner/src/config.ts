@@ -49,8 +49,9 @@ export interface LeasedGoalStore extends GoalStore {
    *  False when the goal is in any other status (so a second approval resumes nothing). */
   resumeAwaitingApproval(goalId: string, owner: string): boolean;
   /** Claim an `interrupted` / `needs_clarification` goal for an operator's check drafting (`ethos goals checks draft`):
-   *  `running`, resume count +1, lease taken, in one conditional UPDATE. Optional: a store without it makes drafting `unavailable`. */
-  resumeForDrafting?(goalId: string, owner: string): boolean;
+   *  `running`, resume count +1, lease taken, in one conditional UPDATE. `fromParked` also claims an `awaiting_approval` goal
+   *  (the caller, `preflightDraft`, proved it has no draft). Optional: a store without it makes drafting `unavailable`. */
+  resumeForDrafting?(goalId: string, owner: string, fromParked?: boolean): boolean;
   /** End `owner`'s drafting run without parking: status back to `status` (the one `resumeForDrafting` claimed it from) and the
    *  lease dropped in ONE conditional UPDATE. False when the goal was cancelled or another run holds it. Optional like
    *  `resumeForDrafting`: a store without it makes drafting `unavailable`. */

@@ -259,6 +259,27 @@ describe('GoalRunner.draftChecks', () => {
     expect(planCalls).toHaveLength(0);
   });
 
+  it('draftChecks drafts for a goal parked in awaiting_approval with no draft, and refuses one that has a draft', async () => {
+    const r = runner(port({ outcome: 'park', tier: 'T1' }));
+    const bare = make('awaiting_approval', { judged: 0 });
+    expect(await drafted(r, bare.id)).toEqual({ ok: true, outcome: 'parked' });
+    expect(store.get(bare.id)?.status).toBe('awaiting_approval');
+    expect(planCalls).toEqual([`goal:${bare.id}:plan`]);
+
+    draftRev = 3; // a draft exists: the person approves it, drafting again would replace it
+    const drafted3 = make('awaiting_approval', { judged: 0 });
+    expect(await drafted(r, drafted3.id)).toEqual({ ok: false, reason: 'wrong_status' });
+    expect(store.get(drafted3.id)?.status).toBe('awaiting_approval');
+  });
+
+  it('a parked no-draft goal whose planning turn proposes nothing is restored to awaiting_approval', async () => {
+    proposes = false;
+    const r = runner(port({ outcome: 'park', tier: 'T1' }));
+    const bare = make('awaiting_approval', { judged: 0 });
+    expect(await drafted(r, bare.id)).toEqual({ ok: true, outcome: 'no_checks_proposed' });
+    expect(store.get(bare.id)?.status).toBe('awaiting_approval');
+  });
+
   it('draftChecks refuses when no attempt is left', async () => {
     const goal = make('interrupted', { judged: 2, maxAttempts: 2 });
     const r = runner(port({ outcome: 'park' }));

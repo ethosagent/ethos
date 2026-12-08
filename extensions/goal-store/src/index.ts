@@ -449,14 +449,22 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
   /** Claim an `interrupted` or `needs_clarification` goal for an operator's check drafting (D13): `running`, resume
    *  count +1, lease taken, in ONE conditional UPDATE. Not part of `resumeGoal`: a generic resume must never start a
    *  clarification-parked goal. Pinned by __tests__/resume-for-drafting.test.ts. */
-  resumeForDrafting(goalId: string, owner: string): boolean {
-    return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
+  resumeForDrafting(goalId: string, owner: string, fromParked = false): boolean {
+    const from: GoalStatus[] = ['interrupted', 'needs_clarification'];
+    if (fromParked) from.push('awaiting_approval');
+    return this.resumeFrom(goalId, owner, from, true);
   }
 
   /** End `owner`'s drafting run without parking: `status` back, lease dropped, `checks_drafted { skipped: 'none_proposed' }`
    *  appended (a polling UI reads it; metrics ignore it), in ONE transaction. Pinned by __tests__/resume-for-drafting.test.ts. */
   restoreAfterDrafting(goalId: string, owner: string, status: GoalStatus): boolean {
-    if (status !== 'interrupted' && status !== 'needs_clarification') return false;
+    if (
+      status !== 'interrupted' &&
+      status !== 'needs_clarification' &&
+      status !== 'awaiting_approval'
+    ) {
+      return false;
+    }
     const sql = `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`;
     const restore = this.db.transaction(() => {
       if (this.db.prepare(sql).run(status, goalId, owner).changes !== 1) return false;

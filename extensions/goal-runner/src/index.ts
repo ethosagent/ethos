@@ -534,7 +534,7 @@ export class GoalRunner {
     );
     if (!pre.ok) return pre;
     const controller = this.newRun();
-    if (!this.store.resumeForDrafting?.(goalId, controller.lease)) {
+    if (!this.store.resumeForDrafting?.(goalId, controller.lease, pre.fromParked)) {
       return { ok: false, reason: 'wrong_status' };
     }
     this.activeRuns.set(goalId, controller);
