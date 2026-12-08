@@ -383,6 +383,16 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
     },
     machineModel: async () => {
       const config = await deps.config();
+      // Real turns resolve rung 5 (`resolveModel`, packages/core/src/model-resolution.ts): the
+      // registry default when one is set, not the legacy top-level model.
+      const registry = config?.modelRegistry;
+      const fallback =
+        registry?.default && Object.hasOwn(registry.entries, registry.default)
+          ? registry.entries[registry.default]
+          : undefined;
+      if (fallback?.modelId && fallback.provider) {
+        return { model: fallback.modelId, provider: fallback.provider };
+      }
       return config?.model && config.provider
         ? { model: config.model, provider: config.provider }
         : undefined;

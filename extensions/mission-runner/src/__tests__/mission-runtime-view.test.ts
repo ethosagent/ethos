@@ -62,6 +62,22 @@ describe('resolveMissionRuntime', () => {
     expect(view.line).toContain('Model: claude-sonnet-4 (from Plain, the machine default)');
   });
 
+  it('an inherited model shows the machine provider, not a stale provider on the personality', async () => {
+    const view = await resolveMissionRuntime(
+      ports({
+        personality: () => ({ id: 'stale', name: 'Stale', provider: 'codex' }),
+        machineModel: async () => ({ model: 'gpt-5.6-sol', provider: 'azure' }),
+      }),
+      { personalityId: 'stale', charter: charter() },
+    );
+    expect(view.model).toEqual({
+      model: 'gpt-5.6-sol',
+      provider: 'azure',
+      from: 'Stale',
+      inherited: true,
+    });
+  });
+
   it('sandbox and coding agent: the charter wins, then the machine default, then claude', async () => {
     const own = await resolveMissionRuntime(ports(), {
       personalityId: 'engineer',

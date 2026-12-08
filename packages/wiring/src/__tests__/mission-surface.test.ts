@@ -140,6 +140,33 @@ describe('createMissionEnvironment probes', () => {
     expect(await withTelegram.probes.ownerChannelConfigured?.('whatsapp')).toBeNull();
   });
 
+  it('machine model: the model-registry default wins over the legacy top-level model', async () => {
+    const e = env(
+      {},
+      {
+        ...CONFIG,
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        modelRegistry: {
+          default: 'gpt-5-6-sol',
+          roles: {},
+          entries: {
+            'gpt-5-6-sol': { alias: 'gpt-5-6-sol', provider: 'azure', modelId: 'gpt-5.6-sol' },
+          },
+        },
+      },
+    );
+    expect(await e.runtime.machineModel()).toEqual({ model: 'gpt-5.6-sol', provider: 'azure' });
+  });
+
+  it('machine model: a registry default naming no entry falls back to the top-level model', async () => {
+    const e = env({}, { ...CONFIG, modelRegistry: { default: 'ghost', roles: {}, entries: {} } });
+    expect(await e.runtime.machineModel()).toEqual({
+      model: 'claude-sonnet-4',
+      provider: 'anthropic',
+    });
+  });
+
   it('judge: none when no other family is configured, the pick when one is', async () => {
     expect(await env().runtime.judge('engineer')).toBeNull();
     expect(await env().probes.hasCrossFamilyJudge('engineer')).toBe(false);

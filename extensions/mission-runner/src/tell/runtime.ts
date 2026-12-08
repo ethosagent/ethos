@@ -125,7 +125,9 @@ export async function resolveMissionRuntime(
     } else if (machine !== undefined) {
       model = {
         model: machine.model,
-        provider: personality.provider ?? machine.provider,
+        // No model of its own: resolution lands on the machine default, whose registry entry
+        // decides the provider; a `provider:` left on the personality is not consulted.
+        provider: machine.provider,
         from: personality.name,
         inherited: true,
       };
