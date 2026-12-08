@@ -400,3 +400,84 @@ describe('git_push', () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe('git_push with a sha (lands from host staging, no box)', () => {
+  const verified = async (q: { sha?: string }) =>
+    q.sha === sha ? { level: 'verified' as const, sha } : null;
+
+  /** The box is gone: any worktree call throws; bundleOf must never run. */
+  function boxless(over: { verificationOf?: unknown; stagingDirOf?: unknown } = {}) {
+    const calls: Array<{ args: string[]; where: string }> = [];
+    const gone: GitExec = async (args, opts) => {
+      calls.push({ args: [...args], where: opts.where });
+      if (opts.where === 'worktree') throw new Error('box_unavailable');
+      return realExec(args, opts);
+    };
+    const l = fakeLedger();
+    const tool = createGitPushTool({
+      ledger: l.ledger,
+      exec: gone,
+      bundleOf: async () => {
+        throw new Error('bundleOf must not run on the sha path');
+      },
+      resolveMission: () => ({ missionId: 'm1', goalId: 'g1' }),
+      verificationOf: (over.verificationOf ?? verified) as never,
+      stagingDirOf: (over.stagingDirOf ?? (() => join(dir, 'staging.git'))) as never,
+    }) as Tool;
+    return { tool, calls, ...l };
+  }
+  const feedStaging = async () => {
+    const staging = join(dir, 'staging.git');
+    await run('git', ['init', '--bare', '-q', staging]);
+    await git(work, 'push', '-q', staging, 'feat/login:refs/incoming/feat/login');
+    return staging;
+  };
+
+  it('pushes the verified sha from staging create-only, never touching the box', async () => {
+    await feedStaging();
+    const { tool, calls, rows } = boxless();
+    const r = await exec(tool, { remote: bare, branch: 'feat/login', sha });
+    expect(r.ok).toBe(true);
+    expect(await git(bare, 'rev-parse', 'refs/heads/feat/login')).toBe(sha);
+    expect(calls.some((c) => c.where === 'worktree')).toBe(false);
+    expect(
+      calls.some((c) => c.args.includes('cat-file') && c.args.includes(`${sha}^{commit}`)),
+    ).toBe(true);
+    expect([...rows.values()][0]?.input.undoRecipe).toEqual({
+      remote: bare,
+      branch: 'feat/login',
+      sha,
+    });
+  });
+
+  it('refuses a sha that is not verified (not_verified) before recording or pushing', async () => {
+    await feedStaging();
+    const { tool, rows } = boxless({ verificationOf: async () => null });
+    const r = await exec(tool, { remote: bare, branch: 'feat/login', sha });
+    expect(r).toMatchObject({ ok: false });
+    expect((r as { error: string }).error).toContain('not_verified');
+    expect(rows.size).toBe(0);
+    expect(await branches()).toEqual([]);
+  });
+
+  it('a branch push whose box answers 126 reports box_unavailable, not a missing branch', async () => {
+    const unreachable: GitExec = async (args, opts) =>
+      opts.where === 'worktree' ? { code: 126, stdout: '', stderr: 'held' } : realExec(args, opts);
+    const { tool } = toolOf({ exec: unreachable });
+    const r = await exec(tool, { remote: bare, branch: 'feat/login' });
+    expect(r).toMatchObject({ ok: false });
+    expect((r as { error: string }).error).toContain('box_unavailable');
+  });
+
+  it('refuses a sha missing from staging (sha_not_staged) and a malformed sha', async () => {
+    await run('git', ['init', '--bare', '-q', join(dir, 'staging.git')]);
+    const { tool, rows } = boxless();
+    const missing = await exec(tool, { remote: bare, branch: 'feat/login', sha });
+    expect(missing).toMatchObject({ ok: false });
+    expect((missing as { error: string }).error).toContain('sha_not_staged');
+    const bad = await exec(tool, { remote: bare, branch: 'feat/login', sha: '--upload-pack=x' });
+    expect(bad).toMatchObject({ ok: false });
+    expect(rows.size).toBe(0);
+    expect(await branches()).toEqual([]);
+  });
+});

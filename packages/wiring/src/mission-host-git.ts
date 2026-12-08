@@ -128,6 +128,16 @@ function remoteAllowed(a: readonly string[], missionDir: string): boolean {
   }
 }
 
+/** `<goal>` of `refs/checked/<goal>` when it is a plain goal-id word, else null. */
+const checkedName = (ref: string | undefined): string | null => {
+  const name = ref?.startsWith('refs/checked/') ? ref.slice('refs/checked/'.length) : undefined;
+  return name !== undefined &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) &&
+    !name.includes('..')
+    ? name
+    : null;
+};
+
 /** The subcommands that run on the staging repo: init, a bundle fetch with fsck, a tip read, the create-only push. */
 function stagingAllowed(a: readonly string[], missionDir: string, remote: string | null): boolean {
   if (a[0] === 'init') return a.length === 2 && a[1] === '--bare';
@@ -148,6 +158,22 @@ function stagingAllowed(a: readonly string[], missionDir: string, remote: string
       a[1] === '--verify' &&
       rev !== undefined &&
       branchOf(rev, 'refs/incoming/') !== null
+    );
+  }
+  // The lander's check that a verified sha is in staging (`git_push` with `sha`): exactly this shape.
+  if (a[0] === 'cat-file') {
+    return a.length === 3 && a[1] === '-e' && /^[0-9a-f]{40,64}\^\{commit\}$/.test(a[2] ?? '');
+  }
+  // The seed pins an earlier goal's checked commit, then bundles that one ref for the next goal's box.
+  if (a[0] === 'update-ref') {
+    return a.length === 3 && checkedName(a[1]) !== null && isSha(a[2]);
+  }
+  if (a[0] === 'bundle') {
+    return (
+      a.length === 4 &&
+      a[1] === 'create' &&
+      underMissionDir(a[2], missionDir) &&
+      checkedName(a[3]) !== null
     );
   }
   if (a[0] === 'push') {

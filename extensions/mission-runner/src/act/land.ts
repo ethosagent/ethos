@@ -16,18 +16,17 @@ export interface LandPort {
    * Absent, the lander cannot tell and never says `yolo_off`.
    */
   yoloOf?(missionId: string): Promise<boolean>;
-  /** The local branch of the goal's box that points at `sha`, or undefined when there is none. */
-  branchOf(missionId: string, goalId: string, sha: string): Promise<string | undefined>;
   /**
    * Runs `git_push` or `git_merge` for the goal's session through the grant gate and the tool
    * itself. A refusal or a failure is `{ ok: false, code }`; nothing here retries. For `ci_not_green`
-   * `detail` is what CI said (`red`, `pending`, `none`); absent counts as waiting.
+   * `detail` is what CI said (`red`, `pending`, `none`); absent counts as waiting. `sha` is the goal's
+   * checked commit: both tools act on exactly it, from host staging, so no box is asked.
    */
   call(
     missionId: string,
     goalId: string,
     tool: 'git_push' | 'git_merge',
-    args: { remote: string; branch: string },
+    args: { remote: string; branch: string; sha: string },
   ): Promise<{ ok: true } | { ok: false; code: string; detail?: string }>;
 }
 
@@ -55,8 +54,10 @@ export interface MissionLanderDeps {
 
 /**
  * Lands verified work (owner decision 4, level 2+): for the first `done` plan item, in rank order,
- * whose goal is `verified` at a commit that is not yet on the default branch, push the coder's
- * branch (`git_push`) and fast-forward the default branch to it (`git_merge`). The lander decides
+ * whose goal is `verified` at a commit that is not yet on the default branch, push that commit as
+ * `mission/<goalId>` from host staging (`git_push` with `sha`: no box is asked, so a goal whose box is
+ * gone still lands; enforcer: extensions/tools-missions/src/git.ts `createGitPushTool`, pinned by
+ * mission-land.test.ts "needing no box") and fast-forward the default branch to it (`git_merge`). The lander decides
  * nothing about WHETHER a commit may merge: `git_merge` refuses unless the mission is level 2+, the
  * goal is verified at exactly that commit and CI is green (`merge.ts`), and the grant gate runs
  * first on both calls. One goal per tick, so a later item never merges ahead of an earlier one.
@@ -119,12 +120,9 @@ export class MissionLander {
         return false;
       }
       if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
-      const branch = await port.branchOf(mission.id, goalId, goal.verifiedSha);
-      if (branch === undefined) {
-        this.#block(mission.id, item, goalId, 'no_branch', out);
-        return false;
-      }
-      const args = { remote, branch };
+      // The goal's branch is `mission/<goalId>` (the seed's `onGoalBranch`); the commit is the checked
+      // one. Neither is read from the box, so a goal whose box is gone still lands.
+      const args = { remote, branch: `mission/${goalId}`, sha: goal.verifiedSha };
       const pushed = await port.call(mission.id, goalId, 'git_push', args);
       if (!pushed.ok) {
         if (!IN_PROGRESS.has(pushed.code)) {

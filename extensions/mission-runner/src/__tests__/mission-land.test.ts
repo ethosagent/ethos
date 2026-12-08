@@ -24,7 +24,6 @@ function rig(
   o: {
     level?: number;
     landed?: string[];
-    branch?: string | undefined;
     remote?: string | undefined;
     calls?: Record<string, { ok: true } | { ok: false; code: string; detail?: string }>;
     goals?: Record<
@@ -40,7 +39,6 @@ function rig(
   const port: LandPort = {
     remoteOf: async () => ('remote' in o ? o.remote : '/srv/app.git'),
     onDefault: async (_m, _r, sha) => (o.landed ?? []).includes(sha),
-    branchOf: async () => ('branch' in o ? o.branch : 'goal/g1'),
     call: async (_m, goalId, tool, args) => {
       log.push(`${tool}:${goalId}:${JSON.stringify(args)}`);
       return o.calls?.[tool] ?? { ok: true };
@@ -79,13 +77,13 @@ function rig(
 const done = (id: string, goalId: string, rank = 1): Item => ({ id, state: 'done', goalId, rank });
 
 describe('MissionLander.landVerified', () => {
-  it('pushes the branch, then merges it, in that order', async () => {
+  // A checked commit lands without its box: the lander names mission/<goalId> and goal.verifiedSha, and
+  // asks no box for a branch (the port has no `branchOf`; the tools read host staging).
+  it('pushes the verified sha as mission/<goalId>, then merges it, in that order, needing no box', async () => {
     const r = rig([done('p1', 'g1')]);
     await r.land();
-    expect(r.log).toEqual([
-      'git_push:g1:{"remote":"/srv/app.git","branch":"goal/g1"}',
-      'git_merge:g1:{"remote":"/srv/app.git","branch":"goal/g1"}',
-    ]);
+    const args = `{"remote":"/srv/app.git","branch":"mission/g1","sha":"${SHA_A}"}`;
+    expect(r.log).toEqual([`git_push:g1:${args}`, `git_merge:g1:${args}`]);
   });
 
   it('does nothing below level 2', async () => {
@@ -256,14 +254,19 @@ describe('MissionLander.landVerified', () => {
     },
   );
 
-  it('no granted remote or no branch for the commit is a block event, not a call', async () => {
+  it('no granted remote is a block event, not a call', async () => {
     const noRemote = rig([done('p1', 'g1')], { remote: undefined });
     await noRemote.land();
     expect(noRemote.log).toEqual([]);
     expect(noRemote.events).toHaveLength(1);
-    const noBranch = rig([done('p1', 'g1')], { branch: undefined });
-    await noBranch.land();
-    expect(noBranch.log).toEqual([]);
-    expect(noBranch.events).toHaveLength(1);
+  });
+
+  it('a push refused because the box is unavailable is reported as box_unavailable, never no_branch', async () => {
+    const r = rig([done('p1', 'g1')], {
+      calls: { git_push: { ok: false, code: 'box_unavailable' } },
+    });
+    await r.land();
+    expect(r.events[0]?.payload).toMatchObject({ reason_code: 'box_unavailable' });
+    expect(JSON.stringify(r.events)).not.toContain('no_branch');
   });
 });

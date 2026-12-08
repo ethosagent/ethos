@@ -6,7 +6,7 @@ import type { BeforeToolCallPayload, ToolContext, ToolResult } from '@ethosagent
 import { describe, expect, it } from 'vitest';
 import { createLandCaller, LAND_SESSION } from '../mission-land-caller';
 
-const ARGS = { remote: '/srv/app.git', branch: 'goal/g1' };
+const ARGS = { remote: '/srv/app.git', branch: 'mission/g1', sha: 'a'.repeat(40) };
 
 function rig(o: { gateError?: string; result?: ToolResult; noTool?: boolean } = {}) {
   const gated: BeforeToolCallPayload[] = [];

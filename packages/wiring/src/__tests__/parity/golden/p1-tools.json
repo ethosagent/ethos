@@ -519,6 +519,10 @@
           "remote": {
             "description": "Absolute path of the granted local bare repo, e.g. /srv/repos/app.git",
             "type": "string"
+          },
+          "sha": {
+            "description": "Optional: the commit the branch must be at; any other head is refused",
+            "type": "string"
           }
         },
         "required": [
@@ -531,7 +535,7 @@
     },
     {
       "available": true,
-      "description": "Push a branch of the workspace repository to the mission's granted local bare repository. Only that remote is allowed; a URL or any other path is refused. The branch must not exist on the remote yet, and `main`/`master` are not pushable. The push is recorded and can be undone (the branch is deleted).",
+      "description": "Push a branch of the workspace repository to the mission's granted local bare repository. Only that remote is allowed; a URL or any other path is refused. The branch must not exist on the remote yet, and `main`/`master` are not pushable. The push is recorded and can be undone (the branch is deleted). With `sha` (a commit a goal of this mission verified, already in the mission staging repo) the push needs no box.",
       "maxResultChars": 2000,
       "name": "git_push",
       "schema": {
@@ -542,6 +546,10 @@
           },
           "remote": {
             "description": "Absolute path of the granted local bare repo, e.g. /srv/repos/app.git",
+            "type": "string"
+          },
+          "sha": {
+            "description": "Optional: a verified commit already in the mission staging repo; pushed from there, not from the box",
             "type": "string"
           }
         },

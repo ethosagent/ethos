@@ -222,14 +222,14 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     expect(holds.some((id) => id.startsWith('goalhold:'))).toBe(true);
 
     // The goal runs outside the tick: verified at the commit the coder made.
-    const { sha } = await runTheGoal(w);
+    const { sha, goal } = await runTheGoal(w);
     expect(store.listBacklog('m1')[0]?.state).toBe('done');
 
     // Tick 2: the tick itself pushes the branch, merges it through git_merge, and achieves v0.
     expect(git(g.bare, 'branch', '--list')).toBe('');
     const second = await r.rt.tick();
     expect(second.result?.missions[0]?.outcome).toBe('acted');
-    expect(git(g.bare, 'rev-parse', 'refs/heads/feat/x')).toBe(sha);
+    expect(git(g.bare, 'rev-parse', `refs/heads/mission/${goal.id}`)).toBe(sha);
     expect(git(g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
     const classes = store
       .listActions('m1')

@@ -331,6 +331,8 @@ function missionTools(
       ledger: runtime.act.ledger,
       exec: act.binding.gitExec,
       bundleOf: act.binding.bundleOf,
+      stagingDirOf: act.binding.stagingDirOf,
+      verificationOf,
       resolveMission,
     }),
     createPrOpenTool({ ledger: runtime.act.ledger, tokens: UNBOUND_GITHUB_TOKENS, resolveMission }),

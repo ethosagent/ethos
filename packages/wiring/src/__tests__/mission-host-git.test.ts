@@ -103,6 +103,17 @@ describe('createHostGitExec', () => {
         '+refs/heads/feat/x:refs/incoming/feat/x',
       ],
       ['--git-dir', STAGING, 'rev-parse', '--verify', 'refs/incoming/feat/x^{commit}'],
+      // The lander's staged-sha check, and the seed's pin + bundle of an earlier goal's checked commit.
+      ['--git-dir', STAGING, 'cat-file', '-e', `${SHA}^{commit}`],
+      ['--git-dir', STAGING, 'update-ref', 'refs/checked/g1', SHA],
+      [
+        '--git-dir',
+        STAGING,
+        'bundle',
+        'create',
+        '/state/missions/m1/base-g1.bundle',
+        'refs/checked/g1',
+      ],
       [
         '--git-dir',
         STAGING,
@@ -140,6 +151,13 @@ describe('createHostGitExec', () => {
       ['--git-dir', REMOTE, 'bundle', 'create', '/state/missions/m2/x.bundle', 'refs/heads/main'],
       ['--git-dir', REMOTE, 'fetch', '/tmp/x', 'refs/heads/a:refs/heads/a'],
       ['--git-dir', STAGING, 'init', '--bare', '/etc'],
+      ['--git-dir', STAGING, 'cat-file', '-p', SHA],
+      ['--git-dir', STAGING, 'cat-file', '-e', 'HEAD^{commit}'],
+      ['--git-dir', STAGING, 'update-ref', 'refs/heads/main', SHA],
+      ['--git-dir', STAGING, 'update-ref', 'refs/checked/g1', SHA, SHA],
+      ['--git-dir', STAGING, 'update-ref', 'refs/checked/../x', SHA],
+      ['--git-dir', STAGING, 'bundle', 'create', '/etc/x.bundle', 'refs/checked/g1'],
+      ['--git-dir', STAGING, 'bundle', 'create', '/state/missions/m1/x.bundle', 'refs/heads/main'],
       ['--git-dir', STAGING, 'push', '--force', REMOTE, `${SHA}:refs/heads/x`],
       [
         '--git-dir',

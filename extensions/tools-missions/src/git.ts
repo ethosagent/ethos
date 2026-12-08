@@ -6,6 +6,7 @@ import {
 } from '@ethosagent/types';
 import { normalizeGitRemotePath } from './git-remote';
 import { asRecord, inputInvalid, missionActor } from './shared';
+import { type VerificationOfPort, verifiedRefusal } from './verified-gate';
 
 /**
  * `git_push`: push one branch to the mission's granted LOCAL bare repo (plan Task 2.7, D-P2-6).
@@ -27,6 +28,11 @@ import { asRecord, inputInvalid, missionActor } from './shared';
  * - "The box never names the remote": the remote check and the push are `where: 'remote'` (host), the
  *   branch travels as a bundle (`bundleOf`). Pinned by "no in-box (worktree) argv names the remote
  *   path" and the real-repo e2e (wiring's mission-git-host-e2e.test.ts).
+ * - "A checked commit lands without its box": with `sha` the push reads the commit from the host
+ *   staging repo (`cat-file -e <sha>^{commit}`, allow-listed in `stagingAllowed`, packages/wiring/src/
+ *   mission-host-git.ts), skips the box rev-parse and `bundleOf`, and first passes the gate `git_merge`
+ *   uses (`verifiedRefusal`, verified-gate.ts: `not_verified`, `verified_sha_mismatch`); a sha not in
+ *   staging is `sha_not_staged`. Pinned by git-push.test.ts "git_push with a sha" and mission-land.test.ts.
  * - "Undo only deletes what this push made": a branch that already exists on the remote is refused
  *   (`branch_exists`), and the undo deletes the ref only while it still points at the pushed sha
  *   (`git update-ref -d <ref> <sha>` is a compare-and-delete). Pinned by "undo deletes the pushed
@@ -108,14 +114,18 @@ export type GitBundleOf = (a: {
   sha: string;
 }) => Promise<{ ok: true; stagingDir: string } | { ok: false; code: string }>;
 
-export interface GitPushDeps {
+export interface GitPushDeps extends Partial<VerificationOfPort> {
   ledger: GitLedgerPort;
   exec: GitExec;
   bundleOf: GitBundleOf;
   resolveMission(ctx: ToolContext): MissionCallRef | null | Promise<MissionCallRef | null>;
+  /** The mission's host staging repo; the `sha` path reads and pushes from it. Absent: a `sha` push is refused. */
+  stagingDirOf?: (missionId: string) => string;
 }
 
 const PROTECTED = new Set(['main', 'master', 'HEAD']);
+/** `inBox`'s exit for a box that could not be reached (mission-docker-host.ts: SandboxHolderError and kin). */
+const BOX_UNAVAILABLE_EXIT = 126;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** True when `name` is a plain branch name (no leading dash, no `..`, no odd characters) safe as an argv word. */
@@ -142,13 +152,16 @@ function branchProblem(name: unknown): string | null {
 
 const ref = (branch: string): string => `refs/heads/${branch}`;
 
-export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; branch?: unknown }> {
+export function createGitPushTool(
+  deps: GitPushDeps,
+): Tool<{ remote?: unknown; branch?: unknown; sha?: unknown }> {
   return {
     name: 'git_push',
     description:
       "Push a branch of the workspace repository to the mission's granted local bare repository. " +
       'Only that remote is allowed; a URL or any other path is refused. The branch must not exist on the remote yet, ' +
-      'and `main`/`master` are not pushable. The push is recorded and can be undone (the branch is deleted).',
+      'and `main`/`master` are not pushable. The push is recorded and can be undone (the branch is deleted). ' +
+      'With `sha` (a commit a goal of this mission verified, already in the mission staging repo) the push needs no box.',
     toolset: 'missions',
     maxResultChars: 2_000,
     capabilities: {},
@@ -161,6 +174,11 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
           description: 'Absolute path of the granted local bare repo, e.g. /srv/repos/app.git',
         },
         branch: { type: 'string', description: 'Local branch to push, e.g. feat/login' },
+        sha: {
+          type: 'string',
+          description:
+            'Optional: a verified commit already in the mission staging repo; pushed from there, not from the box',
+        },
       },
     },
     async execute(args, ctx) {
@@ -170,6 +188,10 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
       const problem = branchProblem(args.branch);
       if (problem !== null) return inputInvalid(problem, 'branch');
       const branch = args.branch as string;
+      const pinned = args.sha;
+      if (pinned !== undefined && (typeof pinned !== 'string' || !SHA.test(pinned))) {
+        return inputInvalid('invalid_sha: sha must be a full hex commit id', 'sha');
+      }
       const mission = await deps.resolveMission(ctx);
       if (mission === null) {
         return { ok: false, code: 'not_available', error: 'not a mission session' };
@@ -181,10 +203,43 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
         where: 'worktree',
         workspaceKey: deriveWorkspaceKey(ctx),
       } as const;
-      const head = await deps.exec(['rev-parse', '--verify', `${ref(branch)}^{commit}`], where);
-      const sha = head.stdout.trim();
-      if (head.code !== 0 || !SHA.test(sha)) {
-        return inputInvalid('local_branch_missing: no such local branch', 'branch');
+      let sha: string;
+      // With `sha`, the commit is read from the HOST staging repo: no box call, so a goal whose box is
+      // gone still lands. The same gate `git_merge` uses (`verifiedRefusal`) judges that sha first.
+      let staged: string | undefined;
+      if (pinned !== undefined) {
+        const unverified = await verifiedRefusal(deps, mission, pinned);
+        if (unverified !== null) return unverified;
+        staged = deps.stagingDirOf?.(mission.missionId);
+        const has =
+          staged === undefined
+            ? null
+            : await deps.exec(['--git-dir', staged, 'cat-file', '-e', `${pinned}^{commit}`], {
+                cwd: staged,
+                missionId: mission.missionId,
+                where: 'remote',
+              });
+        if (has === null || has.code !== 0) {
+          return inputInvalid(
+            'sha_not_staged: that commit is not in the mission staging repo',
+            'sha',
+          );
+        }
+        sha = pinned;
+      } else {
+        const head = await deps.exec(['rev-parse', '--verify', `${ref(branch)}^{commit}`], where);
+        sha = head.stdout.trim();
+        // 126 is the host's "the box could not be reached" (a held or gone box), not a missing branch.
+        if (head.code === BOX_UNAVAILABLE_EXIT) {
+          return {
+            ok: false,
+            code: 'execution_failed',
+            error: 'box_unavailable: the goal box could not be reached',
+          };
+        }
+        if (head.code !== 0 || !SHA.test(sha)) {
+          return inputInvalid('local_branch_missing: no such local branch', 'branch');
+        }
       }
       // The remote is read on the HOST (`where: 'remote'`); no argv sent to the box names its path.
       const onRemote = { cwd: remote, missionId: mission.missionId, where: 'remote' } as const;
@@ -240,12 +295,15 @@ export function createGitPushTool(deps: GitPushDeps): Tool<{ remote?: unknown; b
             // The branch moves box -> host as a bundle the host checks against the recorded sha, then
             // the host pushes it from its staging repo, create-only (an empty lease value: the ref
             // must not exist). The box never names the remote.
-            const bundle = await deps.bundleOf({
-              missionId: mission.missionId,
-              workspaceKey: where.workspaceKey,
-              branch,
-              sha,
-            });
+            const bundle =
+              staged !== undefined
+                ? ({ ok: true, stagingDir: staged } as const)
+                : await deps.bundleOf({
+                    missionId: mission.missionId,
+                    workspaceKey: where.workspaceKey,
+                    branch,
+                    sha,
+                  });
             if (!bundle.ok) {
               detail = bundle.code;
               return { state: 'failed', result: { code: bundle.code } };
