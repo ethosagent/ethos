@@ -31,6 +31,7 @@ import type {
   Logger,
   Mission,
   MissionActor,
+  MissionCharter,
   MissionStore,
   MissionWakeEnqueueResult,
   MissionWakeRequest,
@@ -108,7 +109,8 @@ export interface ComposeMissionsDeps {
    * not checked here.
    */
   codingAgents?: CodingAgentRegistry;
-  estimateUsd?: (item: BacklogItem) => number;
+  /** Test override of the per-goal estimate; absent reads the mission's charter (`goalCapUsd`). */
+  estimateUsd?: (item: BacklogItem, charter?: MissionCharter) => number;
   /**
    * `GoalRunner.startGoal`, late-bound by the loop host (`composeLoopMissions`): a mission goal is
    * started right after it is created. Absent (a surface with no goal runner: the CLI, the web

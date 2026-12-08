@@ -236,6 +236,29 @@ describe('report facts: refused calls and failed goals', () => {
     expect(missionReportIsEmpty(f as MissionReportFacts)).toBe(false);
   });
 
+  it('a goal stopped by its cost cap says so and names the fix, in plain words', () => {
+    const events = liveEvents().map((e) =>
+      JSON.parse(e.payloadJson).code === 'goal_ended'
+        ? ({
+            ...e,
+            payloadJson: JSON.stringify({
+              ...JSON.parse(e.payloadJson),
+              reason: 'budget_exceeded',
+              error: "Stopped at the goal's cost cap: spent $1.32 of $1.00.",
+            }),
+          } as MissionEvent)
+        : e,
+    );
+    const f = collectMissionFacts(storeOf(events, []) as never, 'm1', SINCE, UNTIL);
+    const line = (f?.observations ?? []).find((o) => o.includes(ITEM.title)) ?? '';
+    expect(line).toContain('hit its cost cap (spent $1.32 of $1.00)');
+    expect(line).toContain('raise `grant.spend.usd_per_goal` in the mission file (owner only)');
+    expect(line).not.toMatch(/Aborted|failed/);
+    expect(line.replace(/`[^`]*`/g, '')).not.toMatch(
+      /\b(usd_per_goal|budget_exceeded|goal_ended)\b/,
+    );
+  });
+
   it('an item whose goal ended failed in the window is never running now', () => {
     // The backlog read still says in_goal (state at read time), the window says it ended.
     const f = collectMissionFacts(storeOf(liveEvents(), [ITEM]) as never, 'm1', SINCE, UNTIL);

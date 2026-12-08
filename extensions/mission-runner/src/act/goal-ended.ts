@@ -4,6 +4,13 @@ import type { MissionStateMachine } from '../state-machine';
 import type { MissionBudget } from './budget';
 import { findGoalHold } from './goal-hold';
 
+/**
+ * The start of the `errorText` a goal runner writes when the goal's cost cap stopped it (goal-runner
+ * `COST_CAP_PREFIX`; mission-runner never imports goal-runner, so `mission-cost-cap.test.ts` in
+ * wiring pins that the two match).
+ */
+export const COST_CAP_TEXT_PREFIX = "Stopped at the goal's cost cap";
+
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
 export type MissionGoalEndStatus = 'completed' | 'exhausted' | 'failed' | 'cancelled';
 
@@ -39,7 +46,7 @@ const OUTCOME: Record<
 export function createOnGoalEnded(
   deps: GoalEndedDeps,
 ): (
-  goal: Pick<Goal, 'id' | 'origin' | 'costUsd'>,
+  goal: Pick<Goal, 'id' | 'origin' | 'costUsd'> & { errorText?: string | null },
   status: MissionGoalEndStatus,
   verificationLevel: VerificationLevel | null,
 ) => void {
@@ -47,9 +54,15 @@ export function createOnGoalEnded(
     if (!goal.origin.startsWith('mission:')) return;
     const item = deps.store.findBacklogByGoalId(goal.id);
     if (item === null || goal.origin !== `mission:${item.missionId}`) return;
+    // A goal the cost cap stopped carries its reason and text on `goal_ended`, which the report tells.
+    const capped =
+      status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)
+        ? { reason: 'budget_exceeded', error: goal.errorText }
+        : {};
     deps.machine.settleBacklogForGoal(goal.id, OUTCOME[status], {
       status,
       verificationLevel,
+      extra: capped,
     });
     const hold = findGoalHold(deps.store, item.missionId, item.id);
     if (hold !== null) {

@@ -273,6 +273,16 @@ function failedGoals(
     if (p.code !== 'goal_ended' || (p.status !== 'failed' && p.item_state !== 'failed')) continue;
     const title = titles.get(text(p.item_id) ?? '');
     const detail = text(p.error) ?? text(p.reason);
+    if (p.reason === 'budget_exceeded') {
+      // The cost cap stopped it: say so and name the fix (the missions rule: every stall has one).
+      const spent = /spent \$\d+(?:\.\d+)? of \$\d+(?:\.\d+)?/.exec(detail ?? '')?.[0];
+      out.push(
+        `${title === undefined ? 'A goal' : `The goal "${clip(title)}"`} hit its cost cap${
+          spent === undefined ? '' : ` (${spent})`
+        }. To allow more per goal, raise \`grant.spend.usd_per_goal\` in the mission file (owner only).`,
+      );
+      continue;
+    }
     out.push(
       `${title === undefined ? 'A goal' : `The goal "${clip(title)}"`} failed${
         detail === undefined ? '' : ` (${clip(detail)})`

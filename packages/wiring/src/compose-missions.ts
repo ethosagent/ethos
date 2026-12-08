@@ -4,6 +4,7 @@ import {
   createMissionPosture,
   createMissionStateMachine,
   createMissionStoreView,
+  goalEstimateUsd,
   isOwnerActor,
   MissionAudit,
   type MissionBriefAdoptPort,
@@ -55,7 +56,7 @@ import { decideInitiative } from './initiative-decide';
 import { EMPTY_VIEW, readView } from './mission-read-view';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
-/** Default cost estimate for one backlog item until the cost model lands (Task 4.x). */
+/** What a wake turn's hold reserves (a think turn, not a goal; goals use `goalEstimateUsd`, the charter's cap). */
 const DEFAULT_ESTIMATE_USD = 1;
 
 export type {
@@ -333,7 +334,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
         briefs,
         goals,
-        estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
+        estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
         onStale: scheduleRevalidate,
         tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
         gitExec: deps.gitExec,
@@ -393,7 +394,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         },
         ...(deps.now ? { now: deps.now } : {}),
         ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
-        estimateUsd: deps.estimateUsd ?? (() => DEFAULT_ESTIMATE_USD),
+        estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
         onError: (missionId, err) =>
           log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
       });

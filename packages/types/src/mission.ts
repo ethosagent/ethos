@@ -170,7 +170,13 @@ export interface MissionGrant {
   git?: { remote: string; create?: boolean };
   deploy?: Array<{ vercel: { projects: string[] } } | { local: { compose: string; port: number } }>;
   services?: string[];
-  spend?: { usd_per_day: number; usd_total?: number; one_off_max_usd?: number };
+  spend?: {
+    usd_per_day: number;
+    usd_total?: number;
+    one_off_max_usd?: number;
+    /** The cap one goal runs under; absent means $3 clamped to `usd_per_day` (mission-runner `goalCapUsd`). */
+    usd_per_goal?: number;
+  };
   hardline_allowed?: Array<{ class: MissionActionClass; max_usd: number }>;
   network?: { allow: string[] };
 }

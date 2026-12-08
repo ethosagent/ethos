@@ -539,7 +539,7 @@ export class MissionStateMachine {
   settleBacklogForGoal(
     goalId: string,
     to: Extract<BacklogItem['state'], 'done' | 'failed' | 'parked'>,
-    detail: { status: string; verificationLevel: string | null },
+    detail: { status: string; verificationLevel: string | null; extra?: Record<string, unknown> },
   ): BacklogItem | null {
     const { store, audit } = this.#deps;
     return store.atomic(() => {
@@ -559,6 +559,7 @@ export class MissionStateMachine {
           status: detail.status,
           verification_level: detail.verificationLevel,
           item_state: to,
+          ...detail.extra,
         },
       });
       return store.setBacklogState(item.id, to);

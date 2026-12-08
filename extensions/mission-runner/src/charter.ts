@@ -16,7 +16,8 @@ import { isIanaZone, localDay, parseMissionOwnerChannel } from './tell/reporter'
  * check counts it as 0, `checkCharterAgainstConstitution`), so dropping the block narrows and adding
  * one widens. WITHIN a present block, `usd_per_day` is the cap and an absent `usd_total` or
  * `one_off_max_usd` means no extra cap beyond `usd_per_day`: adding one narrows, removing one or
- * raising any widens (`widerSpend`; `charter-review-fixes.test.ts`). A missing `grant.network` may
+ * raising any widens (`widerSpend`; `charter-review-fixes.test.ts`). `usd_per_goal` (optional, at most
+ * `usd_per_day`) widens when its effective value (`goalCapUsd`, absent = $3) rises (`charter-goal-cap.test.ts`). A missing `grant.network` may
  * reach nothing outside the sandbox. No missing key is ever read as "skip the check".
  */
 
@@ -86,6 +87,7 @@ const Grant = z
         usd_per_day: usd,
         usd_total: usd.optional(),
         one_off_max_usd: usd.optional(),
+        usd_per_goal: z.number().finite().positive().optional(),
       })
       .strict()
       .optional(),
@@ -225,6 +227,14 @@ export const MissionCharterSchema = z
         code: 'custom',
         path: ['grant', 'hardline_allowed'],
         message: 'hardline_class_duplicate',
+      });
+    }
+    const spend = c.grant.spend;
+    if (spend?.usd_per_goal !== undefined && spend.usd_per_goal > spend.usd_per_day) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['grant', 'spend', 'usd_per_goal'],
+        message: 'goal_cap_above_day',
       });
     }
     const allow = c.grant.network?.allow ?? [];
@@ -436,6 +446,30 @@ function widerHardline(before: Widenable['grant'], after: Widenable['grant']): b
   return (after.hardline_allowed ?? []).some((h) => h.max_usd > (caps.get(h.class) ?? 0));
 }
 
+/** What one goal may spend when `grant.spend.usd_per_goal` is absent. */
+export const DEFAULT_GOAL_USD = 3;
+
+/**
+ * The cap one goal runs under (its `maxCostUsd`): `usd_per_goal`, else `DEFAULT_GOAL_USD` clamped
+ * to `usd_per_day` and `one_off_max_usd`. No spend block keeps the default, so the budget check
+ * still refuses the goal (a cap of 0 would pass it). Pinned by `charter-goal-cap.test.ts`.
+ */
+export function goalCapUsd(grant: { spend?: MissionGrantSpend | undefined } | undefined): number {
+  const s = grant?.spend;
+  if (s === undefined) return DEFAULT_GOAL_USD;
+  if (s.usd_per_goal !== undefined) return s.usd_per_goal;
+  return Math.min(DEFAULT_GOAL_USD, s.usd_per_day, s.one_off_max_usd ?? Number.POSITIVE_INFINITY);
+}
+
+/**
+ * `estimateUsd` for a mission goal: its cap from the mission's charter. It becomes the goal's
+ * `maxCostUsd` and its budget hold (`ActBridge`); wiring binds it in `composeMissions`.
+ */
+export const goalEstimateUsd = (_item: unknown, charter?: MissionCharter): number =>
+  goalCapUsd(charter?.grant);
+
+type MissionGrantSpend = NonNullable<MissionCharter['grant']['spend']>;
+
 /**
  * See the header: an absent `spend` block grants nothing (dropping it narrows, adding one widens);
  * inside a block, removing `usd_total` or `one_off_max_usd` or raising any of the three widens, and
@@ -445,6 +479,8 @@ function widerSpend(before: Widenable['grant']['spend'], after: Widenable['grant
   if (after === undefined) return false;
   if (before === undefined) return true;
   if (after.usd_per_day > before.usd_per_day) return true;
+  // The per-goal cap as it applies (absent = the default), so adding one above the default widens.
+  if (goalCapUsd({ spend: after }) > goalCapUsd({ spend: before })) return true;
   for (const k of ['usd_total', 'one_off_max_usd'] as const) {
     const b = before[k];
     const a = after[k];
@@ -507,8 +543,14 @@ export interface CharterDiff {
 function plainGrant(key: string, value: unknown): string {
   if (value === undefined) return 'none';
   if (key === 'spend' && typeof value === 'object' && value !== null) {
-    const s = value as { usd_per_day?: number; usd_total?: number; one_off_max_usd?: number };
+    const s = value as {
+      usd_per_day?: number;
+      usd_total?: number;
+      one_off_max_usd?: number;
+      usd_per_goal?: number;
+    };
     const parts = [`$${s.usd_per_day ?? 0} a day`];
+    if (s.usd_per_goal !== undefined) parts.push(`$${s.usd_per_goal} per goal`);
     if (s.usd_total !== undefined) parts.push(`$${s.usd_total} in total`);
     if (s.one_off_max_usd !== undefined) parts.push(`$${s.one_off_max_usd} at once`);
     return parts.join(', ');

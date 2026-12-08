@@ -213,8 +213,8 @@ register_anchors:
 
   G-MSN-LEVEL:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 55, contains: "export const LEVEL_ACTION_CLASSES" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 347, contains: "export const MAX_AVAILABLE_LEVEL" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 356, contains: "export function checkCharterAgainstConstitution" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 357, contains: "export const MAX_AVAILABLE_LEVEL" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 366, contains: "export function checkCharterAgainstConstitution" }
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
 
   G-MSN-ACTIVE:
@@ -233,7 +233,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 184, contains: "#allow(d: AutoDecision)" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 366, contains: "'yolo_not_allowed'" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 376, contains: "'yolo_not_allowed'" }
 
   G-MSN-APPROVE:
     - { path: extensions/mission-runner/src/tell/questions.ts, line: 645, contains: "takeApproval(missionId: string" }
@@ -344,7 +344,7 @@ register_anchors:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 252, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
   G-MSN-WSNET:
-    - { path: extensions/mission-runner/src/charter.ts, line: 612, contains: "export function changedOwnerOnlyFields" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 654, contains: "export function changedOwnerOnlyFields" }
     - { path: extensions/execution-sandbox/src/egress.ts, line: 227, contains: "export function ownerOpenEgress" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 123, contains: "export function networkFor" }
     - { path: packages/wiring/src/mission-workspace-network.ts, line: 36, contains: "export function networkRestrictionOf" }

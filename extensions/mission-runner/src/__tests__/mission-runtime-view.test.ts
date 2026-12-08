@@ -155,6 +155,29 @@ describe('resolveMissionRuntime', () => {
     expect(none.line).not.toContain('Code:');
   });
 
+  it('a spend grant shows what one goal may spend, and whether the charter set it', async () => {
+    const dflt = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: { ...charter(), grant: { spend: { usd_per_day: 10 } } },
+    });
+    expect(dflt.goalCap).toEqual({ usd: 3, source: 'default' });
+    expect(dflt.line).toContain(' · Goal cap: $3 (default; set `grant.spend.usd_per_goal`)');
+    const set = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: { ...charter(), grant: { spend: { usd_per_day: 10, usd_per_goal: 5 } } },
+    });
+    expect(set.goalCap).toEqual({ usd: 5, source: 'charter' });
+    expect(set.line).toContain(' · Goal cap: $5');
+    expect(set.line).not.toContain('default');
+    expect(renderRunsOnLine(set)).toBe(set.line);
+    const none = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: charter(),
+    });
+    expect(none.goalCap).toBeNull();
+    expect(none.line).not.toContain('Goal cap');
+  });
+
   it('a workspace folder says the code is live in it, and wins over the git remote line', async () => {
     const withFolder = await resolveMissionRuntime(ports(), {
       personalityId: 'engineer',

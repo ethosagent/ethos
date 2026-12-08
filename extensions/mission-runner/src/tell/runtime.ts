@@ -1,6 +1,6 @@
 import type { MissionCharter } from '@ethosagent/types';
 import { BUILTIN_CODING_AGENT } from '../act/posture';
-import { workspaceNetworkOf } from '../charter';
+import { goalCapUsd, workspaceNetworkOf } from '../charter';
 import { NETWORK_RESTRICTION_TEXT, type NetworkRestriction } from '../preflight';
 
 /**
@@ -61,6 +61,8 @@ export interface MissionRuntimeView {
     /** Set when the charter's `open` is closed by the egress ceiling or the personality policy (explicit restrictions win). */
     restrictedBy?: NetworkRestriction;
   } | null;
+  /** What one goal may spend (`goalCapUsd`) and whether the charter set it; null (or absent) with no spend grant. */
+  goalCap?: { usd: number; source: 'charter' | 'default' } | null;
   /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <folder> (live)" with a workspace folder, else " · Code: <remote> (clone it to see the code)" with a git grant */
   line: string;
 }
@@ -85,6 +87,11 @@ export function renderRunsOnLine(
       : view.codeAt === null
         ? []
         : [`Code: ${view.codeAt} (clone it to see the code)`]),
+    ...(view.goalCap === null || view.goalCap === undefined
+      ? []
+      : [
+          `Goal cap: $${view.goalCap.usd}${view.goalCap.source === 'default' ? ' (default; set `grant.spend.usd_per_goal`)' : ''}`,
+        ]),
     ...(view.network === null || view.network === undefined
       ? []
       : [
@@ -162,6 +169,14 @@ export async function resolveMissionRuntime(
           ...(restrictedBy !== undefined ? { restrictedBy } : {}),
         }
       : null;
-  const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder, network };
+  const spend = input.charter?.grant?.spend;
+  const goalCap: MissionRuntimeView['goalCap'] =
+    spend === undefined
+      ? null
+      : {
+          usd: goalCapUsd(input.charter?.grant),
+          source: spend.usd_per_goal === undefined ? 'default' : 'charter',
+        };
+  const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder, network, goalCap };
   return { ...parts, line: renderRunsOnLine(parts, input.personalityId) };
 }

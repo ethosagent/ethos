@@ -89,8 +89,8 @@ export interface MissionBriefAdoptPort extends MissionBriefPort {
 export interface ShadowBridgeDeps {
   store: Pick<MissionStore, 'listBacklog' | 'hasEvent' | 'getEvent'>;
   audit: Pick<MissionAudit, 'append'>;
-  /** Estimated USD to build one item; wiring supplies it. */
-  estimateUsd: (item: BacklogItem) => number;
+  /** Estimated USD to build one item; wiring supplies it, from the mission's charter when it is given. */
+  estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
 }
 
 /**
@@ -140,7 +140,7 @@ export class ShadowBridge {
             shadow: true,
             item_id: item.id,
             title: item.title,
-            estimated_usd: this.#deps.estimateUsd(item),
+            estimated_usd: this.#deps.estimateUsd(item, charter),
           },
         }).id;
       }
@@ -187,7 +187,8 @@ export interface ActBridgeDeps {
   constitution: () => Promise<Constitution>;
   /** The mission's caps now (the same function `MissionBudget` takes). */
   caps: (missionId: string) => Promise<MissionBudgetCaps>;
-  estimateUsd: (item: BacklogItem) => number;
+  /** USD held for one item, and the goal's `maxCostUsd`; the charter lets wiring read `grant.spend.usd_per_goal`. */
+  estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
   codingAgents: CodingAgentRegistry;
   /** The OWNER's goal user id for this mission (never the mission's own id). */
   ownerUserId: (mission: Mission, charter: MissionCharter) => string;
@@ -388,7 +389,7 @@ export class ActBridge {
     const { store } = this.#deps;
     const grant = inGrant(mission, charter, option);
     if (!grant.ok) return grant;
-    const budget = await fitsBudget(mission, this.#deps.estimateUsd(draft), {
+    const budget = await fitsBudget(mission, this.#deps.estimateUsd(draft, charter), {
       store,
       caps: this.#deps.caps,
       nowMs: (this.#deps.now ?? Date.now)(),
@@ -487,7 +488,7 @@ export class ActBridge {
       }
       // The estimate is held BEFORE the goal exists (a claim retried after a crash reuses its hold);
       // a refused hold means no goal: the item goes back to `adopted` for a later tick.
-      const maxCostUsd = this.#deps.estimateUsd(item);
+      const maxCostUsd = this.#deps.estimateUsd(item, charter);
       let holdId = findGoalHold(store, mission.id, item.id)?.id;
       if (holdId === undefined) {
         const held = await budget.reserve({

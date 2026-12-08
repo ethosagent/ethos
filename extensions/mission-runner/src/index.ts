@@ -89,6 +89,7 @@ export {
   type MissionGoalApproverDeps,
 } from './act/goal-approval';
 export {
+  COST_CAP_TEXT_PREFIX,
   createOnGoalEnded,
   type GoalEndedDeps,
   type MissionGoalEndStatus,
@@ -211,9 +212,12 @@ export {
   canonicalJson,
   changedOwnerOnlyFields,
   checkCharterAgainstConstitution,
+  DEFAULT_GOAL_USD,
   describeCharterDiff,
   describeWidening,
   EMPTY_BASELINE,
+  goalCapUsd,
+  goalEstimateUsd,
   IRREVERSIBLE_CLASSES,
   MAX_AVAILABLE_LEVEL,
   MissionCharterSchema,

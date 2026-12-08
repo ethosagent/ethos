@@ -140,3 +140,19 @@ describe('the goal end settles its hold', () => {
     ).not.toThrow();
   });
 });
+
+describe('the goal cap comes from the mission charter', () => {
+  it('estimateUsd is asked with the charter, and its answer is the goal maxCostUsd and the hold', async () => {
+    const seen: unknown[] = [];
+    const { h, goals } = hostWith(1, {
+      estimateUsd: (_item, charter) => {
+        seen.push(charter?.grant.spend?.usd_per_day);
+        return 4;
+      },
+    });
+    await run(h);
+    expect(seen).toContain(10);
+    expect(goals.calls[0]?.maxCostUsd).toBe(4);
+    expect(holds(h)).toMatchObject([{ state: 'held', reservedUsd: 4 }]);
+  });
+});

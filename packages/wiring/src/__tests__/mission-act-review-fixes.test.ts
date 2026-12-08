@@ -74,7 +74,8 @@ describe('F2: a mission goal is budgeted in production wiring', () => {
     const r = rig();
     await tickedGoal(r);
     const view = r.rawStore();
-    expect(view.spentToday(day(), 'm1').heldUsd).toBe(1);
+    // The rig's charter grants $10 a day and no `usd_per_goal`, so the hold is the $3 default.
+    expect(view.spentToday(day(), 'm1').heldUsd).toBe(3);
   });
 
   it('with no constitution maxUsdPerDay nothing is adopted into a goal (no_global_ceiling)', async () => {

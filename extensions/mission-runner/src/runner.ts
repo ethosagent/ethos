@@ -60,7 +60,7 @@ export interface MissionRunnerDeps {
   /** Read once per tick, so the kill switch takes effect at the next tick. */
   constitution: () => Promise<Constitution>;
   goals: MissionGoalPort;
-  estimateUsd: (item: BacklogItem) => number;
+  estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
   /**
    * Tell: plans a mission's report during its tick (under the caller's lock) and runs it in
    * `flushReports`. Absent means no reports. `load` on `charters` lets a paused, stopped or ended

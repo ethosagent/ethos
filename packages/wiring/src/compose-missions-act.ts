@@ -92,7 +92,7 @@ export interface ActPartsDeps {
   codingAgents?: CodingAgentRegistry;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
-  estimateUsd: (item: BacklogItem) => number;
+  estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
   onStale: (missionId: string, code: string) => void;
   tokens: GitHubTokenPort;
   gitExec: GitExec | undefined;

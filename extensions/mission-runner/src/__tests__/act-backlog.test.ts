@@ -1,7 +1,7 @@
 // Plan missions Task 2.5a: the machine's backlog writers and the mission side of onGoalEnded.
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { createOnGoalEnded } from '../act/goal-ended';
+import { COST_CAP_TEXT_PREFIX, createOnGoalEnded } from '../act/goal-ended';
 import { briefPort, goalPort, hostSetup, tmpFile } from './bridge-fixtures';
 
 const stores: Array<{ close(): void }> = [];
@@ -109,6 +109,29 @@ describe('createOnGoalEnded settles the backlog item', () => {
     const events = h.store.listEvents('m1').length;
     ended({ id: 'g1', origin: 'mission:m1', costUsd: null }, status, 'verified');
     expect(h.store.listEvents('m1')).toHaveLength(events);
+  });
+
+  it('a goal that failed on its cost cap records the reason and the text on goal_ended', () => {
+    const { h, ended } = linked();
+    const errorText = `${COST_CAP_TEXT_PREFIX}: spent $1.32 of $1.00.`;
+    ended({ id: 'g1', origin: 'mission:m1', costUsd: 1.32, errorText }, 'failed', null);
+    const p = h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'goal')
+      .map((e) => JSON.parse(e.payloadJson))
+      .find((x) => x.code === 'goal_ended');
+    expect(p).toMatchObject({ status: 'failed', reason: 'budget_exceeded', error: errorText });
+  });
+
+  it('any other failure adds no reason', () => {
+    const { h, ended } = linked();
+    ended({ id: 'g1', origin: 'mission:m1', costUsd: 1, errorText: 'Aborted' }, 'failed', null);
+    const p = h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'goal')
+      .map((e) => JSON.parse(e.payloadJson))
+      .find((x) => x.code === 'goal_ended');
+    expect(p.reason).toBeUndefined();
   });
 
   it('ignores a goal that is not the mission item origin or has no item', () => {
