@@ -20,6 +20,7 @@ import {
   type MissionGoalRunner,
   type MissionPosturePorts,
   type MissionStateMachine,
+  type RedoPorts,
   resolveMissionCodingAgent,
   type UndoPorts,
   workspaceNetworkOf,
@@ -27,7 +28,9 @@ import {
 import {
   createDeployUndoPort,
   createGitMergeProbe,
+  createGitMergeRedoPort,
   createGitMergeUndoPort,
+  createGitPushRedoPort,
   createGitPushUndoPort,
   createPrMergeProbe,
   createPrMergeUndoPort,
@@ -182,11 +185,25 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     // `missions.maxUsdPerDay` (`compose-missions-many.test.ts`, "the budget market is wired ...").
     market: { progress: createMarketProgress(d.view, () => (d.now?.() ?? new Date()).getTime()) },
   });
+  // The owner's redo of an undone push or merge (`MissionActionLedger.redo`, owner-only): only while
+  // the goal's verifiedSha is still the recorded sha, read from the goal store here.
+  const verifiedShaOf = (goalId: string) => d.goalWorkOf?.(goalId)?.verifiedSha ?? null;
+  const redoPorts: RedoPorts = d.gitExec
+    ? {
+        git_push: createGitPushRedoPort({
+          exec: d.gitExec,
+          verifiedShaOf,
+          ...(d.ports?.stagingDirOf ? { stagingDirOf: d.ports.stagingDirOf } : {}),
+        }),
+        git_merge: createGitMergeRedoPort({ exec: d.gitExec, verifiedShaOf }),
+      }
+    : {};
   const ledger = new MissionActionLedger({
     store: d.store,
     audit: d.audit,
     budget,
     undoPorts,
+    redoPorts,
     probes: {
       repo_create: createRepoCreateProbe(gh),
       pr_merge: createPrMergeProbe(gh),

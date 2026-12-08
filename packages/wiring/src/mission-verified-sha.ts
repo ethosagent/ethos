@@ -5,23 +5,37 @@ import type { Goal, GoalStore, GoalVerificationStore, MissionAction } from '@eth
 import { reviewFactsOf, thresholdOf } from './mission-review-facts';
 import type { MaterializeResult } from './mission-verify-workspace';
 
-type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'>;
+type LedgerRow = Pick<MissionAction, 'actionClass' | 'state' | 'undoRecipeJson'> &
+  Partial<Pick<MissionAction, 'toolName'>>;
 
-/**
- * The merged sha (`recipe.to`) of an undone `git_merge` row, else `null` (also for an unreadable
- * recipe). `undo_failed` counts too: the owner asked to take the merge back and the outcome is
- * unknown, so it fails closed.
- */
-function undoneMergeOf(a: LedgerRow): string | null {
-  if (a.actionClass !== 'git_merge' || (a.state !== 'undone' && a.state !== 'undo_failed')) {
-    return null;
-  }
+/** The merged sha (`recipe.to`) of a `git_merge` row, else `null` (also for an unreadable recipe). */
+function mergedShaOf(a: LedgerRow): string | null {
+  if (a.actionClass !== 'git_merge') return null;
   try {
     const to = (JSON.parse(a.undoRecipeJson ?? 'null') as { to?: unknown } | null)?.to;
     return typeof to === 'string' ? to : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The shas the owner took back: a `git_merge` row in state `undone` or `undo_failed` (the outcome of a
+ * failed undo is unknown, so it fails closed) blocks its `to`, until a LATER `done` row of the owner's
+ * redo (`toolName === 'redo'`) for that sha lifts it. Rows are read in ledger order (`listActions`,
+ * oldest first), so an undo of the redo blocks it again. Only `MissionActionLedger.redo` (owner-only)
+ * writes a `redo` row: `record` refuses that tool name from anyone else (`redo_reserved`), so the
+ * agent cannot unblock a sha by itself. Pinned by `mission-redo-landable.test.ts`.
+ */
+export function undoneMerges(rows: readonly LedgerRow[]): Set<string> {
+  const blocked = new Set<string>();
+  for (const a of rows) {
+    const sha = mergedShaOf(a);
+    if (sha === null) continue;
+    if (a.state === 'undone' || a.state === 'undo_failed') blocked.add(sha);
+    else if (a.state === 'done' && a.toolName === 'redo') blocked.delete(sha);
+  }
+  return blocked;
 }
 
 /**
@@ -137,7 +151,7 @@ function humanAcceptedAt(
  * another mission, `verified_host` or another commit: `null`. A commit whose `git_merge` was UNDONE
  * (a `git_merge` ledger row of the mission in state `undone` or `undo_failed`, whose recipe `to` is that sha) is
  * `null` too: the undo says the owner took that merge back, so the old verification does not
- * authorize landing it again (L3). Limitation: that check lists the mission's ledger rows and scans
+ * authorize landing it again (L3), until the owner's own redo of it is `done` (`undoneMerges`). Limitation: that check lists the mission's ledger rows and scans
  * them on every merge call, O(rows of the mission). Pinned by `mission-git-merge-loop.test.ts`.
  *
  * Also `verified` at `sha`: a completed goal of the mission at level `human` with `verifiedSha === sha`, that a
@@ -159,7 +173,7 @@ export function defaultVerificationOf(
   return async ({ missionId, goalId, sha }) => {
     const origin = `mission:${missionId}`;
     if (sha === undefined || goals.get(goalId)?.origin !== origin) return null;
-    if ((await actionsOf(missionId)).some((a) => undoneMergeOf(a) === sha)) return null;
+    if (undoneMerges(await actionsOf(missionId)).has(sha)) return null;
     const yoloNow = (await yoloOf(missionId)) === true;
     const hit = goals
       .list({ status: 'completed' })

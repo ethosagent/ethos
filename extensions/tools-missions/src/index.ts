@@ -63,6 +63,14 @@ export {
   type MissionCallRef,
 } from './git';
 export { createGitMergeProbe, createGitNotesCi } from './git-merge-probe';
+export {
+  createGitMergeRedoPort,
+  createGitPushRedoPort,
+  type GitRedoApply,
+  type GitRedoCheck,
+  type GitRedoDeps,
+  type GitRedoPort,
+} from './git-redo';
 export { normalizeGitRemotePath } from './git-remote';
 export {
   createGitMergeTool,

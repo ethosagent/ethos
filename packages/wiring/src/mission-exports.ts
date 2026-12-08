@@ -71,7 +71,7 @@ export {
   gitEventRequest,
   type TriggerArmerDeps,
 } from './mission-triggers';
-export { type UndoRefusal, undoRefusal } from './mission-undo';
+export { redoRefusal, type UndoRefusal, undoRefusal } from './mission-undo';
 export {
   type MissionWriteLock,
   missionWriteLockPath,

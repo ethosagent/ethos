@@ -148,6 +148,8 @@ export interface MissionHostPorts {
    * hook writes.
    */
   ciOf?: GitMergeDeps['ciOf'];
+  /** The mission's host staging repo (`binding.stagingDirOf`), for the owner's `git_push` redo. Absent: that redo answers `sha_not_staged`. */
+  stagingDirOf?: (missionId: string) => string;
 }
 
 export interface MissionInitiativeOpenerDeps {

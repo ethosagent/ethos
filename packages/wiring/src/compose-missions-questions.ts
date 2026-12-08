@@ -170,7 +170,7 @@ export interface QuestionMethodsDeps {
   locked<T>(fn: () => Promise<T>): Promise<Locked<T>>;
   build(): {
     questions: MissionDecisionService;
-    act: { ledger: Pick<MissionActionLedger, 'undo'> };
+    act: { ledger: Pick<MissionActionLedger, 'undo' | 'redo'> };
     view: MissionStoreNoUpdate;
     audit: MissionAudit;
   };
@@ -244,6 +244,35 @@ export function questionMethods(d: QuestionMethodsDeps) {
                   class: r.undo.actionClass,
                   parentActionId: r.undo.parentActionId,
                   state: r.undo.state,
+                },
+              } as const)
+            : ({ ok: false, code: r.code } as const);
+        });
+        return done.held ? done.value : null;
+      }),
+    /**
+     * Re-applies one undone `git_push` / `git_merge` as the owner (`MissionActionLedger.redo`) under the
+     * write lock; `null` when busy. The one path the web (`missions.redo`) and the CLI (`redo`) share.
+     * Enforcer of "only an owner redoes": here and in `MissionActionLedger.redo`; no agent tool calls
+     * it (`mission-redo-landable.test.ts`, "an agent actor is refused").
+     */
+    redoAction: (
+      actionId: string,
+      actor: MissionActor,
+    ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null> =>
+      d.guarded(async () => {
+        await live();
+        if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' } as const;
+        const done = await d.locked(async () => {
+          const r = await d.build().act.ledger.redo(actionId, actor);
+          return r.ok
+            ? ({
+                ok: true,
+                action: {
+                  id: r.redo.id,
+                  class: r.redo.actionClass,
+                  parentActionId: r.redo.parentActionId,
+                  state: r.redo.state,
                 },
               } as const)
             : ({ ok: false, code: r.code } as const);

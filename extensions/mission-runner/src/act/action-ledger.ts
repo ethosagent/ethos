@@ -42,6 +42,12 @@ import type { MissionBudget } from './budget';
  * - "A refused undo that ran nothing leaves the original `done`": a port answer `attempted: false`
  *   settles the `undo` row `failed` and skips `markUndone`; `undoSince` skips a deploy that a done
  *   `rollback` or `undo` already reversed. Pinned by `action-ledger-undo-attempted.test.ts`.
+ * - "Only the owner redoes, and only through `redo`": `redo` refuses a non-owner actor
+ *   (`owner_required`, `isOwnerActor`), and `record` refuses a caller-supplied `toolName: 'redo'`
+ *   (`redo_reserved`), so the ONLY writer of a redo row is `redo` itself. A redo is a NEW row (class
+ *   of the original, `toolName: 'redo'`, `parentActionId` = the undone row, its own undo recipe): the
+ *   undone row stays final. It runs only from an `undone` row with a redo port, after the port's
+ *   read-only `check` and the guard pass. Pinned by `action-ledger-redo.test.ts`.
  * - "A hold linked to an action follows it": `settle` settles the linked reservation as spent (unknown
  *   cost = reserved) on `done` and releases it on `failed` (`mission-reservations.test.ts`).
  * Limitation: an effect that throws is left as `intent` (outcome unknown) for reconcile.
@@ -65,6 +71,19 @@ export type UndoResult =
 export type UndoPort = (recipe: unknown, action: MissionAction) => Promise<UndoResult>;
 export type UndoPorts = Partial<Record<MissionActionClass, UndoPort>>;
 
+/** A redo port's read-only answer: refuse with a code, or the recipe the redo row records (its own undo). */
+export type RedoCheck = { ok: true; recipe: unknown } | { ok: false; code: string };
+/**
+ * Re-applies an undone action's recorded effect. `check` reads only (nothing is recorded when it
+ * refuses); `apply` gets the recipe `check` returned and must itself be a compare-and-swap, since the
+ * world may move between the two. Throwing from `apply` counts as `{ ok: false }`.
+ */
+export interface RedoPort {
+  check(recipe: unknown, action: MissionAction): Promise<RedoCheck>;
+  apply(recipe: unknown, action: MissionAction): Promise<UndoResult>;
+}
+export type RedoPorts = Partial<Record<MissionActionClass, RedoPort>>;
+
 export type ActGuardResult = { ok: true } | { ok: false; code: string };
 
 export interface ActionLedgerDeps {
@@ -75,6 +94,8 @@ export interface ActionLedgerDeps {
   budget?: MissionBudget;
   probes?: ActionProbes;
   undoPorts?: UndoPorts;
+  /** Owner-only re-apply of an undone action (`redo`). Absent for a class: its redo refuses `not_redoable`. */
+  redoPorts?: RedoPorts;
   /** Pure-read Act guard (D-P2-2); required before an undo runs. Absent = undo refuses `no_guard`. */
   guard?: (missionId: string) => Promise<ActGuardResult>;
   now?: () => number;
@@ -152,6 +173,13 @@ export type UndoOutcome =
   | { ok: true; undo: MissionAction; original: MissionAction }
   | { ok: false; code: string };
 
+export type RedoOutcome =
+  | { ok: true; redo: MissionAction; original: MissionAction }
+  | { ok: false; code: string };
+
+/** The `toolName` of every redo row; `record` refuses it from any other caller. */
+export const REDO_TOOL_NAME = 'redo';
+
 export type UndoSinceOutcome = {
   undone: string[];
   skipped: string[];
@@ -191,6 +219,13 @@ export class MissionActionLedger {
   }
 
   async record(input: RecordInput): Promise<RecordResult> {
+    // A redo row is written only by `redo` (owner-only); no tool can mint one.
+    if (input.toolName === REDO_TOOL_NAME)
+      throw new Error('redo_reserved: only MissionActionLedger.redo records a redo');
+    return this.#record(input);
+  }
+
+  async #record(input: RecordInput): Promise<RecordResult> {
     if (input.reversible && input.undoRecipe === undefined)
       throw new Error('undo_recipe_required: a reversible action needs a recipe');
     if (input.reservationId !== undefined && this.#d.budget === undefined)
@@ -561,6 +596,83 @@ export class MissionActionLedger {
     });
     const after = this.#d.store.getAction(original.id) ?? original;
     return result.ok ? { ok: true, undo, original: after } : { ok: false, code: 'undo_failed' };
+  }
+
+  /**
+   * The owner re-applies an `undone` action exactly as recorded: a NEW row of the original's class
+   * (`toolName: 'redo'`, `parentActionId` = `actionId`), whose recipe is what the port's `check`
+   * returned, so the redo can itself be undone. The undone row is never touched (it is final).
+   * Refusals before anything is recorded: `owner_required`, `not_found`, `not_undone`, `not_redoable`
+   * (no port), `redo_in_flight` / `already_redone` (a redo of this row is open or done), `no_guard`,
+   * `guard:<code>`, and the port's own `check` codes. Pinned by `action-ledger-redo.test.ts`.
+   */
+  async redo(actionId: string, actor: MissionActor, via?: { keyId: string }): Promise<RedoOutcome> {
+    const viaField = via === undefined ? {} : { via };
+    if (!isOwnerActor({ id: actor })) return { ok: false, code: 'owner_required' };
+    const original = this.#d.store.getAction(actionId);
+    if (original === null) return { ok: false, code: 'not_found' };
+    if (original.state !== 'undone' || original.undoRecipeJson === null)
+      return { ok: false, code: 'not_undone' };
+    const port = this.#d.redoPorts?.[original.actionClass];
+    if (port === undefined) return { ok: false, code: 'not_redoable' };
+    const earlier = this.#d.store
+      .listActions(original.missionId)
+      .filter((a) => a.parentActionId === original.id && a.toolName === REDO_TOOL_NAME);
+    if (earlier.some((a) => a.state === 'intent' || a.state === 'unresolved'))
+      return { ok: false, code: 'redo_in_flight' };
+    if (earlier.some((a) => a.state === 'done')) return { ok: false, code: 'already_redone' };
+    const guard = this.#d.guard;
+    if (guard === undefined) return { ok: false, code: 'no_guard' };
+    const first = await guard(original.missionId);
+    if (!first.ok) return { ok: false, code: `guard:${first.code}` };
+    let checked: RedoCheck;
+    try {
+      checked = await port.check(JSON.parse(original.undoRecipeJson) as unknown, original);
+    } catch {
+      checked = { ok: false, code: 'redo_check_failed' };
+    }
+    if (!checked.ok) return { ok: false, code: checked.code };
+
+    const rec = await this.#record({
+      missionId: original.missionId,
+      actor,
+      toolName: REDO_TOOL_NAME,
+      class: original.actionClass,
+      target: original.target,
+      reversible: true,
+      undoRecipe: checked.recipe,
+      parentActionId: original.id,
+      idempotencyKey: `redo:${original.id}:${earlier.length}`,
+      ...(original.goalId !== null ? { goalId: original.goalId } : {}),
+    });
+    if (rec.status === 'in_flight' || rec.status === 'unresolved')
+      return { ok: false, code: 'redo_in_flight' };
+    if (rec.status !== 'recorded') return { ok: false, code: 'already_redone' };
+    const second = await guard(original.missionId);
+    if (!second.ok) {
+      this.#settle(rec.action.id, {
+        state: 'failed',
+        actor,
+        result: { redoOf: original.id, ran: false, error: `guard:${second.code}`, ...viaField },
+      });
+      return { ok: false, code: `guard:${second.code}` };
+    }
+    let result: UndoResult;
+    try {
+      result = await port.apply(checked.recipe, original);
+    } catch (e) {
+      result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+    const settled = this.#settle(rec.action.id, {
+      state: result.ok ? 'done' : 'failed',
+      actor,
+      result: result.ok
+        ? { redoOf: original.id, result: result.result, ...viaField }
+        : { redoOf: original.id, error: result.error, ...viaField },
+    });
+    return result.ok
+      ? { ok: true, redo: settled ?? rec.action, original }
+      : { ok: false, code: 'redo_failed' };
   }
 
   /**

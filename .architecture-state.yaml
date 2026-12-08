@@ -246,7 +246,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/actor.ts, line: 43, contains: "export function isOwnerActor" }
     - { path: extensions/mission-runner/src/state-machine.ts, line: 160, contains: "function mayLeave" }
     - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
-    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
 
   G-MSN-CHARTER:
     - { path: extensions/mission-runner/src/charter-service.ts, line: 172, contains: "private async saveLocked(input: SaveCharterInput)" }
@@ -267,10 +267,10 @@ register_anchors:
     - { path: apps/ethos/src/lib/mission-wiring.ts, line: 122, contains: "case 'undo'" }
 
   G-MSN-LEDGER:
-    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 193, contains: "async record(input: RecordInput)" }
-    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 294, contains: "#settle(" }
-    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 479, contains: "async reconcile(" }
-    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 490, contains: "async undo(actionId: string" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 221, contains: "async record(input: RecordInput)" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 329, contains: "#settle(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 514, contains: "async reconcile(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
 
   G-MSN-BUDGET:
     - { path: extensions/mission-runner/src/act/budget.ts, line: 191, contains: "async reserve(input: ReserveInput)" }
@@ -325,10 +325,10 @@ register_anchors:
 
   G-MSN-VERIFY:
     - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 279, contains: "export function withMissionWorkspace" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 150, contains: "export function defaultVerificationOf" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 57, contains: "export function autoAcceptedAt" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 99, contains: "export function landableAt" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 293, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 164, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 71, contains: "export function autoAcceptedAt" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 113, contains: "export function landableAt" }
     - { path: packages/wiring/src/mission-review-facts.ts, line: 39, contains: "export function reviewFactsOf" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 75, contains: "export function autoLandable" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 94, contains: "export function autoRetryable" }

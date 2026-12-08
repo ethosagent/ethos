@@ -165,6 +165,7 @@ export function composeLoopMissions(
         })
       : null;
   const ports: MissionHostPorts = {
+    stagingDirOf: binding.stagingDirOf,
     ...base.ports,
     ...(localDeploy !== null ? { deploy: localDeploy } : {}),
   };

@@ -302,6 +302,15 @@ export interface MissionsRuntime {
     via?: { keyId: string },
   ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null>;
   /**
+   * Re-applies one undone `git_push` / `git_merge` as the owner (`MissionActionLedger.redo`) under the
+   * write lock; `null` when busy. `action` is the new redo row; a refusal carries the ledger's or the
+   * redo port's code (`not_undone`, `not_verified`, `not_fast_forward`, `owner_required`, ...).
+   */
+  redoAction(
+    actionId: string,
+    actor: MissionActor,
+  ): Promise<{ ok: true; action: UndoneAction } | { ok: false; code: string } | null>;
+  /**
    * The owner lifts the circuit breaker's pause on one action class under the write lock; `null`
    * when busy. A refusal carries a code: `owner_required`, `not_paused`, `mission_not_found`.
    */
