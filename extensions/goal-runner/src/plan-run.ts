@@ -10,6 +10,7 @@ import {
   type GoalStore,
   type HookRegistry,
 } from '@ethosagent/types';
+import { budgetStopEvent, budgetStopOf, costCapText, stopForBudget } from './budget-stop';
 import type { GoalRunnerConfig, GoalRunnerVerifierMode } from './config';
 import type { GoalHookEmitter } from './goal-hooks';
 import {
@@ -82,14 +83,16 @@ export async function drainPlanStream(
           estimatedCostUsd: event.estimatedCostUsd,
         });
         if (deps.ws.overBudget(goal, priorUsd + costUsd)) {
-          controller.abort();
+          stopForBudget(controller, deps.ws, goal, priorUsd + costUsd);
         }
         break;
-      case 'error':
-        deps.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
-        planError = event.error;
-        planErrorCode = event.code;
+      case 'error': {
+        const stopped = budgetStopEvent(controller.signal, event);
+        deps.store.appendEvent(goal.id, 'error', stopped);
+        planError = stopped.error;
+        planErrorCode = stopped.code;
         break;
+      }
       case 'done':
         // A `returnDirect` tool's answer arrives only as `done.text`, after
         // any preamble that streamed: the plan is the whole reply
@@ -256,6 +259,9 @@ export async function runPlanningPhase<C extends AbortController>(
   }
   // Cancelled mid-plan (the abort also surfaces as an `aborted` error event).
   if (d.endIfStopped(goal.id, controller)) return false;
+  // The cost cap stopped the plan: say so, whether or not the abort surfaced as an error event.
+  const capStop = budgetStopOf(controller.signal);
+  if (capStop !== undefined) return finalizeFailed(costCapText(capStop));
   if (planError !== undefined) return finalizeFailed(`Planning failed: ${planError}`);
 
   // Aborted mid-plan: cancel() already set 'cancelled'; a budget abort leaves

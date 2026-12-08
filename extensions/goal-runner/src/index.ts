@@ -13,6 +13,7 @@ import type {
 } from '@ethosagent/types';
 import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
+import { budgetStopEvent, stopForBudget } from './budget-stop';
 import {
   type AcceptanceCheckExecutor,
   type CancelDecision,
@@ -65,6 +66,7 @@ import { type GoalVerifierPort, type GoalVerifyResult, verifiedStamp } from './v
 import { GoalWorkspaceHooks } from './workspace-port';
 
 export * from './ask';
+export { COST_CAP_PREFIX } from './budget-stop';
 export type {
   AcceptanceCheckExecutor,
   GoalRunnerConfig,
@@ -936,11 +938,11 @@ export class GoalRunner {
               });
               if (this.ws.overBudget(goal, costUsd)) {
                 budgetCapped = true;
-                controller.abort();
+                stopForBudget(controller, this.ws, goal, costUsd);
               }
               break;
             case 'error':
-              this.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
+              this.store.appendEvent(goal.id, 'error', budgetStopEvent(controller.signal, event));
               if (
                 transientRetries < TRANSIENT_RETRY_DELAYS_MS.length &&
                 isTransientError(event.error, event.code)
@@ -950,7 +952,7 @@ export class GoalRunner {
                 transientRetryError = event.error;
                 break;
               }
-              fatalError = event.error;
+              fatalError = budgetStopEvent(controller.signal, event).error;
               break;
             case 'done':
               // The whole reply — a `returnDirect` answer arrives only as
