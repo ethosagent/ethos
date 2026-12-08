@@ -44,6 +44,9 @@ export interface MissionLanderDeps {
  * refId), so a stuck merge is visible without a card every tick. `ci_not_green` while CI is pending
  * or absent writes nothing: it is the normal wait, and the next tick asks again. While CI is red it
  * writes the `fyi` (code `ci_red`) and `ciNotGreen` is true, which `BlockedTracker` counts.
+ * A done item whose goal has no landable commit (not `verified`, or `human` without a sha, or no sha) writes
+ * ONE `fyi` (code `no_checked_commit`, with a plain `reason` and the fix) and still stops the lane, so the stall
+ * is visible; pinned by `mission-land.test.ts` ("cannot land ... writes ONE fyi").
  * Enforcers of "only verified commits land": `MissionLander` (selection, and it stops at the first
  * done item that has not landed) and the `git_merge` gates (refusal); pinned by
  * `mission-land.test.ts` and, end to end, `mission-think-act-e2e.test.ts`.
@@ -74,7 +77,13 @@ export class MissionLander {
       const goal = goalId === null ? null : goals.get(goalId);
       // A done item that is not verified has not landed either: stop here, so a later item never
       // merges ahead of it (`mission-land.test.ts`, "stops at the first done item that has not landed").
-      if (goalId === null || goal?.verificationLevel !== 'verified' || !goal.verifiedSha) {
+      if (goalId === null) return false;
+      // `human` is a person's accept of a checked commit (`finishReview` stamps the sha only then); whether
+      // THIS commit may merge is decided by the `git_merge` gate (`defaultVerificationOf`), not here.
+      const landable =
+        goal?.verificationLevel === 'verified' || goal?.verificationLevel === 'human';
+      if (!landable || !goal?.verifiedSha) {
+        this.#block(mission.id, item, goalId, 'no_checked_commit', goal?.verificationLevel);
         return false;
       }
       if (remote === undefined) {
@@ -111,9 +120,19 @@ export class MissionLander {
   }
 
   /** One `fyi` per goal and reason code: the refId carries both, `hasEvent` is the dedupe. */
-  #block(missionId: string, item: BacklogItem, goalId: string, code: string): void {
+  #block(
+    missionId: string,
+    item: BacklogItem,
+    goalId: string,
+    code: string,
+    level?: string | null,
+  ): void {
     const refId = `land:${goalId}:${code}`;
     if (this.#deps.view.hasEvent(missionId, 'fyi', refId)) return;
+    const reason =
+      code === 'no_checked_commit'
+        ? `The goal for "${item.title}" ${level === 'human' ? 'was accepted without a checked commit' : 'finished without a checked, verified commit'}, so its work cannot be merged and the items after it wait: retry the item.`
+        : undefined;
     this.#deps.audit.append({
       missionId,
       kind: 'fyi',
@@ -124,6 +143,7 @@ export class MissionLander {
         code: 'land_blocked',
         title: `Could not land ${item.title}`,
         reason_code: code,
+        ...(reason === undefined ? {} : { reason }),
         goal_id: goalId,
         backlog_item_id: item.id,
       },

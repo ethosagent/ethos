@@ -356,7 +356,10 @@ function collectStory(
     );
   }
   for (const { p } of fyis(events, 'land_blocked')) {
-    observations.push(`${text(p.title) ?? 'A change could not be landed'}.`);
+    const why = text(p.reason);
+    observations.push(
+      `${text(p.title) ?? 'A change could not be landed'}${why ? `: ${why}` : ''}.`,
+    );
   }
   for (const { p } of fyis(events, 'goal_awaiting_approval')) {
     const goal = text(p.goal_id) ?? 'A goal';

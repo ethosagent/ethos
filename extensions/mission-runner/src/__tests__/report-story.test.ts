@@ -167,6 +167,16 @@ describe('report facts: blocked, failures and version moves', () => {
       ev('version_achieved', '2026-12-08T05:07:00.000Z', { version_id: 'v0' }, { refId: 'v0' }),
     ]);
     expect(f.observations.join(' ')).toContain('Could not land Add login');
+    const why = factsFor([
+      fyi('2026-12-08T05:05:00.000Z', {
+        code: 'land_blocked',
+        title: 'Could not land Add login',
+        reason: 'It was accepted without a checked commit: retry the item',
+      }),
+    ]);
+    expect(why.observations.join(' ')).toContain(
+      'Could not land Add login: It was accepted without a checked commit: retry the item.',
+    );
     expect(f.observations.join(' ')).toMatch(/spend of \$2.*refused/);
     expect(f.versions).toEqual(['v0 done']);
   });

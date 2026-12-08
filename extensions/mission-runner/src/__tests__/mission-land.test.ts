@@ -158,6 +158,38 @@ describe('MissionLander.landVerified', () => {
     expect(r.log).toEqual([]);
   });
 
+  it('lands a goal a person accepted in review (human with a commit)', async () => {
+    const r = rig([done('p1', 'g1')], {
+      goals: { g1: { verificationLevel: 'human', verifiedSha: SHA_A } },
+    });
+    await r.land();
+    expect(r.log.map((l) => l.split(':')[0])).toEqual(['git_push', 'git_merge']);
+  });
+
+  // The silent stall of the live mission: an accept with no checked commit held every later item for ever.
+  const none = { verifiedSha: null };
+  it.each([
+    ['accepted, no commit', { verificationLevel: 'human', ...none }, /accepted/],
+    ['not verified', { verificationLevel: 'unverified', ...none }, /checked, verified/],
+    ['verified, no sha', { verificationLevel: 'verified', ...none }, /checked, verified/],
+  ])('a done item that cannot land (%s): ONE fyi with the fix', async (_n, goal, say) => {
+    const r = rig([done('p1', 'g1', 1), done('p2', 'g2', 2)], {
+      goals: { g1: goal, g2: { verificationLevel: 'verified', verifiedSha: SHA_B } },
+    });
+    await r.land();
+    await r.land();
+    expect(r.log).toEqual([]);
+    expect(r.events).toHaveLength(1);
+    expect(r.events[0]).toMatchObject({ kind: 'fyi', refId: 'land:g1:no_checked_commit' });
+    expect(r.events[0]?.payload).toMatchObject({
+      code: 'land_blocked',
+      reason_code: 'no_checked_commit',
+      goal_id: 'g1',
+    });
+    expect(String(r.events[0]?.payload.reason)).toMatch(say);
+    expect(String(r.events[0]?.payload.reason)).toContain('retry the item');
+  });
+
   it('an earlier item already on the default branch does not hold a later one back', async () => {
     const r = rig([done('p1', 'g1', 1), done('p2', 'g2', 2)], { landed: [SHA_A] });
     await r.land();
