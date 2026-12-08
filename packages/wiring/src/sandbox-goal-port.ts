@@ -44,6 +44,7 @@ export function createSandboxGoalPort(
     o.manager.setRetainUntil(o.key, d.destroyAt);
     if (d.action === 'destroy') await o.manager.destroy(o.key, `goal-${status}`);
     else if (d.action === 'hibernate') await o.manager.hibernate(o.key, `goal-${status}`);
+    else o.manager.releaseHold(o.key); // kept running: the lander's exec must not hit the ended run's lease
   }
 
   return {

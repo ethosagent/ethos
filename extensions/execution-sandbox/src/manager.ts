@@ -253,6 +253,11 @@ export class SandboxLifecycleManager {
     return adoptHold(this.ledger, this.held, key, lease, this.clock());
   }
 
+  /** Hand this process's own hold on `key` back to the process holder (a run ended; later execs are not its lease). */
+  releaseHold(key: string): boolean {
+    return adoptHold(this.ledger, this.held, key, this.opts.processHolder, this.clock());
+  }
+
   // Running
 
   /** Create, restore or reuse the key's box; the result is running. */

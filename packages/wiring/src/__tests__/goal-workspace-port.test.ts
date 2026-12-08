@@ -164,6 +164,17 @@ describe('sandbox goal port', () => {
     expect((await rt.rows())[0]?.state).toBe('destroyed');
   });
 
+  it('ended with keep retention releases the run lease: an exec under the process holder succeeds', async () => {
+    const w = world();
+    const { rt, port } = boot(w);
+    await port.prefetch('g1', 'lease-1');
+    await exec(rt, 'echo kept > a.txt');
+    await port.ended('g1', 'completed');
+    expect((await rt.rows())[0]?.state).toBe('running');
+    expect((await exec(rt, 'cat a.txt')).stdout).toBe('kept\n'); // the lander's exec, not the dead run's
+    expect((await rt.rows())[0]?.holder).not.toBe('lease-1');
+  });
+
   it('exhausted hibernates now; interrupted keeps it 7x retainHours', async () => {
     const w = world();
     const { rt, port } = boot(w);
