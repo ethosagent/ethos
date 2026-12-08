@@ -165,6 +165,9 @@ export const MissionCharterSchema = z
       .object({
         provider: z.string().min(1).optional(),
         coding_agent: z.string().min(1).default('claude'),
+        // A host folder the docker box mounts read-write at /workspace/repo (G-MSN-WSFOLDER, ADR 0016).
+        // Vetted on the host by `vetWorkspaceFolder` (wiring); the charter only says which folder.
+        folder: z.string().min(1).optional(),
       })
       .strict()
       .prefault({}),

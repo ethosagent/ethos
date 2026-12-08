@@ -8,7 +8,9 @@
 // whose `SandboxLifecycleManager` is the only caller of these methods.
 //
 // Guarantees and the test that pins each (`__tests__/provider.test.ts` unless noted):
-// - No host mount, no docker socket, no `--privileged`, no `--cap-add`: "never mounts anything".
+// - No host mount except the owner's vetted `workspace.folder` (G-MSN-WSFOLDER: one `--mount` at
+//   /workspace/repo, the box's git dir stays outside it), no docker socket, no `--privileged`, no
+//   `--cap-add`: "never mounts anything" (no folder) and "workspace folder mount" (one folder).
 // - `--cap-drop ALL` and `no-new-privileges`, memory, swap, cpu and pids limits: the cases of that name.
 // - Egress block is `--network none`, open is the bridge; allow-lists and deny entries are refused:
 //   "maps egress block to network none ...", "refuses egress ...".
@@ -101,7 +103,18 @@ export interface DockerBoxDeps {
   newId?: () => string;
   /** Refuse any image not pinned `name@sha256:<64 hex>`. */
   requireDigest?: boolean;
+  /**
+   * The ONE host folder a box may mount (G-MSN-WSFOLDER), asked for each `create`: wiring answers with the
+   * mission's vetted workspace folder (`createMissionWorkspaceMounts`, which vets again at this moment and
+   * returns the realpath), `undefined` for a box with no folder. A throw refuses the create before any docker
+   * process. The path is re-checked for docker syntax here (`assertMountSource`).
+   */
+  workspaceMount?: (
+    spec: SandboxSpec,
+  ) => Promise<{ hostPath: string } | undefined> | { hostPath: string } | undefined;
 }
+
+export { BOX_GIT_DIR, BOX_REPO_DIR } from './args';
 
 const CALL_TIMEOUT_MS = 60_000;
 /** Creating may pull an image. */
@@ -238,7 +251,23 @@ export function createDockerBoxProvider(
       }
       const name = boxName(newId());
       const image = explicitTemplate(spec) ?? DEFAULT_IMAGE;
-      const args = runArgs({ name, image, spec, requireDigest });
+      let mount: { hostPath: string } | undefined;
+      try {
+        mount = await deps.workspaceMount?.(spec);
+      } catch (err) {
+        throw new SandboxProviderError(
+          'unknown',
+          false,
+          `workspace folder refused: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const args = runArgs({
+        name,
+        image,
+        spec,
+        requireDigest,
+        ...(mount ? { mountSource: mount.hostPath } : {}),
+      });
       const r = await call(args, { timeoutMs: CREATE_TIMEOUT_MS, ...(signal ? { signal } : {}) });
       if (r.exitCode !== 0) throw failure(r, 'docker run');
       verified.add(name);

@@ -2,7 +2,7 @@
 // from a handler, so no daemon is needed and every argv can be compared exactly.
 import type { ExecChunk, Logger, SandboxSpec, SecretsResolver } from '@ethosagent/types';
 import type { DockerRun, DockerRunOpts, DockerRunResult } from '../cli';
-import { createDockerBoxProvider } from '../index';
+import { createDockerBoxProvider, type DockerBoxDeps } from '../index';
 
 export const ID = 'a'.repeat(32);
 export const NAME = `ethos-box-${ID}`;
@@ -68,7 +68,7 @@ export function specOf(over: Partial<SandboxSpec> = {}): SandboxSpec {
 
 export function providerWith(
   handler?: Handler,
-  extra: { requireDigest?: boolean } = {},
+  extra: { requireDigest?: boolean; workspaceMount?: DockerBoxDeps['workspaceMount'] } = {},
 ): ReturnType<typeof fakeDocker> & { provider: ReturnType<typeof createDockerBoxProvider> } {
   const d = fakeDocker(handler);
   const provider = createDockerBoxProvider(

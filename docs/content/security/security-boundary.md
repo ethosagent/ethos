@@ -58,7 +58,7 @@ Tier location tells you where a bug *lives*. The register tells you whether it *
 
 ### The guarantee register {#register}
 
-47 guarantees. Each carries five fields, and all five are required: a **claim** an operator can act on, the **`file:line`** that enforces it, the adjacent thing that is **explicitly not covered**, how to **verify it yourself**, and what to do **if you need more**. A register with only the first two fields is marketing. With the first three it is a disclaimer. The fourth makes it falsifiable; the fifth makes it worth your time.
+48 guarantees. Each carries five fields, and all five are required: a **claim** an operator can act on, the **`file:line`** that enforces it, the adjacent thing that is **explicitly not covered**, how to **verify it yourself**, and what to do **if you need more**. A register with only the first two fields is marketing. With the first three it is a disclaimer. The fourth makes it falsifiable; the fifth makes it worth your time.
 
 **Anything not in this register is not guaranteed.** It is a closed list, not a highlight reel — if it were a selection of our best controls, absence would mean nothing and you would be back to assembling the boundary by hand.
 

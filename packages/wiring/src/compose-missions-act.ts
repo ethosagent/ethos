@@ -332,6 +332,10 @@ export interface MissionActRuntime {
   providerOf(missionId: string): Promise<string | undefined>;
   /** The mission's granted git remote (`charter.grant.git.remote`, `~` expanded); `undefined` for none. */
   gitRemoteOf(missionId: string): Promise<string | undefined>;
+  /** The mission's `charter.workspace.folder` (as written) and granted git remote; `undefined` for no folder (G-MSN-WSFOLDER). */
+  workspaceFolderOf(
+    missionId: string,
+  ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
   /** Which engine runs a mission goal: derived from its backlog item and the charter. `null`: no item resolves. */
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
@@ -442,6 +446,11 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
   };
   const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
     (await d.built().charters.load(missionId))?.grant.git?.remote;
+  const workspaceFolderOf = async (missionId: string) => {
+    const charter = await d.built().charters.load(missionId);
+    const folder = charter?.workspace?.folder;
+    return folder === undefined ? undefined : { folder, gitRemote: charter?.grant.git?.remote };
+  };
   const noAgents: CodingAgentRegistry = { has: () => false };
   const codingAgents = d.codingAgents ?? noAgents;
   return {
@@ -477,6 +486,7 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       ),
     providerOf,
     gitRemoteOf,
+    workspaceFolderOf,
     runnerFor: async (goalId) => {
       const { view, charters } = d.built();
       const item = view.findBacklogByGoalId(goalId);

@@ -101,6 +101,7 @@ import {
   privateMemoryExtraRoots,
 } from './memory-backend';
 import { createMissionActBinding, type MissionActBinding } from './mission-act-binding';
+import { createMissionWorkspaceMounts } from './mission-workspace-folder';
 import { sandboxLifecycleInput } from './observability/sandbox-lifecycle-event';
 import { registerRemainingBuiltinProviders } from './register-builtin-providers';
 import type { WiringContext } from './types';
@@ -362,7 +363,14 @@ export async function buildInfrastructure(
   const devProviders = opts.devSandboxProviders ?? [];
   // A replay arm's overlay refuses every write; its runtime gets `replay.sandboxStorage` instead.
   const storage = opts.replay?.sandboxStorage ?? wiringCtx.storage;
-  registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
+  // G-MSN-WSFOLDER: the docker box's one possible mount, bound to the mission runtime later (`missionAct`).
+  const workspaceMounts = createMissionWorkspaceMounts({ stateDir: dataDir });
+  registerBuiltinSandboxProviders(sandboxProviders, {
+    devProviders,
+    storage,
+    dataDir,
+    dockerWorkspaceMount: workspaceMounts.mountFor,
+  });
   const sandboxRuntime = composeSandbox({
     sandbox: config.executionSandbox,
     registry: sandboxProviders,
@@ -554,6 +562,7 @@ export async function buildInfrastructure(
     sandbox: sandboxRuntime,
     hooks,
     hostGit: { stateDir: dataDir },
+    workspaceMounts,
   });
 
   // -------------------------------------------------------------------------

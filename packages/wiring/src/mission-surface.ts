@@ -72,6 +72,7 @@ import {
 import { createLazyInitiativeStore } from './initiatives';
 import { createMissionPosturePorts } from './mission-act-wiring';
 import { createLazyGoalAudit } from './mission-goal-audit';
+import { createWorkspaceFolderProbe } from './mission-workspace-folder';
 import { providerCredentialStatus, providerEntries } from './model-test';
 import { toRoutingConfig } from './resolve-execution-posture';
 import { BUILTIN_SANDBOX_PROVIDERS, isOffered } from './sandbox-builtins';
@@ -115,6 +116,10 @@ export interface MissionEnvironmentDeps {
   sandboxRegistered?: (name: string) => boolean;
   /** The registered sandbox provider names, for the "use docker" fix. Default: the offered built-ins. */
   sandboxProviderNames?: () => string[];
+  /** The ethos state dir (`ETHOS_STATE_DIR` or `~/.ethos`): the workspace folder vet needs it. Absent: that check cannot tell. */
+  stateDir?: string;
+  /** The home dir `~` expands to in `workspace.folder`. Default: the user's home (a test seam). */
+  homeDir?: string;
   /** A path exists on this machine (the git remote check). Default: `existsSync`. */
   pathExists?: (path: string) => boolean;
   /**
@@ -344,6 +349,14 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
       };
     },
     gitRemoteExists: async (remote) => (deps.pathExists ?? existsSync)(remote),
+    // `workspace.folder` (G-MSN-WSFOLDER): the read-only host vet. Without a state dir it cannot tell.
+    workspaceFolder:
+      deps.stateDir === undefined
+        ? async () => null
+        : createWorkspaceFolderProbe({
+            stateDir: deps.stateDir,
+            ...(deps.homeDir !== undefined ? { home: deps.homeDir } : {}),
+          }),
     ...(deps.initiativeSaved ? { initiativeSaved: deps.initiativeSaved } : {}),
     networkBlocked: async (personalityId, hosts) => {
       const personality = deps.personalities.get(personalityId);

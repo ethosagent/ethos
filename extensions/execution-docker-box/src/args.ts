@@ -71,6 +71,34 @@ export function assertAbsolutePath(path: string, what: 'cwd' | 'path'): string {
   return path;
 }
 
+/** Where the owner's workspace folder is mounted in the box (G-MSN-WSFOLDER). */
+export const BOX_REPO_DIR = `${SANDBOX_WORKSPACE_ROOT}/repo`;
+/** The box's git dir: inside the box only, never in the mounted host folder. */
+export const BOX_GIT_DIR = `${SANDBOX_WORKSPACE_ROOT}/.mission-git`;
+
+/**
+ * The bind source of the one allowed mount: an absolute, normalized path with nothing docker's
+ * `--mount` syntax could read as a second option (`,`), no quote and no control character, not `/`,
+ * and nothing that names the docker socket. The host vet (`vetWorkspaceFolder`) is the real judge;
+ * this is the argv-side refusal, so a resolver bug cannot put a hostile word on the command line.
+ * Pinned by `__tests__/abuse.test.ts` ("refuses a workspace mount source").
+ */
+export function assertMountSource(path: string): string {
+  const segments = path.split('/');
+  if (
+    !path.startsWith('/') ||
+    path === '/' ||
+    /[\0\r\n",]/.test(path) ||
+    segments.includes('..') ||
+    segments.includes('.') ||
+    path.includes('//') ||
+    /docker\.sock/.test(path)
+  ) {
+    throw bad(`invalid workspace mount source: ${JSON.stringify(path)}`);
+  }
+  return path;
+}
+
 export function assertCommand(cmd: string): string {
   if (cmd.includes('\0')) throw bad('invalid command: contains a NUL byte');
   return cmd;
@@ -103,8 +131,11 @@ export function runArgs(o: {
   image: string;
   spec: SandboxSpec;
   requireDigest: boolean;
+  /** The vetted host folder to mount read-write at `BOX_REPO_DIR` (G-MSN-WSFOLDER); absent: no mount. */
+  mountSource?: string;
 }): string[] {
   const { spec } = o;
+  const source = o.mountSource === undefined ? undefined : assertMountSource(o.mountSource);
   if (!Number.isFinite(spec.cpu) || spec.cpu <= 0 || spec.cpu > 64) {
     throw bad(`invalid cpu: ${spec.cpu}`);
   }
@@ -138,6 +169,16 @@ export function runArgs(o: {
     'ALL',
     '--security-opt',
     'no-new-privileges',
+    ...(source === undefined
+      ? []
+      : [
+          '--mount',
+          `type=bind,source=${source},target=${BOX_REPO_DIR}`,
+          '-e',
+          `GIT_DIR=${BOX_GIT_DIR}`,
+          '-e',
+          `GIT_WORK_TREE=${BOX_REPO_DIR}`,
+        ]),
     '--entrypoint',
     'sleep',
     '--',

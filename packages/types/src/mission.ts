@@ -194,7 +194,7 @@ export interface MissionCharter {
   north_star?: { metric: string; target: number };
   level: MissionLevel;
   mode: MissionMode;
-  workspace?: { provider?: string; coding_agent?: string };
+  workspace?: { provider?: string; coding_agent?: string; folder?: string };
   versions: MissionCharterVersion[];
   initiatives?: string[];
   grant: MissionGrant;

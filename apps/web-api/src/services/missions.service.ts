@@ -172,6 +172,7 @@ export class MissionsService {
         personalities: opts.personalities,
         config: opts.config,
         secrets: opts.secrets,
+        stateDir: opts.dataDir,
         initiativeSaved: createInitiativeSavedProbe({
           storage: opts.storage,
           dataDir: opts.dataDir,

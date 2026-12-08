@@ -48,7 +48,9 @@ export interface MissionRuntimeView {
   judge: { alias: string; family: string } | null;
   /** The charter's `grant.git.remote`: where the mission's code lands. Null when there is no git grant. */
   codeAt: string | null;
-  /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <remote> (clone it to see the code)" with a git grant */
+  /** The charter's `workspace.folder`, as written: the host folder the box mounts, live (G-MSN-WSFOLDER). Null when unset. */
+  codeFolder: string | null;
+  /** "Model: <model> (from <personality>) · Sandbox: <provider> · Coding agent: <name> · Judge: <alias> (<family>)", then " · Code: <folder> (live)" with a workspace folder, else " · Code: <remote> (clone it to see the code)" with a git grant */
   line: string;
 }
 
@@ -67,7 +69,11 @@ export function renderRunsOnLine(
     `Sandbox: ${view.sandbox.provider ?? 'none'}`,
     `Coding agent: ${view.codingAgent.name}${view.codingAgent.name === BUILTIN_CODING_AGENT ? ' (built-in, runs as an Ethos turn)' : ''}`,
     `Judge: ${judge}`,
-    ...(view.codeAt === null ? [] : [`Code: ${view.codeAt} (clone it to see the code)`]),
+    ...(view.codeFolder !== null && view.codeFolder !== undefined
+      ? [`Code: ${view.codeFolder} (live)`]
+      : view.codeAt === null
+        ? []
+        : [`Code: ${view.codeAt} (clone it to see the code)`]),
   ].join(' · ');
 }
 
@@ -117,6 +123,7 @@ export async function resolveMissionRuntime(
   const judge = personality === undefined ? null : await ports.judge(personality.id);
 
   const codeAt = input.charter?.grant?.git?.remote ?? null;
-  const parts = { model, sandbox, codingAgent, judge, codeAt };
+  const codeFolder = workspace?.folder ?? null;
+  const parts = { model, sandbox, codingAgent, judge, codeAt, codeFolder };
   return { ...parts, line: renderRunsOnLine(parts, input.personalityId) };
 }

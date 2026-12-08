@@ -232,6 +232,7 @@ export const GUARANTEE_IDS = [
   'G-MSN-LAND',
   'G-MSN-GOALAPPROVE',
   'G-MSN-BLOCKED',
+  'G-MSN-WSFOLDER',
 ] as const;
 
 /** One published guarantee's id. See {@link GUARANTEE_IDS}. */

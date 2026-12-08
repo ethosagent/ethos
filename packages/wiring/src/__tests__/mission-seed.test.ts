@@ -1,9 +1,9 @@
 // Seeding the box workspace of a native mission goal (`goal:<id>`): /workspace/repo is cloned from a
 // HOST bundle of the remote's main, or `git init`ed when the remote is empty; never a network clone.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { seedGoalWorkspace } from '../mission-git-transfer';
+import { createBundleTransfer, seedGoalWorkspace } from '../mission-git-transfer';
 import { type GitRig, git, gitRig } from './mission-git-rig';
 
 let rig: GitRig;
@@ -125,6 +125,75 @@ describe('seedGoalWorkspace', () => {
     const out = await seed(rig, { boxes: noStdin });
     expect((out as { error: string }).error).toContain('mission_seed_failed');
     expect(await seed(rig, { boxes: rig.noBox })).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+  });
+});
+
+// G-MSN-WSFOLDER: with the owner's folder mounted at /workspace/repo the box's git dir is
+// /workspace/.mission-git (GIT_DIR in the container env), so the host folder holds working files only.
+describe('seedGoalWorkspace with a mounted workspace folder', () => {
+  const mountedSeed = (r: GitRig) => seed(r, { mounted: async () => true });
+
+  it('inits with the git dir outside the folder: files in the folder, no .git there, marker excluded', async () => {
+    rig = gitRig({ mounted: true });
+    mkdirSync(rig.boxRepo);
+    writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+    expect(existsSync(join(rig.boxGitDir, 'HEAD'))).toBe(true);
+    expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe(
+      '# m1\n\nCreated by an Ethos mission.\n',
+    );
+    expect(rig.boxGit('log', '-1', '--format=%s')).toBe('mission m1: start');
+    expect(rig.boxGit('ls-tree', '-r', '--name-only', 'HEAD')).toBe('README.md');
+    expect(rig.boxGit('status', '--porcelain')).toBe('');
+    expect(rig.boxGit('config', '--local', 'user.name')).toBe('Ethos mission m1');
+  });
+
+  it('clones the remote main into the folder with no .git in it and no origin', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+    expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe('seed');
+    expect(rig.boxGit('rev-parse', 'HEAD')).toBe(git(rig.bare, 'rev-parse', 'refs/heads/main'));
+    expect(rig.boxGit('symbolic-ref', '--short', 'HEAD')).toBe('main');
+    expect(rig.boxGit('remote')).toBe('');
+    expect(rig.boxGit('config', '--local', 'user.email')).toBe('mission-m1@ethos.invalid');
+  });
+
+  it('commits land in the outside git dir, and a bundle of them leaves the folder git-free', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    await mountedSeed(rig);
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'x');
+    rig.boxGit('add', 'work.txt');
+    rig.boxGit('checkout', '-q', '-b', 'feature');
+    rig.boxGit('commit', '-q', '-m', 'work');
+    const sha = rig.boxGit('rev-parse', 'HEAD');
+    const out = await createBundleTransfer({
+      host: rig.host,
+      boxes: rig.boxes,
+      stagingDirOf: rig.stagingDirOf,
+    })({ missionId: 'm1', workspaceKey: 'goal:g1', branch: 'feature', sha });
+    expect(out).toMatchObject({ ok: true });
+    expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+    expect(readdirSync(rig.boxRepo).sort()).toEqual(['README.md', 'work.txt']);
+  });
+
+  it('is idempotent: an existing git dir is left alone and the folder work is kept', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    await mountedSeed(rig);
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'in progress');
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('in progress');
+  });
+
+  it('a second box over the same folder (new git dir) re-seeds without losing an untracked file', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    await mountedSeed(rig);
+    writeFileSync(join(rig.boxRepo, 'notes.txt'), 'keep me');
+    rmSync(rig.boxGitDir, { recursive: true, force: true });
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(readFileSync(join(rig.boxRepo, 'notes.txt'), 'utf8')).toBe('keep me');
     expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
   });
 });

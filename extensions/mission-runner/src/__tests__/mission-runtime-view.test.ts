@@ -139,6 +139,26 @@ describe('resolveMissionRuntime', () => {
     expect(none.line).not.toContain('Code:');
   });
 
+  it('a workspace folder says the code is live in it, and wins over the git remote line', async () => {
+    const withFolder = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: {
+        workspace: { provider: 'docker', coding_agent: 'ethos', folder: '~/ethos-work/auth' },
+        grant: { git: { remote: '/srv/git/app.git' } },
+      },
+    });
+    expect(withFolder.codeFolder).toBe('~/ethos-work/auth');
+    expect(withFolder.codeAt).toBe('/srv/git/app.git');
+    expect(withFolder.line).toContain(' · Code: ~/ethos-work/auth (live)');
+    expect(withFolder.line).not.toContain('clone it to see the code');
+    expect(renderRunsOnLine(withFolder)).toBe(withFolder.line);
+    const plain = await resolveMissionRuntime(ports(), {
+      personalityId: 'engineer',
+      charter: charter(),
+    });
+    expect(plain.codeFolder).toBeNull();
+  });
+
   it('is resolved live on every call, not cached', async () => {
     const judge = vi.fn(async () => null);
     const p = ports({ judge });

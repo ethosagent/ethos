@@ -3,6 +3,9 @@
 // Image: ETHOS_TEST_DOCKER_IMAGE, default `alpine:3` (busybox sh, tr, grep, cat).
 //   ETHOS_TEST_DOCKER_IMAGE=node:24-bookworm pnpm vitest run extensions/execution-docker-box/src/__tests__/provider.docker.test.ts
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runSandboxProviderConformance } from '@ethosagent/execution-sandbox/conformance';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createDockerBoxProvider } from '../index';
@@ -61,6 +64,58 @@ describe.skipIf(!ready)(`docker box provider against a live daemon (${image})`, 
     await p.destroy(h);
     await p.destroy(h);
     expect(await p.status(h)).toBe('gone');
+  }, 120_000);
+
+  // G-MSN-WSFOLDER, for real: the one mount is the owner's folder, live, and the git dir stays outside it.
+  it('mounts the workspace folder read-write: a file written in the box is on the host, and no .git is', async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'ethos-ws-live-')));
+    try {
+      const p = createDockerBoxProvider(
+        { config: {}, secrets: noSecrets, logger: silentLogger },
+        { workspaceMount: async () => ({ hostPath: folder }) },
+      );
+      const h = await p.create(specOf({ template: image }));
+      created.push(h.providerId);
+      const inspect = JSON.parse(docker('inspect', h.providerId).stdout)[0];
+      expect(inspect.Mounts).toHaveLength(1);
+      expect(inspect.Mounts[0]).toMatchObject({
+        Type: 'bind',
+        Source: folder,
+        Destination: '/workspace/repo',
+        RW: true,
+      });
+      expect(inspect.HostConfig.Privileged).toBe(false);
+      expect(inspect.HostConfig.CapDrop).toEqual(['ALL']);
+      expect(inspect.Config.Env).toContain('GIT_DIR=/workspace/.mission-git');
+      expect(inspect.Config.Env).toContain('GIT_WORK_TREE=/workspace/repo');
+
+      const out = await drain(
+        p.exec(h, 'echo from-box > /workspace/repo/note.txt; echo "$GIT_DIR"', { env: {} }),
+      );
+      expect(out.at(-1)).toEqual({ stream: 'exit', code: 0 });
+      expect(readFileSync(join(folder, 'note.txt'), 'utf8')).toBe('from-box\n');
+
+      const hasGit = await drain(p.exec(h, 'command -v git', { env: {} }));
+      if (hasGit.at(-1)?.stream === 'exit' && (hasGit.at(-1) as { code: number }).code === 0) {
+        const g = await drain(
+          p.exec(
+            h,
+            'cd /workspace/repo && git init -q -b main && git add note.txt && ' +
+              'git -c user.name=t -c user.email=t@x commit -q -m one && git rev-parse --git-dir',
+            { env: {} },
+          ),
+        );
+        expect(g.map((c) => (c.stream === 'stdout' ? c.data : '')).join('')).toContain(
+          '/workspace/.mission-git',
+        );
+        expect(existsSync(join(folder, '.git'))).toBe(false);
+        expect(readdirSync(folder)).toEqual(['note.txt']);
+      }
+      await p.destroy(h);
+      expect(readFileSync(join(folder, 'note.txt'), 'utf8')).toBe('from-box\n');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }, 120_000);
 
   it('kills the running command when the timeout fires', async () => {

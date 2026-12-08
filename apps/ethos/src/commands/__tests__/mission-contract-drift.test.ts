@@ -101,6 +101,8 @@ describe('missions contract drift', () => {
       check_image: true,
       think_ports: true,
       network: true,
+      workspace_folder: true,
+      workspace_folder_live: true,
     };
     expect([...MissionStateSchema.options].sort()).toEqual(Object.keys(states).sort());
     expect(MissionLevelSchema.options.map((o) => String(o.value)).sort()).toEqual(

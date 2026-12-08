@@ -1081,6 +1081,16 @@
                 }
               ]
             },
+            "codeFolder": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "codingAgent": {
               "additionalProperties": false,
               "properties": {
@@ -1680,7 +1690,9 @@
                   "merge_path",
                   "check_image",
                   "think_ports",
-                  "network"
+                  "network",
+                  "workspace_folder",
+                  "workspace_folder_live"
                 ],
                 "type": "string"
               },

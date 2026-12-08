@@ -3,8 +3,14 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { GitBundleOf } from '@ethosagent/tools-missions';
 import type { MissionBoxes } from './mission-act-wiring';
-import { inBox, MISSION_REPO_DIR, REPO_BOX_TIMEOUT_MS } from './mission-docker-host';
+import {
+  inBox,
+  MISSION_GIT_DIR,
+  MISSION_REPO_DIR,
+  REPO_BOX_TIMEOUT_MS,
+} from './mission-docker-host';
 import type { HostGit } from './mission-host-git';
+import { MISSION_MARKER } from './mission-workspace-folder';
 
 /**
  * Moving git history between a mission's box and the host, as a base64 git bundle over the sandbox
@@ -35,6 +41,19 @@ const BUNDLE_SCRIPT =
 const CLONE_SCRIPT =
   'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
   'git clone -q -b main "$f" "$1"; git -C "$1" remote remove origin';
+
+/**
+ * G-MSN-WSFOLDER, a mounted folder: the repo is made by `git init` in the folder with the container's
+ * `GIT_DIR`/`GIT_WORK_TREE` (git dir outside the mount), the bundle is fetched and the tree reset to it, so
+ * no `.git` lands in the host folder (`git clone` would need `--separate-git-dir`, which writes a `.git` file
+ * there). `$1` is the marker file name: it is excluded from git so `git add -A` never commits it.
+ * Pinned by mission-seed.test.ts ("with a mounted workspace folder").
+ */
+const MOUNTED_INIT_SCRIPT =
+  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"';
+const MOUNTED_CLONE_SCRIPT =
+  'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
+  `${MOUNTED_INIT_SCRIPT}; git fetch -q "$f" refs/heads/main; git reset -q --hard FETCH_HEAD`;
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
 const README_SCRIPT = 'printf \'# %s\\n\\nCreated by an Ethos mission.\\n\' "$2" > "$1/README.md"';
@@ -109,7 +128,11 @@ export type SeedResult = { ok: true } | { ok: false; error: string };
  * alone; a mission with no box (the host provider) is skipped. Every failure is `mission_seed_failed`.
  */
 export async function seedGoalWorkspace(
-  d: TransferDeps & { remoteOf(missionId: string): Promise<string | undefined> },
+  d: TransferDeps & {
+    remoteOf(missionId: string): Promise<string | undefined>;
+    /** The mission's box mounts its `workspace.folder`: the git dir is `MISSION_GIT_DIR`, outside the folder. */
+    mounted?(missionId: string): Promise<boolean>;
+  },
   o: { missionId: string; workspaceKey: string },
 ): Promise<SeedResult> {
   const failed = (why: string): SeedResult => ({ ok: false, error: `mission_seed_failed: ${why}` });
@@ -121,12 +144,14 @@ export async function seedGoalWorkspace(
     return failed('box_unavailable');
   }
   if (manager === null) return { ok: true };
+  const mounted = (await d.mounted?.(missionId)) === true;
   const box = (argv: string[], stdin?: string) =>
     inBox(d.boxes, argv, {
       missionId,
       key: o.workspaceKey,
       timeoutMs: REPO_BOX_TIMEOUT_MS,
       ...(stdin !== undefined ? { stdin } : {}),
+      ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
     });
   // A fresh repo has no identity, so `git commit` in the box would fail. Repo-local, as argv (the
   // id never reaches a shell: `inBox` quotes each element). Pinned by mission-seed.test.ts.
@@ -137,7 +162,7 @@ export async function seedGoalWorkspace(
       name.code === 0 ? await cfg('user.email', `mission-${missionId}@ethos.invalid`) : name;
     return mail.code === 0;
   };
-  const present = await box(['test', '-d', `${MISSION_REPO_DIR}/.git`]);
+  const present = await box(['test', '-d', mounted ? MISSION_GIT_DIR : `${MISSION_REPO_DIR}/.git`]);
   if (present.code === 0) return { ok: true };
 
   const remote = await d.remoteOf(missionId);
@@ -154,7 +179,9 @@ export async function seedGoalWorkspace(
     mainSha = listed.stdout.trim();
   }
   if (mainSha === '') {
-    const init = await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
+    const init = mounted
+      ? await box(['sh', '-c', MOUNTED_INIT_SCRIPT, 'sh', MISSION_MARKER])
+      : await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
     if (init.code !== 0) return failed('init_failed');
     if (!(await setIdentity())) return failed('identity_failed');
     // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
@@ -190,12 +217,19 @@ export async function seedGoalWorkspace(
     if (made.code !== 0) return failed('bundle_failed');
     const bytes = readFileSync(file);
     if (bytes.length > MAX_BUNDLE_BYTES) return failed('bundle_too_large');
-    const cloned = await inBox(d.boxes, ['sh', '-c', CLONE_SCRIPT, 'sh', MISSION_REPO_DIR], {
-      missionId,
-      key: o.workspaceKey,
-      stdin: bytes.toString('base64'),
-      timeoutMs: REPO_BOX_TIMEOUT_MS,
-    });
+    const cloned = await inBox(
+      d.boxes,
+      mounted
+        ? ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER]
+        : ['sh', '-c', CLONE_SCRIPT, 'sh', MISSION_REPO_DIR],
+      {
+        missionId,
+        key: o.workspaceKey,
+        stdin: bytes.toString('base64'),
+        timeoutMs: REPO_BOX_TIMEOUT_MS,
+        ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
+      },
+    );
     if (cloned.code !== 0) return failed('clone_failed');
     return (await setIdentity()) ? { ok: true } : failed('identity_failed');
   } catch {

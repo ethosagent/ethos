@@ -44,6 +44,7 @@ export function tuiMissionsCommands(
         personalities: loop.personalities,
         config: async () => config,
         secrets: await getSecretsResolver(),
+        stateDir: ethosDir(),
       });
       return createStandaloneMissions({
         storage,

@@ -132,10 +132,10 @@ The Sandboxes page shows the same notes in the provider cell: "egress: not enfor
 ## Docker {#docker}
 
 - Runs boxes on your own Docker daemon (Docker Desktop). No credential and no keys: set `execution.sandbox.provider: docker`, and `execution.sandbox.template` to an image (default `node:24-bookworm`).
-- Each box is a container labelled `ethos.sandbox=managed`, with all capabilities dropped, `no-new-privileges`, memory, cpu and pids limits, no host mounts and no docker socket. Only labelled containers are ever touched.
+- Each box is a container labelled `ethos.sandbox=managed`, with all capabilities dropped, `no-new-privileges`, memory, cpu and pids limits, no docker socket, and no host mount except one: a mission's `workspace.folder`, vetted on the host and mounted read-write at `/workspace/repo` (ADR 0016). Only labelled containers are ever touched.
 - Egress is on or off for the life of the box. A block-all plan means no network, so a git seed over the network fails; an allowlist is refused (`unsupported`), not widened.
 - Hibernate is `docker stop`; a restore is `docker start`. Files stay, processes do not.
-- A host path cannot be seeded: there is no host mount.
+- A host path cannot be seeded, and there is no general host mount. The one exception is a mission's `workspace.folder`.
 - Not live-verified. See `extensions/execution-docker-box/README.md`; the daemon test is `provider.docker.test.ts`, which skips when Docker is stopped.
 
 ## Run the live check {#live}

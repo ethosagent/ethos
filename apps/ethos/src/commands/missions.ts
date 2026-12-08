@@ -743,6 +743,7 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     config: async () => config,
     secrets: await getSecretsResolver(),
     initiativeSaved: createInitiativeSavedProbe({ storage, dataDir }),
+    stateDir: dataDir,
   });
   const standalone = createStandaloneMissions({
     storage,

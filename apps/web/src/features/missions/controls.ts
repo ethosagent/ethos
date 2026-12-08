@@ -41,6 +41,12 @@ export const CHARTER_CONTROLS: readonly CharterControl[] = [
     'text',
     'The agent that writes code. Default: claude.',
   ),
+  c(
+    'workspace.folder',
+    'Workspace folder',
+    'text',
+    'A new or empty folder on this machine that the box works in, live. Empty keeps the code sealed in the box.',
+  ),
   c('versions', 'Versions', 'json', 'A list of { id, done_when }. At least one.'),
   c('initiatives', 'Initiatives', 'json', 'Initiative ids this mission takes over, as a list.'),
   c('grant.github', 'Grant: GitHub', 'json', 'Repositories and what it may do in them.'),

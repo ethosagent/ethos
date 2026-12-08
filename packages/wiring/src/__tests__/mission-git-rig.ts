@@ -6,7 +6,12 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecChunk } from '@ethosagent/types';
-import { FIXED_DOCKER_PATH, MISSION_REPO_DIR, whichOnPath } from '../mission-docker-host';
+import {
+  FIXED_DOCKER_PATH,
+  MISSION_GIT_DIR,
+  MISSION_REPO_DIR,
+  whichOnPath,
+} from '../mission-docker-host';
 import { createHostGitExec, type HostGit } from '../mission-host-git';
 
 export const GIT_ENV = {
@@ -32,6 +37,10 @@ export interface GitRig {
   bare: string;
   /** The box's `/workspace/repo`. */
   boxRepo: string;
+  /** The box's `/workspace/.mission-git` (used only by a `mounted` rig). */
+  boxGitDir: string;
+  /** `git <args>` in the box repo with the box's own environment (GIT_DIR/GIT_WORK_TREE when mounted). */
+  boxGit(...args: string[]): string;
   stateDir: string;
   /** The verify root (`<root>/cache/mission-verify`): outside `stateDir`. */
   verifyRoot: string;
@@ -52,10 +61,17 @@ export function installHook(bare: string, name: string, body: string): void {
   chmodSync(file, 0o755);
 }
 
-export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean } = {}): GitRig {
+export function gitRig(
+  opts: { remote?: string | undefined; bareMain?: boolean; mounted?: boolean } = {},
+): GitRig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ethos-host-git-')));
   const bare = join(root, 'granted.git');
   const boxRepo = join(root, 'box-repo');
+  // A mounted box (G-MSN-WSFOLDER): the repo dir is the host folder, the git dir is outside it, and the
+  // container env carries GIT_DIR / GIT_WORK_TREE for every exec, as `docker run -e` does.
+  const boxGitDir = join(root, 'box-git');
+  const boxEnv: Record<string, string> =
+    opts.mounted === true ? { GIT_DIR: boxGitDir, GIT_WORK_TREE: boxRepo } : {};
   const stateDir = join(root, 'state');
   // Outside the state dir, like the production cache root (H1); never the real ~/Library/Caches.
   const verifyRoot = join(root, 'cache', 'mission-verify');
@@ -83,7 +99,8 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
     verifyRoot,
   });
   const boxCalls: BoxCall[] = [];
-  const map = (s: string) => s.replaceAll(MISSION_REPO_DIR, boxRepo);
+  const map = (s: string) =>
+    s.replaceAll(MISSION_GIT_DIR, boxGitDir).replaceAll(MISSION_REPO_DIR, boxRepo);
   const manager = {
     capabilities: { stdin: true },
     async exec(key: string, cmd: string, o: { cwd?: string; stdin?: string }) {
@@ -92,7 +109,7 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
       mkdirSync(boxRepo, { recursive: true });
       const child = spawn('/bin/sh', ['-c', map(cmd)], {
         cwd: cwd ?? root,
-        env: GIT_ENV,
+        env: { ...GIT_ENV, ...boxEnv },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       const out: ExecChunk[] = [];
@@ -112,6 +129,13 @@ export function gitRig(opts: { remote?: string | undefined; bareMain?: boolean }
     root,
     bare,
     boxRepo,
+    boxGitDir,
+    boxGit: (...args) =>
+      execFileSync('git', args, {
+        cwd: boxRepo,
+        env: { ...GIT_ENV, ...boxEnv },
+        encoding: 'utf8',
+      }).trim(),
     stateDir,
     verifyRoot,
     host,

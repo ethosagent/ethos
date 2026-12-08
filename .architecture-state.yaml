@@ -213,8 +213,8 @@ register_anchors:
 
   G-MSN-LEVEL:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 55, contains: "export const LEVEL_ACTION_CLASSES" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 341, contains: "export const MAX_AVAILABLE_LEVEL" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 350, contains: "export function checkCharterAgainstConstitution" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 344, contains: "export const MAX_AVAILABLE_LEVEL" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 353, contains: "export function checkCharterAgainstConstitution" }
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
 
   G-MSN-ACTIVE:
@@ -233,7 +233,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 99, contains: "export class MissionAutoDecider" }
     - { path: extensions/mission-runner/src/yolo.ts, line: 184, contains: "#allow(d: AutoDecision)" }
-    - { path: extensions/mission-runner/src/charter.ts, line: 360, contains: "'yolo_not_allowed'" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 363, contains: "'yolo_not_allowed'" }
 
   G-MSN-APPROVE:
     - { path: extensions/mission-runner/src/tell/questions.ts, line: 645, contains: "takeApproval(missionId: string" }
@@ -307,7 +307,7 @@ register_anchors:
 
   G-MSN-GITREPO:
     - { path: extensions/tools-missions/src/git.ts, line: 243, contains: "await deps.bundleOf(" }
-    - { path: packages/wiring/src/mission-git-transfer.ts, line: 53, contains: "export function createBundleTransfer" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 72, contains: "export function createBundleTransfer" }
 
   G-MSN-GITHOST:
     - { path: packages/wiring/src/mission-host-git.ts, line: 206, contains: "export function createHostGitExec" }
@@ -319,7 +319,7 @@ register_anchors:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 261, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 273, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
@@ -340,6 +340,9 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
     - { path: extensions/mission-runner/src/tell/blocked.ts, line: 142, contains: "export function noteBlocked" }
+  G-MSN-WSFOLDER:
+    - { path: packages/wiring/src/mission-workspace-folder.ts, line: 173, contains: "export function vetWorkspaceFolder" }
+    - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
@@ -478,6 +481,7 @@ tiers:
       - packages/wiring/src/initiatives.ts
       - packages/wiring/src/mission-host-git.ts
       - packages/wiring/src/mission-git-transfer.ts
+      - packages/wiring/src/mission-workspace-folder.ts
       - packages/wiring/src/mission-act-binding.ts
       - packages/wiring/src/mission-verify-workspace.ts
       - packages/wiring/src/mission-verified-sha.ts

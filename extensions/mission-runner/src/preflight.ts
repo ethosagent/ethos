@@ -48,9 +48,21 @@ export interface PreflightProbes {
    * think turn; `buildThinkParts`). `false` means no version is ever planned. `null`: cannot tell.
    */
   thinkPortsComposed?(): Promise<boolean | null>;
+  /**
+   * The host vet of `workspace.folder` (`vetWorkspaceFolder`, wiring; `claim: false`, so it changes nothing):
+   * `{ ok: true }`, or the refusal with its code, message and fix. `null`: cannot tell.
+   */
+  workspaceFolder?(
+    folder: string,
+    o: { missionId: string; gitRemote?: string },
+  ): Promise<WorkspaceFolderVerdict | null>;
   /** The granted `host:port`s the personality's network policy blocks; empty when none. `null`: cannot tell. */
   networkBlocked?(personalityId: string, hosts: readonly string[]): Promise<string[] | null>;
 }
+
+export type WorkspaceFolderVerdict =
+  | { ok: true }
+  | { ok: false; code: string; message: string; fix: string };
 
 export type PreflightCheckId =
   | 'schema'
@@ -68,7 +80,9 @@ export type PreflightCheckId =
   | 'merge_path'
   | 'check_image'
   | 'think_ports'
-  | 'network';
+  | 'network'
+  | 'workspace_folder'
+  | 'workspace_folder_live';
 
 export interface PreflightCheck {
   id: PreflightCheckId;

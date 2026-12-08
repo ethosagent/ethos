@@ -1,7 +1,15 @@
 // The shared missions surface (plan missions Task 1.9): real preflight probes with fakes for the
 // host, the "Runs on" ports, the constitution `missions` writer and the standalone runtime.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeConstitutionBlock } from '@ethosagent/initiative-runner';
@@ -46,7 +54,8 @@ function env(over: Partial<MissionEnvironmentDeps> = {}, config: Config | null =
 let home: string;
 let dataDir: string;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'ethos-mission-surface-'));
+  // The real path: a workspace folder under a symlinked temp dir (/var on macOS) is refused by design.
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'ethos-mission-surface-')));
   dataDir = join(home, '.ethos');
   mkdirSync(dataDir, { recursive: true });
 });
@@ -329,6 +338,22 @@ describe('createMissionEnvironment setup probes (preflight stalls)', () => {
     expect(s?.sandboxProviders).not.toContain('sandbox-docker');
     expect((await env({}, CONFIG).probes.setupSettings?.())?.verifier.mode).toBe('off');
     expect(await env({}, null).probes.setupSettings?.()).toBeNull();
+  });
+
+  // G-MSN-WSFOLDER: the preflight vet is `vetWorkspaceFolder` with `claim: false`.
+  it('workspaceFolder vets without creating anything, and cannot tell without a state dir', async () => {
+    const e = env({ stateDir: dataDir, homeDir: home });
+    const ok = await e.probes.workspaceFolder?.('~/work/auth', { missionId: 'm1' });
+    expect(ok).toEqual({ ok: true });
+    expect(existsSync(join(home, 'work'))).toBe(false);
+    const inState = await e.probes.workspaceFolder?.(join(dataDir, 'x'), { missionId: 'm1' });
+    expect(inState).toMatchObject({ ok: false, code: 'workspace_folder_state_dir' });
+    const remote = await e.probes.workspaceFolder?.('~/work/auth', {
+      missionId: 'm1',
+      gitRemote: join(home, 'work'),
+    });
+    expect(remote).toMatchObject({ ok: false, code: 'workspace_folder_git_remote' });
+    expect(await env().probes.workspaceFolder?.('~/work/auth', { missionId: 'm1' })).toBeNull();
   });
 
   it('gitRemoteExists and networkBlocked', async () => {

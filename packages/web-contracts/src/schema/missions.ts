@@ -119,6 +119,8 @@ export const MissionRunsOnSchema = z.object({
   judge: z.object({ alias: z.string(), family: z.string() }).nullable(),
   /** The charter's `grant.git.remote`, where the code lands; null (or absent) with no git grant. */
   codeAt: z.string().nullable().optional(),
+  /** The charter's `workspace.folder`: the host folder the box mounts live; null (or absent) when unset. */
+  codeFolder: z.string().nullable().optional(),
   /** The whole "Runs on" line, as `ethos missions show` prints it. */
   line: z.string(),
 });
@@ -446,6 +448,8 @@ export const MissionPreflightCheckSchema = z.object({
     'check_image',
     'think_ports',
     'network',
+    'workspace_folder',
+    'workspace_folder_live',
   ]),
   /** `skipped`: this host could not honestly run the check; `message` says why. */
   status: z.enum(['pass', 'fail', 'warn', 'skipped']),
@@ -544,6 +548,7 @@ export const MISSION_CHARTER_FIELD_KEYS: readonly string[] = [
   'mode',
   'workspace.provider',
   'workspace.coding_agent',
+  'workspace.folder',
   'versions',
   'initiatives',
   'grant.github',

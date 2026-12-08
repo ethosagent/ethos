@@ -99,6 +99,24 @@ describe('exec and files', () => {
     expect(calls.filter((c) => c.args[0] === 'exec')).toEqual([]);
   });
 
+  it.each([
+    'relative/dir',
+    '',
+    '/',
+    '/a,target=/etc',
+    '/a\nb',
+    '/a\0b',
+    '/a"b',
+    '/var/run/docker.sock',
+    '/a/../etc',
+  ])('refuses a workspace mount source %j before any docker process', async (hostPath) => {
+    const { provider, calls } = providerWith(undefined, {
+      workspaceMount: async () => ({ hostPath }),
+    });
+    await expect(provider.create(specOf())).rejects.toThrow(/mount/);
+    expect(calls).toEqual([]);
+  });
+
   it('refuses a command with a NUL byte', async () => {
     const { provider, calls } = providerWith();
     await expect(drain(provider.exec(H, 'id\0', { env: {} }))).rejects.toThrow(/command/);

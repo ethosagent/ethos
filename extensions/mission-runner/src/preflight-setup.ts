@@ -226,6 +226,66 @@ async function charterChecks(
   return out;
 }
 
+/** The only sandbox provider that mounts `workspace.folder` (`execution-docker-box`'s `workspaceMount`). */
+const FOLDER_PROVIDER = 'docker';
+
+/**
+ * `workspace_folder` (G-MSN-WSFOLDER): the host vet of the folder the box mounts, and the standing
+ * `workspace_folder_live` warning. Both only for a charter that sets `workspace.folder`. A folder on any
+ * provider but `docker` would silently not be mounted, so it fails. The vet is a probe
+ * (`vetWorkspaceFolder`, `claim: false`): its refusal keeps its code and Fix line.
+ */
+async function workspaceFolderChecks(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck[]> {
+  const folder = charter.workspace?.folder;
+  if (folder === undefined) return [];
+  const provider = charter.workspace?.provider ?? input.defaultSandboxProvider;
+  const remote = charter.grant.git?.remote;
+  const vet = input.probes.workspaceFolder;
+  let main: PreflightCheck;
+  if (provider !== undefined && provider !== FOLDER_PROVIDER) {
+    main = {
+      id: 'workspace_folder',
+      status: 'fail',
+      code: 'workspace_folder_provider',
+      message: `workspace.folder is set but the sandbox provider is "${provider}", and only "${FOLDER_PROVIDER}" mounts it`,
+      fix: `set workspace.provider: ${FOLDER_PROVIDER} in the charter, or remove workspace.folder`,
+    };
+  } else {
+    const r = await ask(
+      'workspace_folder',
+      vet &&
+        (() => vet(folder, { missionId: charter.id, ...(remote ? { gitRemote: remote } : {}) })),
+      'no probe is wired for the workspace folder, so it was not checked',
+    );
+    if ('check' in r) main = r.check;
+    else if (r.value === null) {
+      main = skipped('workspace_folder', 'this host cannot check the workspace folder');
+    } else if (r.value.ok) main = pass('workspace_folder');
+    else {
+      main = {
+        id: 'workspace_folder',
+        status: 'fail',
+        code: r.value.code,
+        message: r.value.message,
+        fix: r.value.fix,
+      };
+    }
+  }
+  return [
+    main,
+    {
+      id: 'workspace_folder_live',
+      status: 'warn',
+      code: 'workspace_folder_live',
+      message: `the agent writes straight into ${folder}, including files an IDE, git, direnv or npm runs on its own (.git, .envrc, .vscode/tasks.json, package.json scripts); opening the folder in an IDE that auto-runs tasks, or running git, direnv or npm there, runs what the agent wrote, as you`,
+      fix: `to look at the code safely, clone the granted git remote${remote ? ` (${remote})` : ''} instead; if you do open ${folder}, turn auto-run off first and read .git, .envrc and package.json before running anything`,
+    },
+  ];
+}
+
 /**
  * `think_ports`: a level 1+ mission plans each version through the host's planning turn. A host that
  * did not compose it never plans, so the mission would sit locked with nothing to do. There is no
@@ -262,6 +322,7 @@ export async function setupChecks(
   input: PreflightInput,
 ): Promise<PreflightCheck[]> {
   const out = await charterChecks(charter, input);
+  out.push(...(await workspaceFolderChecks(charter, input)));
   if (charter.level >= 1) out.push(await thinkPortsCheck(input));
   if (charter.level >= 1) {
     const probe = input.probes.setupSettings;

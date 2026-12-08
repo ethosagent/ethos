@@ -168,6 +168,13 @@ type BoxManager = NonNullable<Awaited<ReturnType<MissionBoxes['managerFor']>>>;
 /** The mission repo inside the box: the seed clone's default dir (`seedGoalWorkspace`, `createMissionGitExec`, deploy). */
 export const MISSION_REPO_DIR = `${SANDBOX_WORKSPACE_ROOT}/repo`;
 
+/**
+ * The box's git dir when the workspace folder is mounted (G-MSN-WSFOLDER): inside the box only, so the
+ * mounted host folder never holds a `.git`. The container env (`GIT_DIR`, `GIT_WORK_TREE`, set at
+ * `docker run` by execution-docker-box) points every git in the box at it.
+ */
+export const MISSION_GIT_DIR = `${SANDBOX_WORKSPACE_ROOT}/.mission-git`;
+
 /** The wall-clock cap of a box script that moves a repo (bundle, seed clone, state read). */
 export const REPO_BOX_TIMEOUT_MS = 300_000;
 

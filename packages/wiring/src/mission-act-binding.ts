@@ -29,6 +29,7 @@ import {
   type MaterializeResult,
   verifyRootOf,
 } from './mission-verify-workspace';
+import type { MissionWorkspaceMounts } from './mission-workspace-folder';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
 type RunPlan = NonNullable<GoalRunnerConfig['runPlan']>;
@@ -125,6 +126,11 @@ export function createMissionActBinding(deps: {
    * a directory in the OS cache dir that is outside every state dir (H1, G-MSN-VERIFY).
    */
   hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn; verifyRoot?: string };
+  /**
+   * G-MSN-WSFOLDER: the docker box provider's mount resolver, built before the sandbox runtime and bound
+   * here once the mission runtime exists (`bind`). Absent: no mission box mounts anything.
+   */
+  workspaceMounts?: MissionWorkspaceMounts;
 }): MissionActBinding {
   let act: MissionActRuntime | undefined;
   // Fail closed until `bind` says otherwise: nothing is contained by default.
@@ -164,6 +170,12 @@ export function createMissionActBinding(deps: {
   const verifyRoot = deps.hostGit?.verifyRoot ?? verifyRootOf(stateDir ?? '');
   const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
     act === undefined ? undefined : act.gitRemoteOf(missionId);
+  // The box mounts the folder only on the docker box provider (the one that takes `workspaceMount`); the
+  // seed must put the git dir where that box's GIT_DIR points (`MISSION_GIT_DIR`), so ask both.
+  const mounted = async (missionId: string): Promise<boolean> =>
+    act !== undefined &&
+    (await act.workspaceFolderOf(missionId)) !== undefined &&
+    (await act.providerOf(missionId)) === 'docker';
   const gitBin =
     deps.hostGit === undefined
       ? null
@@ -200,7 +212,7 @@ export function createMissionActBinding(deps: {
     const runner = await act?.runnerFor(goal.id);
     if (runner?.kind === 'native') {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, mounted },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) return { ok: false, code: 'seed_failed' };
@@ -242,7 +254,7 @@ export function createMissionActBinding(deps: {
     const mission = goalId === null ? null : runtime.missionOfGoalKey(`goal:${goalId}`);
     if (mission !== null) {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, mounted },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) {
@@ -352,6 +364,10 @@ export function createMissionActBinding(deps: {
     },
     bind: (runtime, backgroundJobs, containedIn) => {
       act = runtime;
+      deps.workspaceMounts?.bind({
+        missionOfGoalKey: (key) => runtime.missionOfGoalKey(key),
+        workspaceFolderOf: (missionId) => runtime.workspaceFolderOf(missionId),
+      });
       jobs = backgroundJobs;
       contained = containedIn ?? (() => false);
     },

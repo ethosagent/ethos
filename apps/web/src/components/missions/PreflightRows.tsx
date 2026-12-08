@@ -24,6 +24,8 @@ const LABEL: Record<MissionPreflightCheck['id'], string> = {
   check_image: 'Check image is pinned',
   think_ports: 'This host plans versions',
   network: 'Personality network policy allows the granted hosts',
+  workspace_folder: 'Workspace folder is safe to mount',
+  workspace_folder_live: 'Workspace folder is live on this machine',
 };
 
 /** The setup check's answer as rows: what was checked, how it came out, and the fix when it did not. */

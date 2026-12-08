@@ -23,8 +23,10 @@ import {
 } from '@ethosagent/execution-agentcore';
 import { createDaytonaSandboxProvider, DAYTONA_LIVE_VERIFIED } from '@ethosagent/execution-daytona';
 import {
+  createDockerBoxProvider,
   createDockerBoxSandboxProvider,
   DOCKER_BOX_LIVE_VERIFIED,
+  type DockerBoxDeps,
 } from '@ethosagent/execution-docker-box';
 import { createE2BSandboxProvider, E2B_LIVE_VERIFIED } from '@ethosagent/execution-e2b';
 import {
@@ -120,6 +122,11 @@ export interface BuiltinRegistration {
   devProviders: readonly string[];
   storage: Storage;
   dataDir: string;
+  /**
+   * G-MSN-WSFOLDER: the docker box provider's `workspaceMount` (`createMissionWorkspaceMounts().mountFor`).
+   * Absent: a docker box never mounts anything. No other provider takes it.
+   */
+  dockerWorkspaceMount?: DockerBoxDeps['workspaceMount'];
 }
 
 /**
@@ -144,7 +151,14 @@ export function registerSandboxBuiltins(
 ): void {
   for (const [name, b] of Object.entries(BUILTIN_SANDBOX_PROVIDERS)) {
     if (!isOffered(b) && !includeUnoffered) continue;
-    if (!registry.get(name)) registry.register(name, b.factory);
+    if (registry.get(name)) continue;
+    const mount = opts.dockerWorkspaceMount;
+    registry.register(
+      name,
+      name === 'docker' && mount !== undefined
+        ? (ctx) => createDockerBoxProvider(ctx, { workspaceMount: mount })
+        : b.factory,
+    );
   }
   if (opts.devProviders.includes('fake') && !registry.get('fake')) {
     registry.register('fake', ({ config }) =>

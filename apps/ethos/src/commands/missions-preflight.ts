@@ -18,6 +18,8 @@ const CHECK_LABELS: Record<PreflightCheck['id'], string> = {
   check_image: 'check image is pinned',
   think_ports: 'this host plans versions',
   network: 'personality network policy allows the granted hosts',
+  workspace_folder: 'workspace folder is safe to mount',
+  workspace_folder_live: 'workspace folder is live on this machine',
 };
 const STATUS_WORD: Record<PreflightCheck['status'], string> = {
   pass: 'PASS',
