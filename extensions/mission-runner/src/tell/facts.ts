@@ -223,6 +223,74 @@ function fyis(events: readonly MissionEvent[], code: string) {
     .filter((x) => x.p.code === code);
 }
 
+/** Why a tool call was refused, by the refusal code, in the owner's words. */
+const REFUSED_WHY: Readonly<Record<string, string>> = {
+  host_fs: "missions work inside the sandbox, not on your computer's files",
+  host_process: 'missions cannot see the programs running on your computer',
+  network_tool: 'missions have no open internet access',
+  owner_ask: 'a mission cannot stop to ask you in the middle of a task',
+  private_read: 'missions cannot read your private memory or past chats',
+  external_interaction: 'missions cannot click or type in outside apps',
+  outbound_message: 'missions cannot send messages by themselves',
+  spend_tool: 'that tool costs money on its own',
+  human_only: 'only you can do that',
+  scheduling_not_allowed: 'missions cannot schedule work',
+  delegation_not_allowed: 'missions cannot hand work to other agents',
+  class_paused_by_breaker: 'that kind of action is paused after repeated problems',
+  gate_error: 'the safety check could not run',
+};
+
+/** `tool_blocked` events as one line per (tool, reason) with a count. */
+function refusedCalls(events: readonly MissionEvent[]): string[] {
+  const groups = new Map<string, { tool: string; code: string; n: number }>();
+  for (const e of events) {
+    if (e.kind !== 'tool_blocked') continue;
+    const p = payloadOf(e);
+    const tool = clip(text(p.tool) ?? 'a tool');
+    const code = text(p.code) ?? '';
+    const key = `${tool}\u0000${code}`;
+    const g = groups.get(key) ?? { tool, code, n: 0 };
+    g.n += 1;
+    groups.set(key, g);
+  }
+  return [...groups.values()].map(
+    (g) =>
+      `${g.n} ${g.n === 1 ? 'call' : 'calls'} to ${g.tool} ${g.n === 1 ? 'was' : 'were'} refused: ${
+        REFUSED_WHY[g.code] ?? 'it is outside what the mission may do'
+      }.`,
+  );
+}
+
+/** Goals that ended failed in the window, by their backlog item's title. */
+function failedGoals(
+  events: readonly MissionEvent[],
+  titles: ReadonlyMap<string, string>,
+): string[] {
+  const out: string[] = [];
+  for (const e of events) {
+    if (e.kind !== 'goal') continue;
+    const p = payloadOf(e);
+    if (p.code !== 'goal_ended' || (p.status !== 'failed' && p.item_state !== 'failed')) continue;
+    const title = titles.get(text(p.item_id) ?? '');
+    const detail = text(p.error) ?? text(p.reason);
+    out.push(
+      `${title === undefined ? 'A goal' : `The goal "${clip(title)}"`} failed${
+        detail === undefined ? '' : ` (${clip(detail)})`
+      }.`,
+    );
+  }
+  return out;
+}
+
+/** Item ids whose goal ended in the window: they are no longer running, whatever the backlog says. */
+function endedItemIds(events: readonly MissionEvent[]): Set<string> {
+  return new Set(
+    events
+      .filter((e) => e.kind === 'goal' && payloadOf(e).code === 'goal_ended')
+      .map((e) => text(payloadOf(e).item_id) ?? ''),
+  );
+}
+
 /**
  * What the mission did in the window besides shipping: version moves, think turns, plan items,
  * problems and open blocked reasons. Reads only the window's events (and the backlog for titles).
@@ -293,6 +361,8 @@ function collectStory(
   for (const e of events) {
     if (e.kind === 'validator_failed') observations.push(`A check failed: ${lineOf(e)}.`);
   }
+  const titles = new Map(store.listBacklog(missionId).map((b) => [b.id, b.title]));
+  observations.push(...refusedCalls(events), ...failedGoals(events, titles));
   // Per code the newest event decides: opened in the window and not cleared in it is still open.
   const blocked = openBlockedAll(events).map((b) => ({ sentence: b.sentence, fix: b.fix }));
   const cleared = new Set<BlockedCode>();
@@ -305,7 +375,6 @@ function collectStory(
   for (const code of cleared) {
     observations.push(`Resolved: ${blockedCopy(code, missionId).sentence}`);
   }
-  const titles = new Map(store.listBacklog(missionId).map((b) => [b.id, b.title]));
   const planItems = planIds.flatMap((id) => {
     const t = titles.get(id);
     return t === undefined ? [] : [clip(t)];
@@ -447,6 +516,7 @@ export function collectMissionFacts(
     spendUsd: Math.round(spendUsd * 100) / 100,
     inProgress: store
       .listBacklog(missionId, 'in_goal')
+      .filter((b) => !endedItemIds(events).has(b.id))
       .map((b) => clip(b.title))
       .slice(0, MAX_FACTS),
     next: store

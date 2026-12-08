@@ -147,6 +147,105 @@ describe('report facts: blocked, failures and version moves', () => {
   });
 });
 
+// Live report (auth-flow-local, 05:26:12): a goal started, three tool calls were refused, the goal
+// ended failed and a $1 hold settled, yet the report said "Starting the server is in progress",
+// "nothing" under Observations and "$0.02" spend.
+// Enforcers: `collectMissionFacts` (refused calls grouped per tool and reason, failed goals, no
+// failed item under "Running now", spend by window).
+describe('report facts: refused calls and failed goals', () => {
+  const ITEM = { id: 'i1', title: 'Start the strict TypeScript server' };
+  const blockedEv = (at: string, tool: string, code: string, gate = 'grant') =>
+    ev(
+      'tool_blocked',
+      at,
+      { tool, class: null, target: null, code, gate },
+      { actor: 'mission:m1' },
+    );
+  const liveEvents = (endAt = '2026-12-08T05:20:30.000Z', spentAt = '2026-12-08T05:20:31.000Z') => [
+    ev('goal', '2026-12-08T05:20:00.000Z', {
+      code: 'goal_created',
+      item_id: 'i1',
+      title: ITEM.title,
+      goal_id: 'g1',
+    }),
+    blockedEv('2026-12-08T05:20:10.000Z', 'read_file', 'host_fs'),
+    blockedEv('2026-12-08T05:20:11.000Z', 'read_file', 'host_fs'),
+    blockedEv('2026-12-08T05:20:12.000Z', 'search_files', 'host_fs'),
+    ev('goal', endAt, {
+      code: 'goal_ended',
+      item_id: 'i1',
+      goal_id: 'g1',
+      status: 'failed',
+      verification_level: null,
+      item_state: 'failed',
+    }),
+    fyi(spentAt, { code: 'budget_spent', spentUsd: 1, reservedUsd: 1 }),
+  ];
+  const storeOf = (events: MissionEvent[], inGoal: Array<{ id: string; title: string }>) => ({
+    getMission: () => ({ id: 'm1', title: 'Auth', state: 'active' }),
+    listEvents: () => events,
+    listActions: () => [],
+    listBacklog: (_id: string, status?: string) =>
+      status === undefined ? [ITEM] : status === 'in_goal' ? inGoal : [],
+  });
+
+  it('refused calls are one line per tool and reason, with a count, in plain words', () => {
+    const f = collectMissionFacts(storeOf(liveEvents(), []) as never, 'm1', SINCE, UNTIL);
+    const text = f?.observations.join('\n') ?? '';
+    expect(text).toMatch(/2 calls to read_file were refused: .*sandbox/);
+    expect(text).toMatch(/1 call to search_files was refused: .*sandbox/);
+    expect(text).not.toMatch(/host_fs/);
+  });
+
+  it('a failed goal is an observation with the item title', () => {
+    const f = collectMissionFacts(storeOf(liveEvents(), []) as never, 'm1', SINCE, UNTIL);
+    expect(f?.observations.join('\n')).toContain(`The goal "${ITEM.title}" failed`);
+    expect(missionReportIsEmpty(f as MissionReportFacts)).toBe(false);
+  });
+
+  it('an item whose goal ended failed in the window is never running now', () => {
+    // The backlog read still says in_goal (state at read time), the window says it ended.
+    const f = collectMissionFacts(storeOf(liveEvents(), [ITEM]) as never, 'm1', SINCE, UNTIL);
+    expect(f?.inProgress).toEqual([]);
+    expect(renderMissionFacts(f as MissionReportFacts)).not.toContain('Running now');
+  });
+
+  it('a goal that ends after the window is told in the next report, and not lost', () => {
+    const end = '2026-12-08T05:26:13.000Z';
+    const events = liveEvents(end, '2026-12-08T05:26:14.000Z');
+    const first = collectMissionFacts(
+      storeOf(events, [ITEM]) as never,
+      'm1',
+      SINCE,
+      end.replace('13', '12'),
+    );
+    expect(first?.inProgress).toEqual([ITEM.title]);
+    expect(first?.observations.join(' ')).not.toContain('failed');
+    expect(first?.spendUsd).toBe(0);
+    // The next window starts where the first ended.
+    const next = collectMissionFacts(
+      storeOf(events, []) as never,
+      'm1',
+      end.replace('13', '12'),
+      UNTIL,
+    );
+    expect(next?.observations.join(' ')).toContain(`The goal "${ITEM.title}" failed`);
+    expect(next?.spendUsd).toBe(1);
+  });
+
+  it('spend counts the goal hold settled inside the window', () => {
+    const f = collectMissionFacts(storeOf(liveEvents(), []) as never, 'm1', SINCE, UNTIL);
+    expect(f?.spendUsd).toBe(1);
+  });
+
+  it('the new lines have no internal words', () => {
+    const f = collectMissionFacts(storeOf(liveEvents(), []) as never, 'm1', SINCE, UNTIL);
+    const all = (f?.observations ?? []).join(' ');
+    for (const word of ['tick', 'port', 'sha', 'fyi', 'premortem', 'host_fs', 'gate'])
+      expect(new RegExp(`\\b${word}\\b`, 'i').test(all), word).toBe(false);
+  });
+});
+
 describe('report facts: keys, parsing and rendering', () => {
   it('a row stored before these fields parses, and the key moves with them', () => {
     const f = factsFor(liveCase());
