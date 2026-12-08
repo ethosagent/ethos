@@ -93,52 +93,105 @@ export function createMissionThinkTurn(deps: MissionThinkTurnDeps) {
       id: holdId,
     });
     if (!held.ok) throw new Error(`think_budget_${held.code}`);
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), deps.timeoutMs ?? 120_000);
-    timer.unref?.();
-    let text = '';
-    let cost = 0;
-    let failed: string | null = null;
-    try {
-      // The model call runs with the tick's write lock given back (`outsideTickLock`); the hold above
-      // and the settle below are store writes and run under it.
-      await outsideTickLock(async () => {
-        for await (const e of deps.loop.run(input.text, {
-          sessionKey: `mission:${input.missionId}:think:${input.kind}:${input.versionId}:a${n}`,
-          roomAudience: 'private',
-          initiator: 'system',
-          personalityId: input.personalityId,
-          abortSignal: abort.signal,
-          // MSN-002: no personality memory in a mission turn's prompt.
-          skipMemoryPrefetch: true,
-          // No AGENTS.md / CLAUDE.md from the host's cwd: the mission's repo is not it
-          // (`mission-no-host-context.test.ts`; `RunOptions.skipProjectContext`).
-          skipProjectContext: true,
-          toolsetOverride: [],
-          toolsetExclude: [...deps.registeredTools()],
-        })) {
-          if (e.type === 'text_delta') text += e.text;
-          else if (e.type === 'usage') cost += e.estimatedCostUsd;
-          else if (e.type === 'tool_start') failed = 'think_tool_called';
-          else if (e.type === 'error') failed ??= `think_${e.code}`;
-          else if (e.type === 'done' && e.text !== '') text = e.text;
-        }
-      });
-    } catch (err) {
+    const r = await drainTurn(deps, {
+      text: input.text,
+      personalityId: input.personalityId,
+      sessionKey: `mission:${input.missionId}:think:${input.kind}:${input.versionId}:a${n}`,
+    });
+    if (r.thrown !== undefined) {
       // Money already spent is settled (it may exceed the hold); a turn that cost nothing releases it.
       // Without the lock (it could not be taken again) nothing is written: the hold expires on its TTL.
       if (!tickLockState.lost()) {
-        if (cost > 0) deps.budget.settle(holdId, cost, actor);
+        if (r.cost > 0) deps.budget.settle(holdId, r.cost, actor);
         else deps.budget.release(holdId, actor);
       }
-      throw err;
-    } finally {
-      clearTimeout(timer);
+      throw r.thrown;
     }
-    deps.budget.settle(holdId, cost, actor);
-    if (failed !== null) throw new Error(failed);
-    return firstJsonBlock(text);
+    deps.budget.settle(holdId, r.cost, actor);
+    if (r.failed !== null) throw new Error(r.failed);
+    return firstJsonBlock(r.text);
   };
 }
 
 export type MissionThinkTurn = ReturnType<typeof createMissionThinkTurn>;
+
+/**
+ * One tool-less turn, drained to exhaustion with the tick's write lock given back (`outsideTickLock`): the
+ * same run options as the Think turn above (private audience, no tools, no memory prefetch, no host project
+ * context). A throw is returned in `thrown` with what the turn cost until then, so the caller settles.
+ */
+async function drainTurn(
+  deps: Pick<MissionThinkTurnDeps, 'loop' | 'registeredTools' | 'timeoutMs'>,
+  input: { text: string; personalityId: string; sessionKey: string },
+): Promise<{ text: string; cost: number; failed: string | null; thrown?: unknown }> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), deps.timeoutMs ?? 120_000);
+  timer.unref?.();
+  let text = '';
+  let cost = 0;
+  let failed: string | null = null;
+  try {
+    // The model call runs with the tick's write lock given back (`outsideTickLock`); the caller's hold
+    // and settle are store writes and run under it.
+    await outsideTickLock(async () => {
+      for await (const e of deps.loop.run(input.text, {
+        sessionKey: input.sessionKey,
+        roomAudience: 'private',
+        initiator: 'system',
+        personalityId: input.personalityId,
+        abortSignal: abort.signal,
+        // MSN-002: no personality memory in a mission turn's prompt.
+        skipMemoryPrefetch: true,
+        // No AGENTS.md / CLAUDE.md from the host's cwd: the mission's repo is not it
+        // (`mission-no-host-context.test.ts`; `RunOptions.skipProjectContext`).
+        skipProjectContext: true,
+        toolsetOverride: [],
+        toolsetExclude: [...deps.registeredTools()],
+      })) {
+        if (e.type === 'text_delta') text += e.text;
+        else if (e.type === 'usage') cost += e.estimatedCostUsd;
+        else if (e.type === 'tool_start') failed = 'think_tool_called';
+        else if (e.type === 'error') failed ??= `think_${e.code}`;
+        else if (e.type === 'done' && e.text !== '') text = e.text;
+      }
+    });
+  } catch (thrown) {
+    return { text, cost, failed, thrown };
+  } finally {
+    clearTimeout(timer);
+  }
+  return { text, cost, failed };
+}
+
+export interface DiagnoseTurnInput {
+  missionId: string;
+  personalityId: string;
+  itemId: string;
+  goalId: string;
+  /** The user message (`diagnosePrompt`): the item and its evidence fenced as data. */
+  text: string;
+}
+
+/**
+ * The model behind a failed item's diagnosis fallback (plan D2, `DiagnosePort`): one tool-less turn like the
+ * Think turn (`drainTurn`), but it holds NO budget itself: `modelDiagnosis` (mission-runner,
+ * act/diagnose-model.ts) reserved `DIAGNOSE_RESERVE_USD` before the call and settles with `costUsd`. It never
+ * throws for a failed turn: a model error, a tool call or a throw is `answer: undefined` with what it cost, so
+ * the caller settles and keeps the rule's `unknown`; only a lost tick lock throws (`missions_lock_lost`), and
+ * then the caller writes nothing. Session key `mission:<id>:think:diagnose:<item>:<goal>`.
+ */
+export function createMissionDiagnoseTurn(
+  deps: Pick<MissionThinkTurnDeps, 'loop' | 'registeredTools' | 'timeoutMs'>,
+) {
+  return async (input: DiagnoseTurnInput): Promise<{ answer: unknown; costUsd: number }> => {
+    if (tickLockState.lost()) throw new Error('missions_lock_lost');
+    const r = await drainTurn(deps, {
+      text: input.text,
+      personalityId: input.personalityId,
+      sessionKey: `mission:${input.missionId}:think:diagnose:${input.itemId}:${input.goalId}`,
+    });
+    if (tickLockState.lost()) throw new Error('missions_lock_lost');
+    const ok = r.thrown === undefined && r.failed === null;
+    return { answer: ok ? firstJsonBlock(r.text) : undefined, costUsd: r.cost };
+  };
+}

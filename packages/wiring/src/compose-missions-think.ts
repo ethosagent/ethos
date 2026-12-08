@@ -1,4 +1,5 @@
 import {
+  type DiagnosePort,
   type MissionAudit,
   type MissionCharterService,
   type MissionDecisionService,
@@ -14,8 +15,8 @@ import type { ActParts } from './compose-missions-act';
 import type { QuestionPartsDeps } from './compose-missions-questions';
 import type { ComposeMissionsDeps } from './compose-missions-types';
 import { branchTipOf, onDefaultBranch } from './mission-default-branch';
-import { planPrompt, premortemPrompt } from './mission-think-prompts';
-import { createMissionThinkTurn } from './mission-think-turn';
+import { diagnosePrompt, planPrompt, premortemPrompt } from './mission-think-prompts';
+import { createMissionDiagnoseTurn, createMissionThinkTurn } from './mission-think-turn';
 import { tickLockState } from './mission-tick-lock';
 import { createLandYoloAcceptedPort, landableAt } from './mission-verified-sha';
 import { createVersionVerifier } from './mission-version-verifier';
@@ -30,7 +31,7 @@ export interface ThinkPartsDeps {
   audit: MissionAudit;
   /** The store handle the audit appends to; `atomic` is one write transaction on it. */
   store: { atomic<T>(fn: () => T): T };
-  act: Pick<ActParts, 'budget' | 'constitution'>;
+  act: Pick<ActParts, 'budget' | 'constitution'> & Partial<Pick<ActParts, 'bindDiagnoseModel'>>;
   charters: Pick<MissionCharterService, 'load'>;
   deps: Pick<
     ComposeMissionsDeps,
@@ -84,6 +85,22 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
         text: planPrompt(input),
       }),
   };
+  // The failure diagnosis's model fallback (plan D2): the same Think loop, but the bridge holds the budget
+  // (`modelDiagnosis`, `DIAGNOSE_RESERVE_USD`) and `parseDiagnoseAnswer` is the answer's only reader.
+  if (deps.thinkLoop !== undefined) {
+    const diagnoseTurn = createMissionDiagnoseTurn(deps.thinkLoop);
+    const diagnose: DiagnosePort = {
+      diagnose: (input) =>
+        diagnoseTurn({
+          missionId: input.missionId,
+          personalityId: personalityOf(input.missionId),
+          itemId: input.itemId,
+          goalId: input.goalId,
+          text: diagnosePrompt(input),
+        }),
+    };
+    d.act.bindDiagnoseModel?.(diagnose);
+  }
   const remoteOf = async (missionId: string) =>
     (await d.charters.load(missionId))?.grant.git?.remote;
   // YOLO as it is NOW: the mission's mode AND the constitution's `missions.allowYolo`, read at each call.

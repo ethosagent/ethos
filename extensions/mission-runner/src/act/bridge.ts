@@ -187,7 +187,7 @@ export interface ActBridgeDeps {
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
   > &
-    Partial<Pick<MissionStateMachine, 'skipByMission'>>;
+    Partial<Pick<MissionStateMachine, 'skipByMission' | 'splitByMission'>>;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   /** What a failed item's diagnosis reads and alerts through (plan D1, `retryFailedItems`). */
@@ -321,7 +321,7 @@ export class ActBridge {
     out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
     // A failed item is diagnosed before anything retries it (plan D1); under YOLO the diagnosis decides (two more
     // runs, a park as an Ethos bug, or a block), in standard mode it is an owner question (`retryFailedItems`).
-    await retryFailedItems(this.#deps, mission, yolo);
+    await retryFailedItems(this.#deps, mission, yolo, charter);
     await this.#startGoals(mission, charter, out);
     return out;
   }

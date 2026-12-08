@@ -1,17 +1,21 @@
 import { redactString } from '@ethosagent/safety-redact';
-import type { BacklogItem, Mission, MissionEvent } from '@ethosagent/types';
+import type { BacklogItem, Mission, MissionCharter, MissionEvent } from '@ethosagent/types';
 import type { MissionAudit } from '../tell/audit';
 import { lastGoalError } from '../tell/blocked';
 import type { AskInput } from '../tell/questions';
+import { isVersionVerifyItem } from '../think/version-plan';
 import {
   classifyFailure,
+  type Diagnosis,
   diagnosesOf,
   diagnosisRef,
   ethosBugSentence,
   ownerPausedIn,
   type StoredDiagnosis,
 } from './diagnose';
+import { environmentFix } from './diagnose-environment';
 import { buildEvidencePack, type DiagnoseReads } from './diagnose-evidence';
+import { type DiagnoseModel, modelDiagnosis } from './diagnose-model';
 
 /**
  * What a diagnosis needs: the goal reads (read only), the question service's `ask` (under YOLO an FYI that
@@ -21,21 +25,31 @@ export interface DiagnoseDeps {
   reads: DiagnoseReads;
   ask: (input: AskInput) => Promise<unknown>;
   redactPatterns?: string[];
+  /**
+   * The model fallback (plan D2, `modelDiagnosis`), read per diagnosis: wiring binds it after the Think parts
+   * exist (`bindDiagnoseModel`). Absent or `undefined`: no model call, an unmatched failure stays `unknown`.
+   */
+  model?: () => DiagnoseModel | undefined;
 }
 
 /**
  * Classifies the goal behind the failed `item` and appends its `item_diagnosed` event (actor `mission:auto`,
  * `via` `mission_yolo` under YOLO, `refId` `diagnose:<item>:<goal>`), payload `{ item_id, goal_id, cause, rule,
- * evidence_excerpt, action, fix?, ethos_bug, summary, counted }`. The excerpt is redacted by the pack and
- * clipped (`EXCERPT_MAX`). Returns what it stored. Pinned by `diagnose-item.test.ts`.
+ * evidence_excerpt, action, fix?, ethos_bug, summary, counted, split? }`. The excerpt is redacted by the pack and
+ * clipped (`EXCERPT_MAX`). When no rule matched, the model fallback is asked (`modelDiagnosis`: budget held
+ * first, its answer zod-parsed, rule `model`); a refused hold, a throw or a bad answer keeps `unknown`
+ * (`model_note` says why). An `environment` cause gets the exact fix for the mission's charter
+ * (`environmentFix`). Returns what it stored, or null when the tick's lock was lost during the model call
+ * (nothing written). Pinned by `diagnose-item.test.ts` and `diagnose-model.test.ts`.
  */
-export function writeDiagnosis(
+export async function writeDiagnosis(
   deps: { diagnose: DiagnoseDeps; audit: Pick<MissionAudit, 'append'> },
   mission: Pick<Mission, 'id'>,
-  item: Pick<BacklogItem, 'id' | 'goalId'>,
+  item: Pick<BacklogItem, 'id' | 'goalId' | 'title' | 'bodyMd' | 'sourceKind'>,
   events: readonly MissionEvent[],
   yolo: boolean,
-): StoredDiagnosis {
+  charter?: Pick<MissionCharter, 'grant' | 'workspace'>,
+): Promise<StoredDiagnosis | null> {
   const goalId = item.goalId ?? 'none';
   const pack = buildEvidencePack(deps.diagnose.reads, goalId, deps.diagnose.redactPatterns);
   const paused =
@@ -54,11 +68,39 @@ export function writeDiagnosis(
             at: Number.MAX_SAFE_INTEGER,
           },
         ];
-  const d = classifyFailure({
+  const ruled = classifyFailure({
     signals,
     interrupted: pack.restarted || paused,
     previous: diagnosesOf(events, item.id).map((x) => x.rule),
   });
+  // A version's verify item is never split (plan C2 answers it with fix items instead).
+  const splittable = !isVersionVerifyItem(item);
+  let d: Diagnosis = ruled;
+  if (ruled.action === 'split' && !splittable) {
+    const { split: _dropped, ...rest } = ruled;
+    d = { ...rest, action: 'retry' };
+  }
+  let modelNote: string | undefined;
+  const model = ruled.cause === 'unknown' ? deps.diagnose.model?.() : undefined;
+  if (model !== undefined) {
+    const outcome = await modelDiagnosis(
+      model,
+      {
+        missionId: mission.id,
+        itemId: item.id,
+        goalId,
+        title: item.title,
+        bodyMd: item.bodyMd,
+        evidence: pack.text,
+      },
+      { splittable, redactPatterns: deps.diagnose.redactPatterns },
+    );
+    if (outcome.kind === 'lost') return null;
+    if (outcome.kind === 'answered') d = { ...outcome.verdict, counted: true, excerpt: d.excerpt };
+    else modelNote = outcome.reason;
+  }
+  const envFix = d.cause === 'environment' ? environmentFix(d, charter) : undefined;
+  const fix = envFix ?? d.fix;
   const stored: StoredDiagnosis = {
     item_id: item.id,
     goal_id: goalId,
@@ -67,9 +109,10 @@ export function writeDiagnosis(
     summary: d.summary,
     evidence_excerpt: d.excerpt,
     action: d.action,
-    ...(d.fix !== undefined ? { fix: d.fix } : {}),
+    ...(fix !== undefined ? { fix } : {}),
     ethos_bug: d.ethosBug,
     counted: d.counted,
+    ...(d.action === 'split' && d.split !== undefined ? { split: d.split } : {}),
   };
   deps.audit.append({
     missionId: mission.id,
@@ -77,23 +120,29 @@ export function writeDiagnosis(
     actor: 'mission:auto',
     refStore: 'missions',
     refId: diagnosisRef(item.id, goalId),
-    payload: { ...stored, ...(yolo ? { via: 'mission_yolo' } : {}) },
+    payload: {
+      ...stored,
+      ...(modelNote !== undefined ? { model_note: modelNote } : {}),
+      ...(yolo ? { via: 'mission_yolo' } : {}),
+    },
   });
   return stored;
 }
 
 /** The labels of a diagnosis question's options: index 0 does the action, index 1 leaves the item failed. */
-export const DIAGNOSIS_OPTIONS: Readonly<Record<'retry' | 'park', string>> = {
+export const DIAGNOSIS_OPTIONS: Readonly<Record<'retry' | 'park' | 'split', string>> = {
   retry: 'Retry with the fix',
   park: 'Park it as an Ethos bug',
+  split: 'Split it into smaller items',
 };
 
 /**
  * Tells the owner about a diagnosis through `ask` (`MissionDecisionService.ask`, the existing MissionNotify
  * path). Under YOLO only an Ethos bug is sent, as an FYI at once (never a question): the loud alert. In
- * standard mode a `retry` or `park` action is an owner question keyed `diagnose:<item>:<goal>` with the action
- * as the recommended option (`retryFailedItems` acts on the owner's answer). A `block` is shown by
- * `BlockedTracker` instead. Never throws: the diagnosis is stored either way.
+ * standard mode a `retry`, `park` or `split` action (a rule's or the model's, `rule: 'model'`) is an owner
+ * question keyed `diagnose:<item>:<goal>` with the action as the recommended option (`retryFailedItems` acts on
+ * the owner's answer). A `block` is shown by `BlockedTracker` instead. Never throws: the diagnosis is stored
+ * either way.
  */
 export async function tellDiagnosis(
   deps: { diagnose: DiagnoseDeps },
@@ -104,9 +153,12 @@ export async function tellDiagnosis(
 ): Promise<void> {
   if (d.action === 'block' || (yolo && !d.ethos_bug)) return;
   const key = diagnosisRef(d.item_id, d.goal_id);
+  const failed = `${item.title} failed because ${d.summary}. Goal: /goals/${d.goal_id}. Evidence: ${d.evidence_excerpt}.`;
   const text = d.ethos_bug
     ? `${item.title}: ${ethosBugSentence(d.summary, d.goal_id, d.evidence_excerpt)}`
-    : `${item.title} failed because ${d.summary}. Goal: /goals/${d.goal_id}. Evidence: ${d.evidence_excerpt}. Recommended: retry it with this fix: ${d.fix ?? 'none'}.`;
+    : d.action === 'split'
+      ? `${failed} Recommended: split it into ${(d.split ?? []).map((p) => `"${p.title}"`).join(', ')}.`
+      : `${failed} Recommended: retry it with this fix: ${d.fix ?? 'none'}.`;
   const options = yolo
     ? [{ label: 'Parked until you retry it' }]
     : [{ label: DIAGNOSIS_OPTIONS[d.action] }, { label: 'Leave it failed' }];

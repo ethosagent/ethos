@@ -245,7 +245,7 @@ register_anchors:
 
   G-MSN-OWNER:
     - { path: extensions/mission-runner/src/actor.ts, line: 43, contains: "export function isOwnerActor" }
-    - { path: extensions/mission-runner/src/state-machine.ts, line: 160, contains: "function mayLeave" }
+    - { path: extensions/mission-runner/src/state-machine.ts, line: 158, contains: "function mayLeave" }
     - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
     - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
 

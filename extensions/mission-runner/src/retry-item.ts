@@ -61,10 +61,13 @@ export const ITEM_SKIP_TOOL = 'item_skip';
  */
 export function skippedByMission(events: readonly MissionEvent[], itemId: string): boolean {
   const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
-  return (
-    last?.actor === 'mission:auto' && payloadField(last.payloadJson, 'tool') === ITEM_SKIP_TOOL
-  );
+  const tool = last === undefined ? undefined : payloadField(last.payloadJson, 'tool');
+  // A split item (`splitFailedItem`) is replaced by its parts, which block the version in its place.
+  return last?.actor === 'mission:auto' && (tool === ITEM_SKIP_TOOL || tool === ITEM_SPLIT_TOOL);
 }
+
+/** The `tool` of the mission's split of a failed item into smaller plan items (`splitFailedItem`, plan D2). */
+export const ITEM_SPLIT_TOOL = 'item_split';
 
 /**
  * True when the mission asked to skip the item whose goal is `goalId` (`MissionGoalApprover`: a `decision` by
@@ -93,6 +96,54 @@ export function skipFailedItem(
   itemId: string,
   reason: string,
 ): BacklogItem {
+  return rejectFailedItem(deps, missionId, itemId, reason, {
+    tool: ITEM_SKIP_TOOL,
+    via: true,
+    fyi: (title) => ({
+      code: 'item_skipped',
+      title: `Skipped "${title}": the version goes on without it`,
+    }),
+  });
+}
+
+/**
+ * The mission's split of a `failed` item it diagnosed as too big (plan D2, `splitItem` in act/split-item.ts, which
+ * inserted the parts first): `failed` to `rejected` in ONE transaction with a `decision` by `mission:auto`
+ * (`decision` `reject`, tool `item_split`, `via` `mission_yolo` under YOLO only, the part ids) and an `fyi`
+ * (`item_split`). The item then no longer blocks its version (`skippedByMission`); its parts do. Same throws as
+ * `skipFailedItem`. Called only by `MissionStateMachine.splitByMission`; pinned by `split-item.test.ts`.
+ */
+export function splitFailedItem(
+  deps: RetryDeps,
+  missionId: string,
+  itemId: string,
+  reason: string,
+  split: { parts: string[]; yolo: boolean },
+): BacklogItem {
+  return rejectFailedItem(deps, missionId, itemId, reason, {
+    tool: ITEM_SPLIT_TOOL,
+    via: split.yolo,
+    extra: { parts: split.parts },
+    fyi: (title) => ({
+      code: 'item_split',
+      title: `Split "${title}" into ${split.parts.length} smaller items`,
+      parts: split.parts,
+    }),
+  });
+}
+
+function rejectFailedItem(
+  deps: RetryDeps,
+  missionId: string,
+  itemId: string,
+  reason: string,
+  how: {
+    tool: string;
+    via: boolean;
+    extra?: Record<string, unknown>;
+    fyi: (title: string) => Record<string, unknown>;
+  },
+): BacklogItem {
   const { store, audit } = deps;
   const note = clip(redactString(reason, deps.redactPatterns));
   return store.atomic(() => {
@@ -115,22 +166,23 @@ export function skipFailedItem(
       ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
       payload: {
         decision: 'reject',
-        tool: ITEM_SKIP_TOOL,
-        via: 'mission_yolo',
+        tool: how.tool,
+        ...(how.via ? { via: 'mission_yolo' } : {}),
         item_id: itemId,
         title: item.title,
         reason: note,
+        ...how.extra,
       },
     });
+    const fyi = how.fyi(item.title);
     audit.append({
       missionId,
       kind: 'fyi',
       actor: 'system',
       refStore: 'missions',
-      refId: `item-skipped:${itemId}:${event.id}`,
+      refId: `${String(fyi.code).replace('_', '-')}:${itemId}:${event.id}`,
       payload: {
-        code: 'item_skipped',
-        title: `Skipped "${item.title}": the version goes on without it`,
+        ...fyi,
         reason: note,
         backlog_item_id: itemId,
         ...(item.goalId !== null ? { goal_id: item.goalId } : {}),

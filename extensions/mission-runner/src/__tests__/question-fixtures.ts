@@ -11,6 +11,7 @@ import type {
 } from '@ethosagent/types';
 import type { DiagnoseReads } from '../act/diagnose-evidence';
 import type { DiagnoseDeps } from '../act/diagnose-item';
+import type { DiagnoseModel, DiagnosePort } from '../act/diagnose-model';
 import { STATIC_TOOL_META } from '../act/tool-meta';
 import { MissionVersions, type MissionVersionsDeps } from '../act/versions';
 import { MissionRunner, type MissionRunnerDeps } from '../runner';
@@ -76,6 +77,8 @@ export interface WorldOptions {
   runnerDeps?: Partial<MissionRunnerDeps>;
   /** The goal reads the bridge's failure diagnosis uses; default every goal failed a check (`FAILING_CHECKS_DIAGNOSE`). */
   diagnoseReads?: DiagnoseReads;
+  /** The diagnosis model fallback (plan D2; needs `diagnoseReads`); `budget` defaults to the world's own budget. */
+  diagnoseModel?: { port: DiagnosePort; budget?: DiagnoseModel['budget'] };
 }
 
 const MAPPED_PREMORTEM: PremortemPort = {
@@ -97,7 +100,19 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     goals: goals.port,
     ...(o.activator ? { activator: o.activator } : {}),
     ...(o.diagnoseReads
-      ? { over: { diagnose: { reads: o.diagnoseReads, ask: (input) => ask(input) } } }
+      ? {
+          over: {
+            diagnose: {
+              reads: o.diagnoseReads,
+              ask: (input) => ask(input),
+              model: () =>
+                o.diagnoseModel && {
+                  port: o.diagnoseModel.port,
+                  budget: o.diagnoseModel.budget ?? h.budget,
+                },
+            },
+          },
+        }
       : {}),
   });
   const c = charterOf(mode, o.versions);

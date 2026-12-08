@@ -14,10 +14,11 @@ import type {
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
 import { parkItem, settleItemForGoal, settleParkedItem } from './backlog-moves';
-import { parkFailedItem, retryFailedItem, skipFailedItem } from './retry-item';
+import { parkFailedItem, retryFailedItem, skipFailedItem, splitFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
 
+type Split = Parameters<typeof splitFailedItem>[4];
 type MachineStore = Pick<
   MissionStore,
   | 'getMission'
@@ -36,10 +37,9 @@ export interface MissionStateMachineDeps {
   /** The RAW store (not a view): the machine is the only holder of its row update. */
   store: MachineStore;
   /**
-   * The single writer of events; the machine never appends to the store itself. It MUST append
-   * through the same store handle as `store`, so its events join the machine's transaction
-   * (`store.atomic`): wiring builds both from one `SQLiteMissionStore` (`compose-missions.ts`,
-   * `real-fixtures.ts`).
+   * The single writer of events; the machine never appends to the store itself. It MUST append through the
+   * same store handle as `store`, so its events join the machine's transaction (`store.atomic`): wiring
+   * builds both from one `SQLiteMissionStore` (`compose-missions.ts`, `real-fixtures.ts`).
    */
   audit: Pick<MissionAudit, 'append'>;
   /** Extra redaction patterns for reason text (the same shape `MissionAudit` takes). */
@@ -56,9 +56,8 @@ export interface StopReason {
 }
 
 /**
- * What `transition` may change. Unset fields stay as they are. `pausedReason` is required when the
- * mission enters `paused` and is cleared (code and message) whenever it leaves `paused`;
- * `stopReason` is only valid with `stopped` or `ended`.
+ * What `transition` may change; unset fields stay as they are. `pausedReason` is required on entering `paused`
+ * and cleared (code and message) on leaving it; `stopReason` is only valid with `stopped` or `ended`.
  */
 export interface MissionChange {
   state?: MissionState;
@@ -133,9 +132,8 @@ const illegal = (why: string): Error => new Error(`illegal_transition: ${why}`);
 const ownerRequired = (why: string): Error => new Error(`owner_required: ${why}`);
 
 /**
- * The valid pause and stop codes. Typed `Record`s, so a new `MissionPauseCode` or `MissionStopCode`
- * fails to compile until it is listed; they are also the run-time sets (`validateChange`) and
- * `real-store.test.ts` pins them equal to the CHECK lists in the mission-store schema.
+ * The valid pause and stop codes: typed `Record`s, so a new code fails to compile until listed; also the run-time
+ * sets (`validateChange`), pinned equal to the mission-store schema's CHECK lists by `real-store.test.ts`.
  */
 export const PAUSE_CODES: Record<MissionPauseCode, true> = {
   owner_paused: true,
@@ -328,12 +326,11 @@ export class MissionStateMachine {
   }
 
   /**
-   * The owner adopts or rejects one `proposed` backlog item, or retries a `failed` one (`retry`,
-   * `retry-item.ts`): ONE transaction that appends a `decision` event (child of the item's
-   * `backlog_item` event when there is one, `payload.reason` clipped and redacted) and moves the
-   * item, storing that event as its `decision_event_id`, so a later `would_build` has a parent.
-   * Owner actors only (`owner_required`); the mission must exist and not be stopped or ended; an
-   * item in any other state is refused (`illegal_transition`). Pinned by `decide-idea.test.ts`.
+   * The owner adopts or rejects one `proposed` backlog item, or retries a `failed` one (`retry`, `retry-item.ts`):
+   * ONE transaction that appends a `decision` event (child of the item's `backlog_item` event when there is one,
+   * `payload.reason` clipped and redacted) and moves the item, storing that event as its `decision_event_id`, so a
+   * later `would_build` has a parent. Owner actors only (`owner_required`); the mission must exist and not be
+   * stopped or ended; an item in any other state is refused (`illegal_transition`). Pinned by `decide-idea.test.ts`.
    */
   decideIdea(
     missionId: string,
@@ -374,10 +371,14 @@ export class MissionStateMachine {
     return parkFailedItem(this.#deps, missionId, itemId, summary);
   }
 
+  /** The mission splits a `failed` item into its inserted `parts` (`splitFailedItem`, tool `item_split`). */
+  splitByMission(missionId: string, itemId: string, reason: string, split: Split): BacklogItem {
+    return splitFailedItem(this.#deps, missionId, itemId, reason, split);
+  }
+
   /**
-   * The mission adopts a `proposed` item itself (plan D4's auto-adopt, `ActBridge`): one transaction as
-   * `decideIdea`, `adopt` only, only as `mission:auto` or `mission:<missionId>` (`actor_not_mission`).
-   * Whether the adoption is allowed (grant, budget, scope) is the bridge's check; `act-backlog.test.ts`.
+   * The mission adopts a `proposed` item itself (plan D4, `ActBridge`): one transaction as `decideIdea`, `adopt`
+   * only, as `mission:auto` or `mission:<id>` (`actor_not_mission`); grant, budget, scope are the bridge's checks.
    */
   adoptByMission(
     missionId: string,
@@ -473,9 +474,8 @@ export class MissionStateMachine {
   }
 
   /**
-   * Stores the goal on a claimed item and appends the `goal` event (child of the item's decision),
-   * together. Null when the item is not an unlinked `in_goal` one (idempotent for the same goal).
-   * `goal_id` is UNIQUE, so one goal never serves two items.
+   * Stores the goal on a claimed item and appends the `goal` event (child of the item's decision), together.
+   * Null when the item is not an unlinked `in_goal` one (idempotent); `goal_id` is UNIQUE (one goal, one item).
    */
   linkBacklogGoal(
     missionId: string,
@@ -537,9 +537,9 @@ export class MissionStateMachine {
   }
 
   /**
-   * The ONE writer of a backlog item's end state from its goal's end (`createOnGoalEnded`): `in_goal`
-   * to `done`, `failed` or `parked`, with a `goal` event. Null when no item has this goal or it is
-   * no longer `in_goal`, so a repeated call writes nothing. Pinned by `act-backlog.test.ts`.
+   * The ONE writer of a backlog item's end state from its goal's end (`createOnGoalEnded`): `in_goal` to `done`,
+   * `failed` or `parked`, with a `goal` event. Null when no item has this goal or it left `in_goal` (a repeat
+   * writes nothing). Pinned by `act-backlog.test.ts`.
    */
   settleBacklogForGoal(
     goalId: string,

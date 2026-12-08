@@ -89,6 +89,12 @@ export {
   reviewDemo,
 } from './act/demo';
 export {
+  DIAGNOSE_RESERVE_USD,
+  type DiagnoseModel,
+  type DiagnoseModelInput,
+  type DiagnosePort,
+} from './act/diagnose-model';
+export {
   autoLandable,
   type GoalApprovalPort,
   type GoalReviewFacts,

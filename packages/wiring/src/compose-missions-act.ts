@@ -7,6 +7,8 @@ import {
   createMissionCanStart,
   createMissionGrantGate,
   createOnGoalEnded,
+  type DiagnoseModel,
+  type DiagnosePort,
   isClassPaused,
   MissionActGuard,
   MissionActionLedger,
@@ -69,6 +71,7 @@ import {
   UNBOUND_DEPLOY,
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
+import { tickLockState } from './mission-tick-lock';
 import { createMissionAcpWrap } from './register-acp-job-runners';
 
 // The Act half of `composeMissions` (Task 2.5c): the pieces that need the opened ledger (`buildActParts`,
@@ -125,6 +128,12 @@ export interface ActParts {
   /** Absent when no coding agents registry is wired: nothing can be adopted into a goal. */
   bridge: ActBridge | undefined;
   onGoalEnded: ReturnType<typeof createOnGoalEnded>;
+  /**
+   * Binds the failure diagnosis's model fallback (plan D2) once the Think parts exist (`buildThinkParts`, which
+   * builds the port over the Think loop); the bridge then reserves from this `budget` before each call. Unbound
+   * (no Think loop): no model call, an unmatched failure stays `unknown`.
+   */
+  bindDiagnoseModel: (port: DiagnosePort) => void;
 }
 
 /** The caps `MissionBudget` and the bridge read: the charter's spend grant and the constitution's ceiling. */
@@ -167,6 +176,7 @@ export function diagnoseDepsOf(
 
 /** Builds the guard, the ledger (with the `pr_open` and `git_push` undo ports) and the bridge over an opened store. */
 export function buildActParts(d: ActPartsDeps): ActParts {
+  let diagnoseModel: DiagnoseModel | undefined;
   const guard = new MissionActGuard({
     store: d.view,
     charters: d.charters,
@@ -249,9 +259,13 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         machine: d.machine,
         briefs: d.briefs,
         goals: d.goals,
-        diagnose: d.diagnose ?? {
-          reads: { goal: () => null, events: () => [] },
-          ask: async () => undefined,
+        // The model fallback (plan D2) is read per diagnosis: `bindDiagnoseModel` sets it once the Think parts exist.
+        diagnose: {
+          ...(d.diagnose ?? {
+            reads: { goal: () => null, events: () => [] },
+            ask: async () => undefined,
+          }),
+          model: () => diagnoseModel,
         },
         budget,
         constitution: d.constitution,
@@ -278,6 +292,9 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     constitution: d.constitution,
     bridge,
     onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine, budget }),
+    bindDiagnoseModel: (port) => {
+      diagnoseModel = { port, budget, tickLock: tickLockState };
+    },
   };
 }
 

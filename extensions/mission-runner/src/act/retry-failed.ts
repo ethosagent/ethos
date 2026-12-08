@@ -1,4 +1,10 @@
-import type { BacklogItem, Mission, MissionEvent, MissionStoreNoUpdate } from '@ethosagent/types';
+import type {
+  BacklogItem,
+  Mission,
+  MissionCharter,
+  MissionEvent,
+  MissionStoreNoUpdate,
+} from '@ethosagent/types';
 import { isOwnerActor, missionActor } from '../actor';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts, skipRequested } from '../retry-item';
@@ -14,6 +20,7 @@ import {
   type StoredDiagnosis,
 } from './diagnose';
 import { type DiagnoseDeps, tellDiagnosis, writeDiagnosis } from './diagnose-item';
+import { splitItem } from './split-item';
 import { fixVerifyFailure } from './version-fix';
 
 export interface RetryFailedDeps {
@@ -22,9 +29,12 @@ export interface RetryFailedDeps {
     'listBacklog' | 'listVersions' | 'listEvents' | 'insertBacklogItem' | 'hasEvent'
   >;
   audit: Pick<MissionAudit, 'append'>;
-  /** `skipByMission` absent: an item past its retries stays `failed` for the owner, as before the skip existed. */
+  /**
+   * `skipByMission` absent: an item past its retries stays `failed` for the owner, as before the skip existed.
+   * `splitByMission` absent: a `split` diagnosis is not carried out and the item stays `failed`.
+   */
   machine: Pick<MissionStateMachine, 'retryByMission' | 'parkByMission'> &
-    Partial<Pick<MissionStateMachine, 'skipByMission'>>;
+    Partial<Pick<MissionStateMachine, 'skipByMission' | 'splitByMission'>>;
   /** The goal reads and the alert path every diagnosis uses (`DiagnoseDeps`). */
   diagnose: DiagnoseDeps;
 }
@@ -42,6 +52,8 @@ export interface RetryFailedDeps {
  *   `BlockedTracker` shows `ethos_bug_suspected`. Never retried until the owner retries it.
  * - `block` (environment, a repeated tamper, `unknown`): the item stays `failed`; `BlockedTracker` shows
  *   `diagnosis_blocked` with the fix. A repeated tamper is therefore classified, not retried again.
+ * - `split` (plan D2: a `too_big` rule, or the model's `spec` with parts): `splitItem` replaces the item with
+ *   its parts in its place and rejects it (tool `item_split`); never a version's verify item.
  * In standard mode the diagnosis is written the same way, but a `retry` or `park` is an owner question with
  * the action recommended; the owner's "yes" (option 0) is carried out here as `mission:<id>` on a later run.
  * A version's verify item goes to `verifyFailed` instead (plan C2): fix items, never a skip or a blind retry.
@@ -52,6 +64,7 @@ export async function retryFailedItems(
   deps: RetryFailedDeps,
   mission: Mission,
   yolo = true,
+  charter?: Pick<MissionCharter, 'grant' | 'workspace'>,
 ): Promise<string[]> {
   const { store, machine } = deps;
   const current = currentVersion(store.listVersions(mission.id));
@@ -65,7 +78,7 @@ export async function retryFailedItems(
     const events = store.listEvents(mission.id);
     // A version's verify item is never skipped and never blindly retried: its failure becomes fix items (plan C2).
     const verify = isVersionVerifyItem(item);
-    if (verify && (await verifyFailed(deps, mission, item, events, yolo, out))) continue;
+    if (verify && (await verifyFailed(deps, mission, item, events, yolo, out, charter))) continue;
     if (!verify && yolo && item.goalId !== null && skipRequested(events, item.goalId)) {
       machine.skipByMission?.(
         mission.id,
@@ -78,7 +91,9 @@ export async function retryFailedItems(
     const stored = diagnosesOf(events, item.id).find((d) => d.goal_id === goalId);
     if (stored === undefined) {
       if (countedDiagnoses(events, item.id) >= DIAGNOSIS_CAP) continue;
-      const d = writeDiagnosis(deps, mission, item, events, yolo);
+      const d = await writeDiagnosis(deps, mission, item, events, yolo, charter);
+      // The tick's lock was lost during the model call: nothing was written, nothing more is.
+      if (d === null) return out;
       if (yolo && d.action === 'park') machine.parkByMission(mission.id, item.id, d.summary);
       await tellDiagnosis(deps, mission, item, d, yolo);
       if (yolo && act(deps, mission, item, d)) out.push(item.id);
@@ -97,6 +112,8 @@ export async function retryFailedItems(
       const reason = `retry: the owner chose the diagnosis fix (${stored.rule})`;
       machine.retryByMission(mission.id, item.id, missionActor(mission.id), reason);
       out.push(item.id);
+    } else if (stored.action === 'split') {
+      split(deps, mission, item, stored, false);
     }
   }
   return out;
@@ -117,10 +134,12 @@ async function verifyFailed(
   events: readonly MissionEvent[],
   yolo: boolean,
   out: string[],
+  charter?: Pick<MissionCharter, 'grant' | 'workspace'>,
 ): Promise<boolean> {
   const goalId = item.goalId ?? 'none';
   const stored = diagnosesOf(events, item.id).find((d) => d.goal_id === goalId);
-  const d = stored ?? writeDiagnosis(deps, mission, item, events, yolo);
+  const d = stored ?? (await writeDiagnosis(deps, mission, item, events, yolo, charter));
+  if (d === null) return true;
   if (d.ethos_bug || d.cause === 'environment') {
     if (stored !== undefined) return false;
     if (yolo && d.action === 'park') deps.machine.parkByMission(mission.id, item.id, d.summary);
@@ -132,13 +151,43 @@ async function verifyFailed(
   return true;
 }
 
-/** YOLO carries out a `retry` diagnosis: a retry while retries are left, else the skip. True when retried. */
+/** Carries out a `split` diagnosis (`splitItem`) when the machine can; else the item stays `failed`. */
+function split(
+  deps: RetryFailedDeps,
+  mission: Mission,
+  item: BacklogItem,
+  d: StoredDiagnosis,
+  yolo: boolean,
+): void {
+  const { splitByMission } = deps.machine;
+  if (splitByMission === undefined) return;
+  splitItem(
+    {
+      store: deps.store,
+      audit: deps.audit,
+      machine: { splitByMission: splitByMission.bind(deps.machine) },
+    },
+    mission,
+    item,
+    d,
+    yolo,
+  );
+}
+
+/**
+ * YOLO carries out a `retry` diagnosis: a retry while retries are left, else the skip; a `split` diagnosis is
+ * split (`splitItem`). True when retried.
+ */
 function act(
   deps: RetryFailedDeps,
   mission: Mission,
   item: BacklogItem,
   d: StoredDiagnosis,
 ): boolean {
+  if (d.action === 'split') {
+    split(deps, mission, item, d, true);
+    return false;
+  }
   if (d.action !== 'retry') return false;
   const { auto } = retryCounts(deps.store.listEvents(mission.id), item.id);
   if (auto >= AUTO_RETRIES) {

@@ -5,12 +5,26 @@ import type { EvidenceSignal } from './diagnose-evidence';
 // Self-diagnosis (plan D1): before the mission retries a failed item it classifies why the goal failed, from
 // the goal's evidence pack (`diagnose-evidence.ts`), with deterministic rules only (no model call; the model
 // fallback is D2). The first rule that matches the NEWEST signal wins, then older signals are tried; nothing
-// matching is `unknown`, which blocks with the evidence (never a question). Pinned by `__tests__/diagnose.test.ts`
-// (one case per rule, with past-run strings verbatim).
+// matching is `unknown`, which blocks with the evidence (never a question) unless the model fallback (D2,
+// `diagnose-model.ts`) answers. Pinned by `__tests__/diagnose.test.ts` (one case per rule, with past-run strings
+// verbatim).
 
 export type DiagnosisCause = 'ethos_bug' | 'environment' | 'agent_code' | 'spec' | 'unknown';
-/** `retry` with the diagnosis in the brief; `park` as an Ethos bug with a loud alert; `block` with the fix. */
-export type DiagnosisAction = 'retry' | 'park' | 'block';
+/**
+ * `retry` with the diagnosis in the brief; `park` as an Ethos bug with a loud alert; `block` with the fix;
+ * `split` the item into its `split` parts (`splitItem`, act/split-item.ts).
+ */
+export type DiagnosisAction = 'retry' | 'park' | 'block' | 'split';
+
+/** One part a `split` diagnosis replaces the item with: one line each, clipped (`SPLIT_TITLE_MAX`, `SPLIT_BODY_MAX`). */
+export interface SplitPart {
+  title: string;
+  body: string;
+}
+/** The most parts an item is split into. */
+export const MAX_SPLIT = 3;
+export const SPLIT_TITLE_MAX = 100;
+export const SPLIT_BODY_MAX = 1_500;
 
 const CAUSES: readonly DiagnosisCause[] = [
   'ethos_bug',
@@ -19,7 +33,7 @@ const CAUSES: readonly DiagnosisCause[] = [
   'spec',
   'unknown',
 ];
-const ACTIONS: readonly DiagnosisAction[] = ['retry', 'park', 'block'];
+const ACTIONS: readonly DiagnosisAction[] = ['retry', 'park', 'block', 'split'];
 
 /** Diagnoses an item gets (counted ones); after them it blocks with `diagnosis_exhausted`. */
 export const DIAGNOSIS_CAP = 3;
@@ -45,6 +59,8 @@ export interface Diagnosis {
   counted: boolean;
   /** The matched signal's text, one line, at most `EXCERPT_MAX` (already redacted by the pack). */
   excerpt: string;
+  /** With action `split`: the 1 to `MAX_SPLIT` parts that replace the item. */
+  split?: SplitPart[];
 }
 
 export interface ClassifyInput {
@@ -157,6 +173,28 @@ function infraVerdict(text: string, previous: readonly string[]): Verdict {
   };
 }
 
+/**
+ * The `too_big` rule's parts: the newest rejected verdict's gaps in up to `MAX_SPLIT` contiguous groups, one part
+ * each ("make these checks pass"). Fewer than two gaps is no split (the rule falls through to `weak_spec`).
+ */
+export function splitByGaps(signals: readonly EvidenceSignal[]): SplitPart[] {
+  const gaps = [...signals]
+    .reverse()
+    .find((s) => s.kind === 'rejected' && (s.gaps?.length ?? 0) > 0)?.gaps;
+  if (gaps === undefined || gaps.length < 2) return [];
+  const k = Math.min(MAX_SPLIT, gaps.length);
+  const size = Math.ceil(gaps.length / k);
+  const parts: SplitPart[] = [];
+  for (let i = 0; i < gaps.length; i += size) {
+    const group = gaps.slice(i, i + size);
+    parts.push({
+      title: oneLine(`part ${parts.length + 1}: ${group[0] ?? ''}`, SPLIT_TITLE_MAX),
+      body: oneLine(`Make these checks pass: ${group.join('; ')}`, SPLIT_BODY_MAX),
+    });
+  }
+  return parts;
+}
+
 function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
   const text = s.text;
   if (s.code === 'mission_seed_failed' || text.startsWith('mission_seed_failed')) {
@@ -215,6 +253,20 @@ function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
       'no judge model could score the rubric, so the checks gave nothing to act on',
       'configure a cross-family judge model in config.yaml, then Retry',
     );
+  }
+  if (/too many failing checks|\btoo (big|large)\b/i.test(text)) {
+    const split = splitByGaps(input.signals);
+    if (split.length >= 2) {
+      return {
+        cause: 'spec',
+        rule: 'too_big',
+        summary: 'the item is too big for one goal: too many of its checks failed at once',
+        fix: `split it into ${split.length} items, each owning a group of the failing checks`,
+        action: 'split',
+        ethosBug: false,
+        split,
+      };
+    }
   }
   if (/weak_spec|no strong check|missing outcome|contested|too many failing checks/i.test(text)) {
     return {
@@ -283,6 +335,27 @@ export interface StoredDiagnosis {
   fix?: string;
   ethos_bug: boolean;
   counted: boolean;
+  /** With action `split`: the parts (`splitItem`), so a later owner answer can carry the split out. */
+  split?: SplitPart[];
+}
+
+/** The stored `split` parts, each re-checked as one-line clipped text; anything else is dropped. */
+function splitOf(v: unknown): SplitPart[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const parts = v
+    .filter(
+      (p): p is SplitPart =>
+        typeof p === 'object' &&
+        p !== null &&
+        typeof Reflect.get(p, 'title') === 'string' &&
+        typeof Reflect.get(p, 'body') === 'string',
+    )
+    .slice(0, MAX_SPLIT)
+    .map((p) => ({
+      title: oneLine(p.title, SPLIT_TITLE_MAX),
+      body: oneLine(p.body, SPLIT_BODY_MAX),
+    }));
+  return parts.length > 0 ? parts : undefined;
 }
 
 const parse = (e: MissionEvent): Record<string, unknown> => {
@@ -307,6 +380,7 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
     if (p.item_id !== itemId || typeof p.goal_id !== 'string' || typeof p.rule !== 'string') {
       continue;
     }
+    const split = splitOf(p.split);
     out.push({
       item_id: itemId,
       goal_id: p.goal_id,
@@ -314,10 +388,15 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
       rule: p.rule,
       summary: typeof p.summary === 'string' ? p.summary : '',
       evidence_excerpt: typeof p.evidence_excerpt === 'string' ? p.evidence_excerpt : '',
-      action: ACTIONS.find((a) => a === p.action) ?? 'block',
+      // A split with no parts to split into is a block: nothing could carry it out.
+      action:
+        p.action === 'split' && split === undefined
+          ? 'block'
+          : (ACTIONS.find((a) => a === p.action) ?? 'block'),
       ...(typeof p.fix === 'string' ? { fix: p.fix } : {}),
       ethos_bug: p.ethos_bug === true,
       counted: p.counted !== false,
+      ...(split !== undefined ? { split } : {}),
     });
   }
   return out;

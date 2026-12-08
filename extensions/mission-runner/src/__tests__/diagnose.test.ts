@@ -218,6 +218,25 @@ describe('classifyFailure: one case per rule-table row', () => {
     expect(pick(d)).toMatchObject({ cause: 'spec', rule: 'weak_spec', action: 'retry' });
   });
 
+  it('too many failing checks is too big: split by the failing checks, at most 3 parts', () => {
+    const gaps = ['a', 'b', 'c', 'd'];
+    const d = classify([
+      ['complete_rejected', { score: 0.1, gaps }],
+      ['review_requested', { reason: 'too many failing checks' }],
+    ]);
+    expect(pick(d)).toMatchObject({ cause: 'spec', rule: 'too_big', action: 'split' });
+    expect(d.split?.map((p) => p.body)).toEqual([
+      'Make these checks pass: a; b',
+      'Make these checks pass: c; d',
+    ]);
+    // One failing check is no split: the spec is redrafted instead.
+    const one = classify([
+      ['complete_rejected', { score: 0.1, gaps: ['a'] }],
+      ['review_requested', { reason: 'too many failing checks' }],
+    ]);
+    expect(pick(one)).toMatchObject({ rule: 'weak_spec', action: 'retry' });
+  });
+
   it('nothing matching is unknown: blocked with the evidence, never a question', () => {
     const d = classify([['error', { error: 'something odd', code: 'execution_failed' }]]);
     expect(pick(d)).toEqual({ cause: 'unknown', rule: 'none', action: 'block', ethosBug: false });
