@@ -58,7 +58,10 @@ export function createOnGoalEnded(
     const capped =
       status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)
         ? { reason: 'budget_exceeded', error: goal.errorText }
-        : {};
+        : // An exhausted goal's text says why verification never ran (e.g. the work was not committed).
+          status === 'exhausted' && goal.errorText
+          ? { error: goal.errorText }
+          : {};
     deps.machine.settleBacklogForGoal(goal.id, OUTCOME[status], {
       status,
       verificationLevel,

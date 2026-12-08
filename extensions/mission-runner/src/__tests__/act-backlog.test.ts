@@ -123,6 +123,19 @@ describe('createOnGoalEnded settles the backlog item', () => {
     expect(p).toMatchObject({ status: 'failed', reason: 'budget_exceeded', error: errorText });
   });
 
+  it('an exhausted goal carries its errorText (e.g. the work was not committed) on goal_ended', () => {
+    const { h, ended } = linked();
+    const errorText = 'Verification never ran: the work was not committed.';
+    ended({ id: 'g1', origin: 'mission:m1', costUsd: 1, errorText }, 'exhausted', null);
+    const p = h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'goal')
+      .map((e) => JSON.parse(e.payloadJson))
+      .find((x) => x.code === 'goal_ended');
+    expect(p).toMatchObject({ status: 'exhausted', error: errorText });
+    expect(p.reason).toBeUndefined();
+  });
+
   it('any other failure adds no reason', () => {
     const { h, ended } = linked();
     ended({ id: 'g1', origin: 'mission:m1', costUsd: 1, errorText: 'Aborted' }, 'failed', null);
