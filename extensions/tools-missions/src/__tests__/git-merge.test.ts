@@ -255,4 +255,64 @@ describe('git_merge', () => {
       error: 'invalid_recipe',
     });
   });
+
+  // An empty granted repo has HEAD naming `main` but no `main` yet: the first merge creates it, with
+  // an all-zero `from` that the compare-and-swap treats as "must not exist", and its undo deletes it.
+  describe('an empty granted repo (HEAD names a default branch that does not exist yet)', () => {
+    const ZERO = '0'.repeat(40);
+    const mainExists = async (repo: string) =>
+      (
+        await realExec(['--git-dir', repo, 'rev-parse', '--verify', 'refs/heads/main'], {
+          cwd: repo,
+          missionId: 'm1',
+          where: 'remote',
+        })
+      ).code === 0;
+    const emptyRepo = async () => {
+      const empty = join(dir, 'empty.git');
+      await git(dir, 'init', '--bare', '-q', '-b', 'main', empty);
+      await git(work, 'push', '-q', empty, 'feat/login');
+      return empty;
+    };
+
+    it('creates the default branch at the verified commit and records an all-zero from', async () => {
+      const empty = await emptyRepo();
+      const s = setup();
+      expect(await go(s.tool, { remote: empty, branch: 'feat/login' })).toMatchObject({
+        ok: true,
+      });
+      expect(await git(empty, '--git-dir', empty, 'rev-parse', 'refs/heads/main')).toBe(feat);
+      expect([...s.rows.values()][0]?.input.undoRecipe).toEqual({
+        remote: empty,
+        branch: 'main',
+        from: ZERO,
+        to: feat,
+      });
+    });
+
+    it('still refuses an unverified commit and CI that is not green, creating nothing', async () => {
+      const empty = await emptyRepo();
+      const unverified = setup(2, 'unverified');
+      expect(await go(unverified.tool, { remote: empty, branch: 'feat/login' })).toMatchObject({
+        ok: false,
+      });
+      const red = setup(2, 'verified', { ciOf: async () => 'red' });
+      expect(await go(red.tool, { remote: empty, branch: 'feat/login' })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('ci_not_green'),
+      });
+      expect(await mainExists(empty)).toBe(false);
+    });
+
+    it('undo deletes the branch it created, only while it still points at the merged commit', async () => {
+      const empty = await emptyRepo();
+      const s = setup();
+      await go(s.tool, { remote: empty, branch: 'feat/login' });
+      const recipe = [...s.rows.values()][0]?.input.undoRecipe;
+      expect(await createGitMergeUndoPort(realExec)(recipe, { missionId: 'm1' })).toMatchObject({
+        ok: true,
+      });
+      expect(await mainExists(empty)).toBe(false);
+    });
+  });
 });

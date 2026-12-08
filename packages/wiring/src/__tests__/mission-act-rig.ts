@@ -62,6 +62,8 @@ export interface ActRigOptions {
   posture?: ExecutionPosture;
   /** Extra `execution.sandbox` settings (`workloads`, ...) beside `provider: e2b`. */
   executionSandbox?: Partial<SandboxConfig>;
+  /** The loop the Think turns (pre-mortem, version plan) run on; default none (`{}`). */
+  loop?: Pick<AgentLoop, 'run'>;
 }
 
 export function actRig(opts: ActRigOptions = {}): ActRig {
@@ -104,7 +106,7 @@ export function actRig(opts: ActRigOptions = {}): ActRig {
       ...(opts.githubTokens ? { githubTokens: opts.githubTokens } : {}),
     },
     {
-      loop: {} as AgentLoop,
+      loop: (opts.loop ?? {}) as AgentLoop,
       tools: {
         register: (t) => void tools.set(t.name, t),
         getAvailable: () => [...tools.values()],
@@ -175,6 +177,9 @@ export const charterYaml = (
     personality?: string;
     think?: boolean;
     codingAgent?: string;
+    mode?: 'standard' | 'yolo';
+    /** Versions after v0 (`done_when` each). */
+    later?: Array<{ id: string; done_when: string }>;
   } = {},
 ): string =>
   [
@@ -183,10 +188,11 @@ export const charterYaml = (
     `personality: ${o.personality ?? 'engineer'}`,
     'outcome: Ship the thing people use',
     `level: ${o.level ?? 1}`,
-    'mode: standard',
+    `mode: ${o.mode ?? 'standard'}`,
     'versions:',
     '  - id: v0',
     '    done_when: it works',
+    ...(o.later ?? []).flatMap((v) => [`  - id: ${v.id}`, `    done_when: ${v.done_when}`]),
     ...(o.think === true ? ['initiatives: [scan]'] : []),
     `grant: ${o.grant ?? '{ spend: { usd_per_day: 10 } }'}`,
     `workspace: { provider: e2b${o.codingAgent === undefined ? '' : `, coding_agent: ${o.codingAgent}`} }`,

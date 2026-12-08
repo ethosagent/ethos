@@ -1,0 +1,272 @@
+// P5, the acceptance test of the Think to Act path. An activated mission on an EMPTY bare repo goes,
+// tick by tick through the REAL composeLoopMissions / composeMissions / compose-missions-think wiring,
+// from "nothing happens" to "the version is achieved and the next one is locked":
+//   1 v0 locked by the activation   2 plan items written and adopted   3 a goal and its hold
+//   4 verified on the committed sha  5 pushed and merged BY THE TICK through the real git_merge gate
+//   6 v0 achieved   7 v1 pre-mortem and lock.
+// Fakes only at the edges: the LLM (a scripted loop), the box (`gitRig`) and the CheckSandbox.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ReviewGoalStore } from '@ethosagent/goal-store/review';
+import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
+import { InMemoryStorage } from '@ethosagent/storage-fs';
+import type {
+  AgentEvent,
+  ExecutionPosture,
+  Goal,
+  MissionEvent,
+  VerifierSpec,
+} from '@ethosagent/types';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  composeLoopGoalVerification,
+  type LoopGoalVerificationInput,
+} from '../goal-verification-loop';
+import { baseConfig, IMG, llm, logger, runnerStub } from './goal-verification-fixtures';
+import { type ActRig, actRig, charterYaml } from './mission-act-rig';
+import { git, gitRig, installHook } from './mission-git-rig';
+import { fakeCheckSandbox } from './mission-verify-fixtures';
+
+const IN_BOX = { backend: 'sandbox', sandboxProvider: 'e2b' } as ExecutionPosture;
+const SPEC: VerifierSpec = {
+  version: 1,
+  checks: [
+    {
+      id: 'c1',
+      kind: 'command',
+      description: 'the feature file is there',
+      run: 'cat b.txt',
+      stdout: { op: 'contains', value: 'feature' },
+    },
+  ],
+  rubric: [],
+  threshold: 0.8,
+};
+const CI_HOOK =
+  'while read old new ref; do\n' +
+  '  GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com git notes --ref=ci add -f -m "green" "$new"\n' +
+  'done';
+
+const PREMORTEM = {
+  risks: [{ id: 'r1', text: 'the old version breaks', checkIds: ['c1'] }],
+  checks: [{ id: 'c1', text: 'the first version still works' }],
+};
+
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+/** The scripted model: a plan for whichever version is asked about, a pre-mortem on request. Every prompt is kept. */
+function scriptedLoop() {
+  const prompts: string[] = [];
+  const reply = (json: unknown): AgentEvent[] => [
+    { type: 'text_delta', text: `\`\`\`json\n${JSON.stringify(json)}\n\`\`\`` },
+    { type: 'usage', inputTokens: 10, outputTokens: 10, estimatedCostUsd: 0.01 },
+    { type: 'done', text: '', turnCount: 1 },
+  ];
+  const loop = {
+    run: (text: string) => {
+      prompts.push(text);
+      const events = text.includes('pre-mortem step')
+        ? reply(PREMORTEM)
+        : reply({
+            items: [
+              {
+                title: text.includes('"version":"v1"') ? 'Payments form' : 'Sign-up form',
+                bodyMd: 'Add b.txt that says feature',
+                check: 'cat b.txt prints feature',
+                kind: 'code',
+                covers: text.includes('"version":"v1"') ? ['c1'] : [],
+              },
+            ],
+          });
+      return (async function* () {
+        yield* events;
+      })();
+    },
+  };
+  return { loop, prompts };
+}
+
+async function world(mode: 'yolo' | 'standard') {
+  const g = gitRig({ bareMain: false }); // an EMPTY granted repo: no default branch yet
+  cleanups.push(() => g.dispose());
+  installHook(g.bare, 'post-receive', CI_HOOK);
+  const manager = await g.boxes.managerFor();
+  const script = scriptedLoop();
+  const r: ActRig = actRig({
+    posture: IN_BOX,
+    sandbox: { managerFor: () => manager as never },
+    loop: script.loop,
+  });
+  cleanups.push(() => r.dispose());
+  const yaml = charterYaml('m1', {
+    level: 2,
+    mode,
+    // The built-in engine: its goals work in the box repo (`seedGoalWorkspace`), which is the path
+    // that verifies a commit on the host. An ACP coder works in its own box and is not seeded here.
+    codingAgent: 'ethos',
+    later: [{ id: 'v1', done_when: 'payments work' }],
+    grant: `{ git: { remote: ${g.bare} }, spend: { usd_per_day: 10 } }`,
+  });
+  const saved = await r.rt.save({ yaml, actor: { id: 'cli' } });
+  if (!saved.ok) throw new Error(`save failed: ${saved.code} ${saved.message}`);
+  // The owner's activation: this is the ONLY thing that signs v0 (no `openScope` here).
+  await r.rt.transition(
+    'm1',
+    { state: 'active', expectedCharterSha256: saved.charterSha256 },
+    'cli',
+  );
+  const events = (kind: string): MissionEvent[] =>
+    r
+      .rawStore()
+      .listEvents('m1')
+      .filter((e) => e.kind === kind);
+  const payload = (e: MissionEvent | undefined) => JSON.parse(e?.payloadJson ?? '{}');
+  return { g, r, script, events, payload };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+/** The goal runner's part, in-process: lock the creator's checks, commit in the box, verify, finish. */
+async function runTheGoal(w: World) {
+  const { r, g } = w;
+  const [goal] = r.goals.list() as Goal[];
+  if (goal === undefined) throw new Error('the tick created no goal');
+  const store = new ReviewGoalStore(`${r.dataDir}/goals.db`);
+  cleanups.push(() => store.close());
+  const { sandbox } = fakeCheckSandbox();
+  const v = await composeLoopGoalVerification({
+    wiringCtx: {
+      dataDir: r.dataDir,
+      storage: new InMemoryStorage(),
+      workingDir: '/work',
+      log: logger,
+    },
+    config: baseConfig({ goals: { verifier: { mode: 'optional', image: IMG } } }),
+    deps: {
+      llm: llm('main'),
+      usageMeter: { meter: (p: unknown) => p },
+      llmForConfig: async (c: { provider: string; model: string }) =>
+        llm(`${c.provider}/${c.model}`),
+      toolsResult: { executionPostureFor: () => IN_BOX },
+      infra: { personalities: { get: () => undefined }, missionAct: r.binding },
+    },
+    goalStore: store,
+    activePerson: { id: 'engineer' },
+    secrets: { resolve: async () => undefined },
+    runner: () => runnerStub,
+    sandbox,
+  } as unknown as LoopGoalVerificationInput);
+  const verifier = v.forRunner.verifier;
+  if (verifier === undefined) throw new Error('no verifier composed');
+  const fresh = (): Goal => {
+    const got = store.get(goal.id);
+    if (got === null) throw new Error('goal gone');
+    return got;
+  };
+  store.saveDraft({
+    goalId: goal.id,
+    spec: SPEC,
+    draftSha256: sha256Hex(canonicalJson(SPEC)),
+    draftedBy: 'creator',
+    notes: null,
+  });
+  store.updateStatus(goal.id, 'running');
+  expect(await verifier.autoLock(fresh())).toBe(true);
+  await verifier.captureBaseline(fresh());
+  // The coder's work: a feature branch with one commit, in the box.
+  git(g.boxRepo, 'checkout', '-q', '-b', 'feat/x');
+  writeFileSync(join(g.boxRepo, 'b.txt'), 'feature');
+  git(g.boxRepo, 'add', '.');
+  git(g.boxRepo, 'commit', '-q', '-m', 'feature');
+  const sha = git(g.boxRepo, 'rev-parse', 'HEAD');
+  const result = await verifier.verify({
+    goal: fresh(),
+    attemptN: 1,
+    output: 'done',
+    signal: new AbortController().signal,
+  });
+  expect(result).toMatchObject({ decision: 'converged', level: 'verified', verifiedSha: sha });
+  // What `GoalRunner` records on a converged result, then the end-of-goal hook.
+  store.updateStatus(goal.id, 'completed', { verificationLevel: 'verified', verifiedSha: sha });
+  r.binding.onGoalEnded(fresh(), 'completed', 'verified');
+  return { goal, sha };
+}
+
+describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', () => {
+  it('goes from an activated mission to an achieved version and the next one locked', async () => {
+    const w = await world('yolo');
+    const { r, g } = w;
+
+    // Tick 1: v0 locked by the activation, planned, adopted, and its goal started under a hold.
+    const first = await r.rt.tick();
+    expect(first.result?.missions[0]?.outcome).toBe('acted');
+    const locked = w.events('version_locked')[0];
+    expect(locked?.actor).toBe('mission:auto');
+    expect(w.payload(locked)).toMatchObject({ version_id: 'v0', by: 'activation' });
+    expect(w.script.prompts).toHaveLength(1); // v0 needs no pre-mortem: one plan turn
+    const store = r.rawStore();
+    const [item] = store.listBacklog('m1');
+    expect(item).toMatchObject({
+      sourceKind: 'plan',
+      versionId: 'v0',
+      state: 'in_goal',
+      kind: 'code',
+    });
+    expect(w.events('decision').some((e) => e.actor === 'mission:auto')).toBe(true);
+    expect(r.started).toHaveLength(1);
+    const holds = store.listReservations('m1').map((h) => h.id);
+    expect(holds.some((id) => id.startsWith('think-m1-plan-v0-'))).toBe(true);
+    expect(holds.some((id) => id.startsWith('goalhold:'))).toBe(true);
+
+    // The goal runs outside the tick: verified at the commit the coder made.
+    const { sha } = await runTheGoal(w);
+    expect(store.listBacklog('m1')[0]?.state).toBe('done');
+
+    // Tick 2: the tick itself pushes the branch, merges it through git_merge, and achieves v0.
+    expect(git(g.bare, 'branch', '--list')).toBe('');
+    const second = await r.rt.tick();
+    expect(second.result?.missions[0]?.outcome).toBe('acted');
+    expect(git(g.bare, 'rev-parse', 'refs/heads/feat/x')).toBe(sha);
+    expect(git(g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+    const classes = store
+      .listActions('m1')
+      .filter((a) => a.state === 'done')
+      .map((a) => a.actionClass);
+    expect(classes.indexOf('git_push')).toBeGreaterThanOrEqual(0);
+    expect(classes.indexOf('git_push')).toBeLessThan(classes.indexOf('git_merge'));
+    expect(store.getVersion('m1', 'v0')?.state).toBe('achieved');
+    expect(w.events('version_achieved')).toHaveLength(1);
+
+    // Tick 3: v1 gets its pre-mortem and is locked (YOLO), then planned.
+    const third = await r.rt.tick();
+    expect(third.result?.missions[0]?.outcome).toBe('acted');
+    // Locked, planned and adopted in the one tick, so its first goal has already started.
+    expect(store.getVersion('m1', 'v1')?.state).toBe('in_progress');
+    const lockedV1 = w.events('version_locked').find((e) => w.payload(e).version_id === 'v1');
+    expect(lockedV1?.actor).toBe('mission:auto');
+    expect(w.payload(lockedV1).by).not.toBe('activation');
+    expect(w.script.prompts.some((p) => p.includes('pre-mortem step'))).toBe(true);
+    expect(store.listBacklog('m1').some((i) => i.versionId === 'v1')).toBe(true);
+  });
+});
+
+describe('the Think to Act path in standard mode', () => {
+  it('v0 is locked by the owner activation (cli) with zero questions, and the plan is adopted as the mission', async () => {
+    const w = await world('standard');
+    await w.r.rt.tick();
+    const locked = w.events('version_locked')[0];
+    expect(locked?.actor).toBe('cli');
+    expect(w.payload(locked)).toMatchObject({ version_id: 'v0', by: 'activation' });
+    expect(await w.r.rt.openQuestions('m1')).toEqual([]);
+    const items = w.r.rawStore().listBacklog('m1');
+    expect(items).toHaveLength(1);
+    // An in-grant, in-budget item of the locked version is adopted as the mission itself (D4), not as
+    // `mission:auto`: standard mode never writes a YOLO decision.
+    expect(items[0]?.state).toBe('in_goal');
+    expect(w.events('decision').some((e) => e.actor === 'mission:auto')).toBe(false);
+    expect(w.r.started).toHaveLength(1);
+  });
+});

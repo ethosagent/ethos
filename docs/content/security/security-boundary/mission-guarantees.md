@@ -1,6 +1,6 @@
 ---
 title: "What does the mission safety envelope guarantee, and where does each guarantee stop?"
-description: "The first 19 of the 25 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
+description: "The first 19 of the 29 G-MSN guarantee rows for missions: the enforcing file and symbol, what each does not cover, and the tests that pin it."
 kind: explanation
 audience: shared
 updated: 2026-12-07
@@ -39,7 +39,7 @@ A [mission](../../using/explanation/missions.md) is a long-running, owner-charte
 ### G-MSN-ACTIVE — A mission acts only while it is allowed to {#g-msn-active}
 
 - **Claim.** A mission acts only while it is active, missions are enabled, its charter is valid and unexpired, and its row does not exceed the charter. Turning `missions.enabled` off stops it at the next tick or call.
-- **Enforced at.** [`guard.ts:64`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/act/guard.ts#L64) (`MissionActGuard.check`, run on every call) and [`runner.ts:132`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/runner.ts#L132) (`MISSIONS_DISABLED`, the kill switch).
+- **Enforced at.** [`guard.ts:64`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/act/guard.ts#L64) (`MissionActGuard.check`, run on every call) and [`runner.ts:152`](https://github.com/ethosagent/ethos/blob/main/extensions/mission-runner/src/runner.ts#L152) (`MISSIONS_DISABLED`, the kill switch).
 - **Explicitly not covered.** A call that is already running when the switch is turned off finishes; the next one is refused. The tick-hang guard is per process.
 - **Verify it yourself.** `extensions/mission-runner/src/__tests__/mission-act-guard.test.ts` and `mission-kill-switch.test.ts`.
 - **If you need more.** Pause the mission first, then turn the switch off.
@@ -166,7 +166,7 @@ A [mission](../../using/explanation/missions.md) is a long-running, owner-charte
 
 ## Trade-offs
 
-Two pages keep the mission rows inside the docs size limit, at the cost of one more click to reach the last six (the coding agent, repo, host git, CI, shell and verified-commit rows are on [the next page](mission-guarantees-repo.md)). The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
+Two pages keep the mission rows inside the docs size limit, at the cost of one more click to reach the last ten (the coding agent, repo, host git, CI, shell, verified-commit, version-lock, planning-turn, landing and goal-approval rows are on [the next page](mission-guarantees-repo.md)). The rows count toward the same closed list, and `scripts/check-architecture.mjs` reads every file in `REGISTER_DOCS`, so a row here needs an anchor in `.architecture-state.yaml` exactly as a row on the register page does.
 
 ## See also
 

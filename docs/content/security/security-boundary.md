@@ -1,6 +1,6 @@
 ---
 title: What does Ethos guarantee, and what is outside its security boundary?
-description: The three security tiers, the 42 published guarantees with their enforcement points, what is explicitly not a boundary, and how a report is triaged.
+description: The three security tiers, the 46 published guarantees with their enforcement points, what is explicitly not a boundary, and how a report is triaged.
 kind: explanation
 audience: shared
 slug: security-boundary
@@ -11,7 +11,7 @@ You are about to deploy an agent that reads your filesystem, makes network calls
 
 Most security documentation answers *which controls exist*. That is not the question. The question is **which controls are promises** — the ones where a bypass is a vulnerability we own, rather than a bug we will fix on the normal queue. Until that list is written down, every reader assembles their own version of it from a threat model, a controls catalogue, and the source. Nobody outside the repo can do that assembly.
 
-This page is the list. It has three parts: the **tiers** (which code is held to a promise), the **guarantee register** (the 42 promises, each with the file and line that enforces it; the 25 `G-MSN-*` mission rows are on [their own pages](security-boundary/mission-guarantees.md), the last six on [a second one](security-boundary/mission-guarantees-repo.md)), and the **non-boundaries** (the things you would most reasonably mistake for a promise and should not).
+This page is the list. It has three parts: the **tiers** (which code is held to a promise), the **guarantee register** (the 46 promises, each with the file and line that enforces it; the 29 `G-MSN-*` mission rows are on [their own pages](security-boundary/mission-guarantees.md), the last ten on [a second one](security-boundary/mission-guarantees-repo.md)), and the **non-boundaries** (the things you would most reasonably mistake for a promise and should not).
 
 ## Discussion
 ### The three tiers {#tiers}
@@ -58,7 +58,7 @@ Tier location tells you where a bug *lives*. The register tells you whether it *
 
 ### The guarantee register {#register}
 
-42 guarantees. Each carries five fields, and all five are required: a **claim** an operator can act on, the **`file:line`** that enforces it, the adjacent thing that is **explicitly not covered**, how to **verify it yourself**, and what to do **if you need more**. A register with only the first two fields is marketing. With the first three it is a disclaimer. The fourth makes it falsifiable; the fifth makes it worth your time.
+46 guarantees. Each carries five fields, and all five are required: a **claim** an operator can act on, the **`file:line`** that enforces it, the adjacent thing that is **explicitly not covered**, how to **verify it yourself**, and what to do **if you need more**. A register with only the first two fields is marketing. With the first three it is a disclaimer. The fourth makes it falsifiable; the fifth makes it worth your time.
 
 **Anything not in this register is not guaranteed.** It is a closed list, not a highlight reel — if it were a selection of our best controls, absence would mean nothing and you would be back to assembling the boundary by hand.
 

@@ -219,7 +219,7 @@ register_anchors:
 
   G-MSN-ACTIVE:
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
-    - { path: extensions/mission-runner/src/runner.ts, line: 132, contains: "export const MISSIONS_DISABLED" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 152, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
@@ -327,7 +327,16 @@ register_anchors:
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 134, contains: "export function withMissionWorkspace" }
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 36, contains: "export function defaultVerificationOf" }
     - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }
-    - { path: extensions/tools-missions/src/merge.ts, line: 187, contains: "async function verifiedRefusal" }
+    - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
+  G-MSN-LOCK:
+    - { path: extensions/mission-runner/src/act/versions.ts, line: 188, contains: "export class MissionVersions" }
+  G-MSN-THINK:
+    - { path: packages/wiring/src/mission-think-turn.ts, line: 64, contains: "export function createMissionThinkTurn" }
+    - { path: extensions/mission-runner/src/think/version-plan.ts, line: 61, contains: "export function parseVersionPlan" }
+  G-MSN-LAND:
+    - { path: extensions/mission-runner/src/act/land.ts, line: 45, contains: "export class MissionLander" }
+  G-MSN-GOALAPPROVE:
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
 
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
@@ -454,6 +463,7 @@ tiers:
     # Only these files are kernel. The rest of packages/wiring is Tier 1 by
     # default — it carries no named guarantee from the register.
     kernel_paths:
+      - packages/wiring/src/mission-think-turn.ts
       - packages/wiring/src/build-agent-loop.ts
       - packages/wiring/src/danger-predicate.ts
       - packages/wiring/src/approval-seams.ts

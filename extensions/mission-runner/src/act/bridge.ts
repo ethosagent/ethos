@@ -240,6 +240,10 @@ export const briefItemId = (explorationId: string, option: string): string =>
  *    Before the create the estimate is HELD (`MissionBudget.reserve`, the race-free check; a refusal
  *    leaves the item `adopted` with an `fyi` `budget_refused_<code>` and no goal), and given back if
  *    the create fails; the goal's end settles it (`createOnGoalEnded`). `bridge-budget.test.ts`.
+ * 1b. Plan items. Before any goal starts, the `proposed` items the version planner wrote for the
+ *    current locked version (`source_kind` `plan`) are adopted through the same conditions by
+ *    `adoptPlanItems` (`plan-adopt.ts`, pinned by `plan-adopt.test.ts`); only one `code` goal is
+ *    in flight at a time because goals share the one box and repo.
  * Idempotence across hosts is the stores' atomicity, never an in-memory set (`bridge.test.ts`,
  * "dedupes on backlogItemId", "two bridges on one db file"). Limitations: the adopt-time budget
  * check is advisory (the hold above is the enforcing one); a crash between `decide` and

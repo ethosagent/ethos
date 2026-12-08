@@ -88,6 +88,8 @@ import { asRecord, inputInvalid, missionActor } from './shared';
 
 const MIN_LEVEL = 2;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** "No such ref" for `update-ref`'s old value (and a delete's new value): the all-zero sha. */
+const ZERO_SHA = '0'.repeat(40);
 const ref = (branch: string): string => `refs/heads/${branch}`;
 
 export interface MergeRecordInput {
@@ -412,20 +414,23 @@ export function createGitMergeTool(deps: GitMergeDeps): Tool<GitMergeArgs> {
         ci = 'none';
       }
       if (ci !== 'green') return refusal(`ci_not_green: CI is ${ci} for ${to}`);
-      const from = await sha(target);
-      if (from === null) {
-        return { ok: false, code: 'execution_failed', error: 'default_branch_unreadable' };
-      }
+      // HEAD names `target` (read above) but the branch itself may not exist yet: an empty granted
+      // repo. The first merge then CREATES it: `from` is the all-zero sha, which `update-ref` takes as
+      // "the ref must not exist" (a compare-and-swap against a racing creator) and the undo as "delete".
+      const current = await sha(target);
+      const from = current ?? ZERO_SHA;
       if (from === to) return inputInvalid('nothing_to_merge: already at that commit', 'branch');
-      const ancestor = await git('merge-base', '--is-ancestor', from, to);
-      if (ancestor.code === 1) {
-        return inputInvalid(
-          'not_fast_forward: the default branch has commits the branch lacks',
-          'branch',
-        );
-      }
-      if (ancestor.code !== 0) {
-        return { ok: false, code: 'execution_failed', error: 'merge_base_failed' };
+      if (current !== null) {
+        const ancestor = await git('merge-base', '--is-ancestor', from, to);
+        if (ancestor.code === 1) {
+          return inputInvalid(
+            'not_fast_forward: the default branch has commits the branch lacks',
+            'branch',
+          );
+        }
+        if (ancestor.code !== 0) {
+          return { ok: false, code: 'execution_failed', error: 'merge_base_failed' };
+        }
       }
 
       let merged = false;
