@@ -92,7 +92,8 @@ describe('seedGoalWorkspace', () => {
     writeFileSync(join(rig.boxRepo, 'work.txt'), 'in progress');
     const before = rig.boxCalls.length;
     expect(await seed(rig)).toEqual({ ok: true });
-    expect(rig.boxCalls.length).toBe(before + 1);
+    // The mounted probe, then the `test -d` that finds the repo already there; nothing else runs.
+    expect(rig.boxCalls.length).toBe(before + 2);
     expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('in progress');
   });
 
@@ -132,7 +133,8 @@ describe('seedGoalWorkspace', () => {
 // G-MSN-WSFOLDER: with the owner's folder mounted at /workspace/repo the box's git dir is
 // /workspace/.mission-git (GIT_DIR in the container env), so the host folder holds working files only.
 describe('seedGoalWorkspace with a mounted workspace folder', () => {
-  const mountedSeed = (r: GitRig) => seed(r, { mounted: async () => true });
+  // Review 6 L1: nothing says "mounted" to the seed; it reads GIT_DIR from the box's own environment.
+  const mountedSeed = (r: GitRig) => seed(r);
 
   it('inits with the git dir outside the folder: files in the folder, no .git there, marker excluded', async () => {
     rig = gitRig({ mounted: true });
@@ -187,13 +189,38 @@ describe('seedGoalWorkspace with a mounted workspace folder', () => {
     expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('in progress');
   });
 
-  it('a second box over the same folder (new git dir) re-seeds without losing an untracked file', async () => {
+  // Review 6 M3: a new box over the same folder is a new goal (one code goal in flight per mission,
+  // extensions/mission-runner/src/act/bridge.ts), so leftover untracked files are wiped at seed, before any
+  // planning turn, and can never be swept into the next goal's `git add -A`. The marker stays.
+  it('a second box over the same folder re-seeds and wipes leftover untracked files, keeping the marker', async () => {
     rig = gitRig({ bareMain: true, mounted: true });
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
     await mountedSeed(rig);
-    writeFileSync(join(rig.boxRepo, 'notes.txt'), 'keep me');
+    writeFileSync(join(rig.boxRepo, 'notes.txt'), 'owner edit');
+    mkdirSync(join(rig.boxRepo, 'junk'));
+    writeFileSync(join(rig.boxRepo, 'junk', 'a.log'), 'x');
+    writeFileSync(join(rig.boxRepo, 'secret.env'), 'ignored too');
     rmSync(rig.boxGitDir, { recursive: true, force: true });
     expect(await mountedSeed(rig)).toEqual({ ok: true });
-    expect(readFileSync(join(rig.boxRepo, 'notes.txt'), 'utf8')).toBe('keep me');
+    expect(existsSync(join(rig.boxRepo, 'notes.txt'))).toBe(false);
+    expect(existsSync(join(rig.boxRepo, 'junk'))).toBe(false);
+    expect(existsSync(join(rig.boxRepo, 'secret.env'))).toBe(false);
+    expect(readFileSync(join(rig.boxRepo, '.ethos-mission'), 'utf8')).toBe('m1\n');
+    expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe('seed');
+    expect(rig.boxGit('status', '--porcelain')).toBe('');
     expect(existsSync(join(rig.boxRepo, '.git'))).toBe(false);
+  });
+
+  it('wipes leftover untracked files on the empty-remote init path too, keeping the marker', async () => {
+    rig = gitRig({ mounted: true });
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
+    writeFileSync(join(rig.boxRepo, 'old.txt'), 'leftover');
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(existsSync(join(rig.boxRepo, 'old.txt'))).toBe(false);
+    expect(readFileSync(join(rig.boxRepo, '.ethos-mission'), 'utf8')).toBe('m1\n');
+    expect(rig.boxGit('ls-tree', '-r', '--name-only', 'HEAD')).toBe('README.md');
+    expect(rig.boxGit('status', '--porcelain')).toBe('');
   });
 });

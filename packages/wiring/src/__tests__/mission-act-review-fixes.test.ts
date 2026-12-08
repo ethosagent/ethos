@@ -178,7 +178,8 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
         cmds.push({ key, cmd });
         const code = cmd.includes("'git' 'init'")
           ? initCode
-          : cmd.includes("'config'") ||
+          : cmd.includes('"$GIT_DIR"; then echo') || // the mounted probe: exit 0, no output = not mounted
+              cmd.includes("'config'") ||
               cmd.includes("'commit'") ||
               cmd.includes("'add'") ||
               cmd.includes('README.md')
@@ -223,7 +224,9 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
     expect(nativeRan).toBeGreaterThan(0);
     expect(b.cmds.length).toBeGreaterThanOrEqual(2);
     expect(new Set(b.cmds.map((c) => c.key))).toEqual(new Set([`goal:${goal.id}`]));
-    expect(b.cmds[1]?.cmd).toContain("'git' 'init' '-q' '-b' 'main' '/workspace/repo'");
+    expect(
+      b.cmds.some((c) => c.cmd.includes("'git' 'init' '-q' '-b' 'main' '/workspace/repo'")),
+    ).toBe(true);
     expect(b.cmds.some((c) => c.cmd.includes('README.md'))).toBe(true);
     expect(b.cmds.some((c) => c.cmd.includes("'commit' '-q' '-m'"))).toBe(true);
   });

@@ -173,12 +173,6 @@ export function createMissionActBinding(deps: {
   const verifyRoot = deps.hostGit?.verifyRoot ?? verifyRootOf(stateDir ?? '');
   const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
     act === undefined ? undefined : act.gitRemoteOf(missionId);
-  // The box mounts the folder only on the docker box provider (the one that takes `workspaceMount`); the
-  // seed must put the git dir where that box's GIT_DIR points (`MISSION_GIT_DIR`), so ask both.
-  const mounted = async (missionId: string): Promise<boolean> =>
-    act !== undefined &&
-    (await act.workspaceFolderOf(missionId)) !== undefined &&
-    (await act.providerOf(missionId)) === 'docker';
   const gitBin =
     deps.hostGit === undefined
       ? null
@@ -216,7 +210,7 @@ export function createMissionActBinding(deps: {
     const runner = await act?.runnerFor(goal.id);
     if (runner?.kind === 'native') {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, mounted },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) return { ok: false, code: 'seed_failed' };
@@ -258,7 +252,7 @@ export function createMissionActBinding(deps: {
     const mission = goalId === null ? null : runtime.missionOfGoalKey(`goal:${goalId}`);
     if (mission !== null) {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, mounted },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) {

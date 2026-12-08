@@ -49,8 +49,17 @@ const CLONE_SCRIPT =
  * there). `$1` is the marker file name: it is excluded from git so `git add -A` never commits it.
  * Pinned by mission-seed.test.ts ("with a mounted workspace folder").
  */
+const MOUNTED_PROBE_YES = 'mounted';
+const MOUNTED_PROBE_SCRIPT = `if test -n "$GIT_DIR"; then echo ${MOUNTED_PROBE_YES}; fi`;
+/**
+ * `git clean -fdx -e <marker>` (review 6 M3): untracked and ignored files left by a prior goal or by the
+ * owner's own edits are wiped at every seed, so the next goal's `git add -A` never commits them. One code
+ * goal runs per mission (extensions/mission-runner/src/act/bridge.ts), so nothing live is in the folder.
+ * It runs before any planning turn, after which `mission-plan-guard.ts` preserves what planning leaves.
+ */
 const MOUNTED_INIT_SCRIPT =
-  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"';
+  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"; ' +
+  'git clean -q -fdx -e "$1"';
 const MOUNTED_CLONE_SCRIPT =
   'set -e; f=$(mktemp /tmp/ethos-seed.XXXXXX); trap \'rm -f "$f"\' EXIT; base64 -d > "$f"; ' +
   `${MOUNTED_INIT_SCRIPT}; git fetch -q "$f" refs/heads/main; git reset -q --hard FETCH_HEAD`;
@@ -130,8 +139,6 @@ export type SeedResult = { ok: true } | { ok: false; error: string };
 export async function seedGoalWorkspace(
   d: TransferDeps & {
     remoteOf(missionId: string): Promise<string | undefined>;
-    /** The mission's box mounts its `workspace.folder`: the git dir is `MISSION_GIT_DIR`, outside the folder. */
-    mounted?(missionId: string): Promise<boolean>;
   },
   o: { missionId: string; workspaceKey: string },
 ): Promise<SeedResult> {
@@ -144,7 +151,16 @@ export async function seedGoalWorkspace(
     return failed('box_unavailable');
   }
   if (manager === null) return { ok: true };
-  const mounted = (await d.mounted?.(missionId)) === true;
+  // Review 6 L1: mounted is a fact about THIS box (the docker provider sets GIT_DIR in the container env
+  // only when it mounts the owner's folder), not about the current charter, which may have changed since.
+  const probe = await inBox(d.boxes, ['sh', '-c', MOUNTED_PROBE_SCRIPT], {
+    missionId,
+    key: o.workspaceKey,
+    timeoutMs: REPO_BOX_TIMEOUT_MS,
+  });
+  // Fail closed: a `.git` made by a probe-less guess would land in the owner's mounted folder.
+  if (probe.code !== 0) return failed('box_probe_failed');
+  const mounted = probe.stdout.trim() === MOUNTED_PROBE_YES;
   const box = (argv: string[], stdin?: string) =>
     inBox(d.boxes, argv, {
       missionId,
