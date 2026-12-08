@@ -230,6 +230,7 @@ export {
   type PreflightResult,
   preflightMission,
 } from './preflight';
+export type { MissionSetupSettings } from './preflight-setup';
 export {
   MISSIONS_DISABLED,
   MissionRunner,

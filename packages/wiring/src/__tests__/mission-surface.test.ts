@@ -284,3 +284,61 @@ describe('createStandaloneMissions', () => {
     expect(await storage.exists(join(dataDir, 'missions.write.lock'))).toBe(false);
   });
 });
+
+describe('createMissionEnvironment setup probes (preflight stalls)', () => {
+  const routed: Config = {
+    ...CONFIG,
+    executionSandbox: { remote: 'sandbox', provider: 'docker', for: { coder: 'docker' } },
+  };
+  beforeEach(() => {
+    PERSONALITIES.coder = { id: 'coder', name: 'Coder', toolset: ['terminal', 'run_code'] };
+  });
+  afterEach(() => {
+    delete PERSONALITIES.coder;
+  });
+
+  it('personalityToolsInSandbox answers pass or fail from the config, not "cannot tell"', async () => {
+    const e = env({}, routed);
+    expect(await e.probes.personalityToolsInSandbox?.('coder', 'docker')).toBe(true);
+    expect(await e.probes.personalityToolsInSandbox?.('coder', 'e2b')).toBe(false);
+    const noGoals: Config = {
+      ...routed,
+      executionSandbox: { ...routed.executionSandbox, workloads: ['evals'] },
+    };
+    expect(await env({}, noGoals).probes.personalityToolsInSandbox?.('coder', 'docker')).toBe(
+      false,
+    );
+    expect(await env({}, null).probes.personalityToolsInSandbox?.('coder', 'docker')).toBeNull();
+  });
+
+  it('setupSettings reads goals.verifier, workloads and the registered providers', async () => {
+    const e = env(
+      {},
+      {
+        ...routed,
+        executionSandbox: { ...routed.executionSandbox, workloads: ['evals'] },
+        goals: { verifier: { mode: 'required', personalities: ['engineer'] } },
+      },
+    );
+    const s = await e.probes.setupSettings?.();
+    expect(s).toMatchObject({
+      verifier: { mode: 'required', personalities: ['engineer'], image: undefined },
+      goalsInSandbox: false,
+    });
+    expect(s?.sandboxProviders).toContain('docker');
+    expect(s?.sandboxProviders).not.toContain('sandbox-docker');
+    expect((await env({}, CONFIG).probes.setupSettings?.())?.verifier.mode).toBe('off');
+    expect(await env({}, null).probes.setupSettings?.()).toBeNull();
+  });
+
+  it('gitRemoteExists and networkBlocked', async () => {
+    const e = env({ pathExists: (p) => p === '/srv/there.git' });
+    expect(await e.probes.gitRemoteExists?.('/srv/there.git')).toBe(true);
+    expect(await e.probes.gitRemoteExists?.('/srv/gone.git')).toBe(false);
+    // A loopback host is refused unless the personality opts in; an unknown personality cannot be told.
+    expect(await e.probes.networkBlocked?.('engineer', ['localhost:3000'])).toEqual([
+      'localhost:3000',
+    ]);
+    expect(await e.probes.networkBlocked?.('ghost', ['localhost:3000'])).toBeNull();
+  });
+});

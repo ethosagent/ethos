@@ -434,6 +434,13 @@ export const MissionPreflightCheckSchema = z.object({
     'coding_agent',
     'local_deploy',
     'owner_channel',
+    'initiative',
+    'verifier_mode',
+    'workloads',
+    'git_remote',
+    'merge_path',
+    'check_image',
+    'network',
   ]),
   /** `skipped`: this host could not honestly run the check; `message` says why. */
   status: z.enum(['pass', 'fail', 'warn', 'skipped']),

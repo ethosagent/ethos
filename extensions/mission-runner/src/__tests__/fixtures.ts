@@ -72,6 +72,18 @@ export function fakeProbes(over: Partial<PreflightProbes> = {}): PreflightProbes
     codingAgentRegistered: count('codingAgentRegistered', async () => true),
     personalityToolsInSandbox: count('personalityToolsInSandbox', async () => true),
     ownerChannelConfigured: count('ownerChannelConfigured', async () => true),
+    setupSettings: count('setupSettings', async () => ({
+      verifier: {
+        mode: 'required' as const,
+        personalities: [],
+        image: `img@sha256:${'a'.repeat(64)}`,
+      },
+      goalsInSandbox: true,
+      sandboxProviders: ['docker', 'sandbox-docker', 'e2b'],
+    })),
+    gitRemoteExists: count('gitRemoteExists', async () => true),
+    initiativeSaved: count('initiativeSaved', async () => true),
+    networkBlocked: count('networkBlocked', async () => []),
     ...over,
   };
 }

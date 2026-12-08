@@ -15,6 +15,7 @@
 // Every probe answers `null` (reported `skipped` with a reason) when this host cannot honestly tell;
 // none returns a fake pass. Pinned by `__tests__/mission-surface.test.ts`.
 
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { type EthosConfig, resolveGoalVerifier } from '@ethosagent/config';
@@ -110,6 +111,59 @@ export interface MissionEnvironmentDeps {
    * (`BUILTIN_SANDBOX_PROVIDERS`); a host that also loads plugin providers passes its registry's `has`.
    */
   sandboxRegistered?: (name: string) => boolean;
+  /** The registered sandbox provider names, for the "use docker" fix. Default: the offered built-ins. */
+  sandboxProviderNames?: () => string[];
+  /** A path exists on this machine (the git remote check). Default: `existsSync`. */
+  pathExists?: (path: string) => boolean;
+  /**
+   * Whether the owner has saved initiative `id`; `null` cannot tell. Absent: the initiative check is
+   * `skipped`. `createInitiativeSavedProbe` binds it to the initiative store.
+   */
+  initiativeSaved?: (id: string) => Promise<boolean | null>;
+}
+
+const offeredBuiltins = (): string[] =>
+  Object.entries(BUILTIN_SANDBOX_PROVIDERS)
+    .filter(([, b]) => isOffered(b))
+    .map(([name]) => name);
+
+/** The granted `host[:port]`s the personality's `safety.network` policy would refuse (`mission-surface.test.ts`). */
+function blockedHosts(
+  policy: NonNullable<PersonalityConfig['safety']>['network'],
+  hosts: readonly string[],
+): string[] {
+  const allow = policy?.allow ?? [];
+  const deny = policy?.deny ?? [];
+  return hosts.filter((host) => {
+    const name = host.split(':')[0] ?? host;
+    // A granted host is on this machine (`network_allow_not_local`): loopback is refused unless opted in.
+    if (policy?.allow_private_urls !== true) return true;
+    if (deny.includes(name) || deny.includes(host)) return true;
+    const open = allow.length === 0 || allow.includes('*');
+    return !open && !allow.includes(name) && !allow.includes(host);
+  });
+}
+
+/**
+ * The probe behind the preflight "initiative" check: `true` when the store holds `id`. A host with
+ * no `initiatives.db` has saved none, and the probe never creates the file
+ * (`createLazyInitiativeStore.ready`).
+ */
+export function createInitiativeSavedProbe(deps: {
+  storage: Storage;
+  dataDir: string;
+}): (id: string) => Promise<boolean | null> {
+  return async (id) => {
+    const lazy = createLazyInitiativeStore({ storage: deps.storage, dataDir: deps.dataDir });
+    try {
+      if (!(await lazy.ready())) return false;
+      return lazy.recall.get(id) !== null;
+    } catch {
+      return null;
+    } finally {
+      lazy.close();
+    }
+  };
 }
 
 const builtinRegistered = (name: string): boolean => {
@@ -250,6 +304,34 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
         default:
           return null;
       }
+    },
+    // The same answer the loop host's posture gives (`createSurfaceMissionPosture`), so the CLI and
+    // the web say pass or fail instead of "cannot tell".
+    personalityToolsInSandbox: (personalityId, provider) =>
+      createSurfaceMissionPosture({
+        personalities: deps.personalities,
+        config: deps.config,
+      }).toolsInSandbox(personalityId, provider),
+    setupSettings: async () => {
+      const config = await deps.config();
+      if (config === null) return null;
+      const v = resolveGoalVerifier(config);
+      const workloads = config.executionSandbox?.workloads;
+      return {
+        verifier: {
+          mode: v.mode,
+          personalities: v.personalities === 'all' ? [] : [...v.personalities],
+          image: v.image,
+        },
+        goalsInSandbox: workloads === undefined || workloads.includes('goals'),
+        sandboxProviders: (deps.sandboxProviderNames ?? offeredBuiltins)(),
+      };
+    },
+    gitRemoteExists: async (remote) => (deps.pathExists ?? existsSync)(remote),
+    ...(deps.initiativeSaved ? { initiativeSaved: deps.initiativeSaved } : {}),
+    networkBlocked: async (personalityId, hosts) => {
+      const personality = deps.personalities.get(personalityId);
+      return personality === undefined ? null : blockedHosts(personality.safety?.network, hosts);
     },
   };
 

@@ -1601,7 +1601,14 @@
                   "sandbox_provider",
                   "coding_agent",
                   "local_deploy",
-                  "owner_channel"
+                  "owner_channel",
+                  "initiative",
+                  "verifier_mode",
+                  "workloads",
+                  "git_remote",
+                  "merge_path",
+                  "check_image",
+                  "network"
                 ],
                 "type": "string"
               },

@@ -9,6 +9,7 @@ import {
   TOOL_PROCESS_ENV_VAR,
 } from '@ethosagent/types';
 import {
+  createInitiativeSavedProbe,
   createMissionEnvironment,
   createStandaloneMissions,
   LEVEL_LABELS,
@@ -18,8 +19,6 @@ import {
   MODE_LABELS,
   missionErrorOf,
   missionStatusOf,
-  type PreflightCheck,
-  type PreflightResult,
   readMissionCharterFile,
   readMissionsSettings,
   readMissionsSettingsSha256,
@@ -30,6 +29,7 @@ import {
 import { splitJson, writeJson } from '../json-output';
 import { getSecretsResolver, getStorage, loadPersonalityRegistry } from '../wiring';
 import { runEventVerb } from './missions-event';
+import { renderPreflight } from './missions-preflight';
 import { fyiLines, parseAnswerOption, questionLines } from './missions-questions';
 import { runSaveVerb } from './missions-save';
 import { runResumeClass, runUndoVerb } from './missions-undo';
@@ -37,7 +37,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // ethos missions list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>]
 //               | resume <id> | stop <id> [--reason <text>] | trace <id> [--limit <n>] | export <id>
 //               | idea <id> <itemId> (adopt | reject) [--reason <text>]
-//               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml>
+//               | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id>
 //
 // The P1 verbs (plan missions Task 1.9). Every verb is the same operation the web page runs
 // (`apps/web-api/src/services/missions.service.ts`): reads go through `MissionsRuntime.open()`
@@ -67,7 +67,7 @@ import { runResumeClass, runUndoVerb } from './missions-undo';
 // Pinned by `__tests__/missions-cli.test.ts`.
 
 const USAGE =
-  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml> | save <charter.yaml> [--confirm-widen]) [--json]';
+  'Usage: ethos missions (list | show <id> | activate <id> --sha <sha> | pause <id> [--reason <text>] | resume <id> | stop <id> [--reason <text>] | questions <id> | answer <id> <questionId> <option|skip|undo> | undo <id> <actionId> | promote <id> | demote <id> | resume-class <id> <class> | event <id> ci_failed <sha> | trace <id> [--limit <n>] | export <id> | idea <id> <itemId> (adopt | reject) [--reason <text>] | settings [set <key> <value> | unset <key>] | preflight <charter.yaml|id> | save <charter.yaml> [--confirm-widen]) [--json]';
 
 const invalid = (cause: string, action = USAGE): EthosError =>
   new EthosError({ code: 'INVALID_INPUT', cause, action });
@@ -228,39 +228,6 @@ function optionOf(rest: readonly string[], flag: string, what = 'a value'): stri
 
 const reasonOf = (rest: readonly string[]): string | undefined =>
   optionOf(rest, '--reason', 'a text');
-
-/** The check ids as a person reads them (plan missions, `preflight` sample). */
-const CHECK_LABELS: Record<PreflightCheck['id'], string> = {
-  schema: 'charter schema and constitution ceilings',
-  personality: 'personality resolves',
-  llm_key: 'LLM provider key present',
-  judge_family: 'judge from a different model family',
-  sandbox_provider: 'sandbox provider reachable',
-  coding_agent: 'coding agent installed',
-  local_deploy: 'Docker running; deploy ports free',
-  owner_channel: 'owner channel adapter configured',
-};
-const STATUS_WORD: Record<PreflightCheck['status'], string> = {
-  pass: 'PASS',
-  fail: 'FAIL',
-  warn: 'WARN',
-  skipped: 'SKIP',
-};
-
-export function renderPreflight(result: PreflightResult): string[] {
-  const lines = result.checks.map((c) => {
-    const detail = c.message ? `: ${c.message}` : '';
-    const fix = c.status === 'pass' || c.status === 'skipped' || !c.fix ? '' : `. Fix: ${c.fix}`;
-    return `${STATUS_WORD[c.status].padEnd(4)}  ${c.id}  ${CHECK_LABELS[c.id]}${detail}${fix}`;
-  });
-  const count = (s: PreflightCheck['status']) => result.checks.filter((c) => c.status === s).length;
-  const warn = count('warn');
-  const skipped = count('skipped');
-  lines.push(
-    `${count('fail')} failed, ${warn} ${warn === 1 ? 'warning' : 'warnings'}, ${skipped} skipped`,
-  );
-  return lines;
-}
 
 /** The typed error a write refusal becomes. A busy lock is retryable. */
 function refusal(err: unknown): never {
@@ -727,14 +694,25 @@ export async function runMissionsCommand(
     }
 
     case 'preflight': {
-      if (id === undefined) throw invalid('preflight needs a charter file');
-      const yaml = await deps.storage.read(id);
+      if (id === undefined) throw invalid('preflight needs a charter file or a mission id');
+      // A path (a slash or a .yaml name) is a charter file; anything else is a saved mission's id.
+      const isFile = /[\\/]|\.ya?ml$/i.test(id);
+      const yaml = isFile
+        ? await deps.storage.read(id)
+        : ((await readMissionCharterFile(deps.storage, deps.dataDir, id))?.yaml ?? null);
       if (yaml === null) {
-        throw new EthosError({
-          code: 'FILE_NOT_FOUND',
-          cause: `${id} does not exist`,
-          action: 'Pass the path of a charter.yaml.',
-        });
+        throw isFile
+          ? new EthosError({
+              code: 'FILE_NOT_FOUND',
+              cause: `${id} does not exist`,
+              action: 'Pass the path of a charter.yaml, or the id of a saved mission.',
+            })
+          : new EthosError({
+              code: 'NOT_FOUND',
+              cause: `no saved mission "${id}"`,
+              action:
+                'Check the ids with "ethos missions list", or pass the path of a charter.yaml.',
+            });
       }
       const result = await runMissionPreflight({
         storage: deps.storage,
@@ -764,6 +742,7 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     personalities,
     config: async () => config,
     secrets: await getSecretsResolver(),
+    initiativeSaved: createInitiativeSavedProbe({ storage, dataDir }),
   });
   const standalone = createStandaloneMissions({
     storage,

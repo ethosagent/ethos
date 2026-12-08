@@ -93,6 +93,13 @@ describe('missions contract drift', () => {
       coding_agent: true,
       local_deploy: true,
       owner_channel: true,
+      initiative: true,
+      verifier_mode: true,
+      workloads: true,
+      git_remote: true,
+      merge_path: true,
+      check_image: true,
+      network: true,
     };
     expect([...MissionStateSchema.options].sort()).toEqual(Object.keys(states).sort());
     expect(MissionLevelSchema.options.map((o) => String(o.value)).sort()).toEqual(

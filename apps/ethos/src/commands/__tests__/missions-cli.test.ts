@@ -402,6 +402,39 @@ describe('ethos missions preflight', () => {
     expect((await errorOf(run('preflight'))).code).toBe('INVALID_INPUT');
   });
 
+  it('a saved mission id runs the same checks on its stored charter', async () => {
+    await seed('habit-coach');
+    const out = await run('preflight', 'habit-coach');
+    expect(out.exitCode).toBe(0);
+    expect(out.lines[0]).toMatch(/^PASS\s+schema/);
+    expect(out.data).toMatchObject({ ok: true });
+    const err = await errorOf(run('preflight', 'ghost'));
+    expect(err.code).toBe('NOT_FOUND');
+  });
+
+  it('a level 2 charter shows each stall with its Fix line naming the key and value', async () => {
+    build({
+      config: async () => ({
+        provider: 'anthropic',
+        model: 'claude-sonnet-4',
+        apiKey: 'sk-test',
+        executionSandbox: { provider: 'docker', workloads: ['evals'] },
+      }),
+    });
+    const text = charter('stall', `workspace: { provider: sandbox-docker }\n`).replace(
+      'level: 0',
+      'level: 2',
+    );
+    const out = await run('preflight', write('stall.yaml', text));
+    expect(out.exitCode).toBe(1);
+    const line = (id: string) => out.lines.find((l) => l.includes(`  ${id}  `)) ?? '';
+    expect(line('sandbox_provider')).toContain('Fix: set workspace.provider to "docker"');
+    expect(line('workloads')).toContain('Fix: add goals to execution.sandbox.workloads');
+    expect(line('verifier_mode')).toContain('Fix: set goals.verifier.mode: required');
+    expect(line('merge_path')).toContain('Fix: add grant.git.remote');
+    expect(line('judge_family')).toMatch(/^FAIL/);
+  });
+
   it('preflight does not save or tick: no mission appears', async () => {
     await run('preflight', write('ok.yaml', charter()));
     expect((await run('list')).lines).toEqual(['No missions.']);

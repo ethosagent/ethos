@@ -6,6 +6,7 @@ import {
   DEFAULT_CODING_AGENT,
 } from './act/posture';
 import { checkCharterAgainstConstitution, parseCharter } from './charter';
+import { type MissionSetupSettings, setupChecks } from './preflight-setup';
 import { parseMissionOwnerChannel } from './tell/reporter';
 
 /**
@@ -36,6 +37,14 @@ export interface PreflightProbes {
   codingAgentRegistered?(name: string): Promise<boolean | null>;
   /** The personality's file and shell tools run in the box on `provider`, not on the host. `null`: cannot tell. */
   personalityToolsInSandbox?(personalityId: string, provider: string): Promise<boolean | null>;
+  /** The machine settings the setup checks read (`goals.verifier.*`, `execution.sandbox.workloads`, the registry). `null`: cannot tell. */
+  setupSettings?(): Promise<MissionSetupSettings | null>;
+  /** The git remote path exists on this machine. `null`: cannot tell. */
+  gitRemoteExists?(remote: string): Promise<boolean | null>;
+  /** The initiative is saved (the owner has created it). `null`: cannot tell. */
+  initiativeSaved?(initiativeId: string): Promise<boolean | null>;
+  /** The granted `host:port`s the personality's network policy blocks; empty when none. `null`: cannot tell. */
+  networkBlocked?(personalityId: string, hosts: readonly string[]): Promise<string[] | null>;
 }
 
 export type PreflightCheckId =
@@ -46,7 +55,14 @@ export type PreflightCheckId =
   | 'sandbox_provider'
   | 'coding_agent'
   | 'local_deploy'
-  | 'owner_channel';
+  | 'owner_channel'
+  | 'initiative'
+  | 'verifier_mode'
+  | 'workloads'
+  | 'git_remote'
+  | 'merge_path'
+  | 'check_image'
+  | 'network';
 
 export interface PreflightCheck {
   id: PreflightCheckId;
@@ -199,6 +215,8 @@ async function sandboxCheck(
   if ((charter.workspace?.provider ?? input.defaultSandboxProvider) === undefined) {
     return sandboxReachableCheck(charter, input);
   }
+  const unregistered = await unregisteredProvider(charter, input);
+  if (unregistered !== undefined) return unregistered;
   const posture = await postureOf(charter, input);
   if (posture.kind === 'fail') return posture.check;
   const reachable = await sandboxReachableCheck(charter, input);
@@ -211,6 +229,39 @@ async function sandboxCheck(
     };
   }
   return reachable;
+}
+
+/**
+ * A provider name no sandbox registry has (`sandbox-docker`, a typo): every box exec is refused, so
+ * the mission could never act. The fix names the registered name it most likely meant. `undefined`
+ * when the name is registered, is the host (`local`: the posture check owns it) or this host cannot list them.
+ */
+async function unregisteredProvider(
+  charter: MissionCharter,
+  input: PreflightInput,
+): Promise<PreflightCheck | undefined> {
+  const provider = charter.workspace?.provider ?? input.defaultSandboxProvider;
+  if (provider === undefined || provider === 'local' || input.probes.setupSettings === undefined) {
+    return undefined;
+  }
+  const result = await probe(
+    'sandbox_provider',
+    async () => (await input.probes.setupSettings?.()) ?? null,
+  );
+  if ('check' in result) return result.check;
+  const names = result.value?.sandboxProviders;
+  if (names === undefined || names.includes(provider)) return undefined;
+  const close = names.find((n) => provider.includes(n));
+  return {
+    id: 'sandbox_provider',
+    status: 'fail',
+    code: 'sandbox_provider_unknown',
+    message: `sandbox provider "${provider}" is not registered`,
+    fix:
+      close === undefined
+        ? `set workspace.provider to one of: ${names.join(', ')} ("${provider}" is not a registered sandbox provider)`
+        : `set workspace.provider to "${close}" ("${provider}" is not a registered sandbox provider)`,
+  };
 }
 
 async function postureOf(
@@ -383,6 +434,9 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
     const judge = await probe('judge_family', () =>
       input.probes.hasCrossFamilyJudge(charter.personality),
     );
+    // From level 2 a mission verifies each version, and a judged check with no second-family judge
+    // can never pass: that stalls it, so it fails. Below level 2 it only warns.
+    const stalls = charter.level >= 2;
     checks.push(
       'check' in judge
         ? judge.check
@@ -390,10 +444,11 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
           ? { id: 'judge_family', status: 'pass' }
           : {
               id: 'judge_family',
-              status: 'warn',
+              status: stalls ? 'fail' : 'warn',
+              ...(stalls ? { code: 'judge_single_family' } : {}),
               message:
                 'no judge from a different model family; rubric items will be "unverifiable"',
-              fix: 'add a judge to goals.verifier.judge.models',
+              fix: 'add a judge from another model family to goals.verifier.judge.models in config.yaml (a modelRegistry alias, for example: goals.verifier.judge.models: gpt-review)',
             },
     );
   }
@@ -406,6 +461,7 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
     checks.push(
       await sandboxCheck(charter, input),
       await codingAgentCheck(charter, input, registryFailed),
+      ...(await setupChecks(charter, input)),
     );
   } else if (sound) {
     // A save runs only what the charter and the in-process registry decide: failures, never passes.

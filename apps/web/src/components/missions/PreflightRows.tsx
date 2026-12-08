@@ -16,6 +16,13 @@ const LABEL: Record<MissionPreflightCheck['id'], string> = {
   coding_agent: 'Coding agent installed',
   local_deploy: 'Docker and deploy ports',
   owner_channel: 'Your chat channel is set up',
+  initiative: 'Linked initiatives are saved',
+  verifier_mode: 'Goal verifier is on for this personality',
+  workloads: 'Goals run in the sandbox',
+  git_remote: 'Git remote exists',
+  merge_path: 'A place to merge exists',
+  check_image: 'Check image is pinned',
+  network: 'Personality network policy allows the granted hosts',
 };
 
 /** The setup check's answer as rows: what was checked, how it came out, and the fix when it did not. */

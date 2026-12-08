@@ -49,6 +49,7 @@ export {
   moveMissionLevel,
 } from './mission-level';
 export {
+  createInitiativeSavedProbe,
   createMissionEnvironment,
   createStandaloneMissions,
   type MissionEnvironment,

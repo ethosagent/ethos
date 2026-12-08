@@ -32,6 +32,7 @@ import {
   MissionsUndoOutputSchema,
 } from '@ethosagent/web-contracts';
 import {
+  createInitiativeSavedProbe,
   createMissionEnvironment,
   LEVEL_LABELS,
   listLocalReports,
@@ -169,6 +170,10 @@ export class MissionsService {
         personalities: opts.personalities,
         config: opts.config,
         secrets: opts.secrets,
+        initiativeSaved: createInitiativeSavedProbe({
+          storage: opts.storage,
+          dataDir: opts.dataDir,
+        }),
       });
   }
 

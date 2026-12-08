@@ -297,6 +297,22 @@ describe('missions RPC surfaces', () => {
       expect(existsSync(join(h.dataDir, 'missions', 'm9'))).toBe(false);
     });
 
+    it('a level 2 charter answers the setup checks with their Fix lines (Check setup, DT26)', async () => {
+      await seedMission();
+      await boot();
+      const yaml = charterYaml({ id: 'm8' }).replace('level: 0', 'level: 2');
+      const res = await call('missions/preflight', { charterYaml: yaml }, as());
+      expect(res.status).toBe(200);
+      const out = await bodyAs(res, MissionsPreflightOutputSchema);
+      const merge = out.checks.find((c) => c.id === 'merge_path');
+      expect(merge).toMatchObject({
+        status: 'fail',
+        fix: 'add grant.git.remote (a repository path) or grant.github (org and repos) to the charter',
+      });
+      expect(out.checks.some((c) => c.id === 'workloads' || c.id === 'verifier_mode')).toBe(true);
+      expect(out.ok).toBe(false);
+    });
+
     it('YAML that does not parse is 400 charter_unparseable', async () => {
       await boot();
       const res = await call('missions/preflight', { charterYaml: 'id: [x' }, as());

@@ -34,6 +34,13 @@ describe('preflightMission', () => {
       ['judge_family', 'pass'],
       ['sandbox_provider', 'pass'],
       ['coding_agent', 'pass'],
+      ['git_remote', 'pass'],
+      ['merge_path', 'pass'],
+      ['initiative', 'pass'],
+      ['network', 'pass'],
+      ['verifier_mode', 'pass'],
+      ['check_image', 'pass'],
+      ['workloads', 'pass'],
       ['local_deploy', 'pass'],
     ]);
   });
@@ -74,10 +81,19 @@ describe('preflightMission', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('judge family: absent warns, does not fail', async () => {
-    const r = await run(acceptanceYaml(), fakeProbes({ hasCrossFamilyJudge: async () => false }));
-    expect(status(r, 'judge_family')).toBe('warn');
-    expect(r.ok).toBe(true);
+  it('judge family: absent warns below level 2, fails from level 2 (mission-preflight-stall.test.ts)', async () => {
+    const probes = fakeProbes({ hasCrossFamilyJudge: async () => false });
+    const low = await run(
+      acceptanceWith((d) => {
+        d.level = 1;
+      }),
+      probes,
+    );
+    expect(status(low, 'judge_family')).toBe('warn');
+    expect(low.ok).toBe(true);
+    const high = await run(acceptanceYaml(), probes);
+    expect(status(high, 'judge_family')).toBe('fail');
+    expect(high.ok).toBe(false);
   });
 
   it('docker not running fails; a busy port fails and names the port', async () => {
