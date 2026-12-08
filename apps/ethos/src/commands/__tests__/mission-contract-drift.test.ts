@@ -89,6 +89,7 @@ describe('missions contract drift', () => {
       personality: true,
       llm_key: true,
       judge_family: true,
+      judge_model: true,
       sandbox_provider: true,
       coding_agent: true,
       local_deploy: true,

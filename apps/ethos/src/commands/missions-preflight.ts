@@ -6,6 +6,7 @@ const CHECK_LABELS: Record<PreflightCheck['id'], string> = {
   personality: 'personality resolves',
   llm_key: 'LLM provider key present',
   judge_family: 'judge from a different model family',
+  judge_model: 'a judge model is configured',
   sandbox_provider: 'sandbox provider reachable',
   coding_agent: 'coding agent installed',
   local_deploy: 'Docker running; deploy ports free',

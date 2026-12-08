@@ -12,6 +12,7 @@ const LABEL: Record<MissionPreflightCheck['id'], string> = {
   personality: 'Personality exists',
   llm_key: 'Model key present',
   judge_family: 'A judge from another model family',
+  judge_model: 'A judge model is configured',
   sandbox_provider: 'Sandbox reachable',
   coding_agent: 'Coding agent installed',
   local_deploy: 'Docker and deploy ports',

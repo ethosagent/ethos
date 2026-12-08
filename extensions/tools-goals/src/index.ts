@@ -470,7 +470,15 @@ export interface ProposeChecksDeps {
    * workspace cannot be read. Absent or null leaves `lockFiles` as drafted (the lock build still refuses a missing one).
    */
   existingFiles?: (goal: Goal, paths: readonly string[]) => Promise<ReadonlySet<string> | null>;
+  /**
+   * Whether a judge panel exists (wiring `GoalVerification.judgeSlots.length > 0`). False drops the rubric from a
+   * draft that has checks (no judge can score it). Absent: the panel is unknowable and the rubric is kept.
+   */
+  judgeConfigured?: () => boolean;
 }
+
+const NO_JUDGE_NOTE =
+  'no judge model is configured, so the rubric items were dropped and the checks alone decide; configure a judge to assess them';
 
 /**
  * A lock is built from files read out of the workspace when the checks are approved, so a `lockFiles` path the
@@ -606,6 +614,26 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
             ),
           ),
         ];
+        // Dropping the rubric leaves a valid spec when a check remains (validateCheckSpec: a rubric is optional);
+        // its score is then 1 (verdict.ts `weightedScore` fallback), so the checks alone decide.
+        if (
+          deps.judgeConfigured?.() === false &&
+          drafted.rubric.length > 0 &&
+          drafted.checks.length > 0
+        ) {
+          const bare = validateCheckSpec(
+            { ...drafted, rubric: [] },
+            { configuredDrivers: deps.configuredDrivers },
+          );
+          if (!bare.ok) {
+            return errorResult(
+              `${NO_JUDGE_NOTE}\nchecks are invalid:\n${formatIssues(bare.issues)}`,
+              'input_invalid',
+            );
+          }
+          drafted = bare.spec;
+          lockNotes = [...lockNotes, NO_JUDGE_NOTE];
+        }
         if (deps.existingFiles && lockPaths.length > 0) {
           // Fail safe: a workspace that cannot be read leaves lockFiles as drafted.
           const present = await deps.existingFiles(goal, lockPaths).catch(() => null);
@@ -622,7 +650,7 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
                 );
               }
               drafted = again.spec;
-              lockNotes = dropped.notes;
+              lockNotes = [...lockNotes, ...dropped.notes];
             }
           }
         }

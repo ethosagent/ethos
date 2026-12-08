@@ -31,6 +31,8 @@ export interface GoalRunnerRef {
   runner?: GoalRunner;
   /** `GoalVerification.existingFiles`, bound once the loop's verifier is composed; absent, lockFiles are kept as drafted. */
   existingFiles?: ProposeChecksDeps['existingFiles'];
+  /** `GoalVerification.judgeSlots.length > 0`, bound with `existingFiles`; absent, the rubric is kept as drafted. */
+  judgeConfigured?: () => boolean;
 }
 
 export function registerGoalTools(i: {
@@ -57,6 +59,8 @@ export function registerGoalTools(i: {
           ...goalCreateVerifier(verifier),
           existingFiles: async (goal, paths) =>
             (await i.runnerRef.existingFiles?.(goal, paths)) ?? null,
+          // Bound late like `existingFiles`; until then the panel is unknown and the rubric is kept.
+          judgeConfigured: () => i.runnerRef.judgeConfigured?.() ?? true,
         };
   for (const tool of createGoalTools(
     i.goalStore,

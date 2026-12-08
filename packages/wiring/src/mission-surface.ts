@@ -291,6 +291,14 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
       return false;
     },
     hasCrossFamilyJudge: async (personalityId) => (await judgeFor(personalityId)) !== null,
+    // The panel's slots (goal-verification.ts): a cross judge, else the worker's own family judging alone under
+    // `sameFamily: allow`. Neither leaves the panel empty, and `goal_propose_checks` drops the rubric.
+    hasJudge: async (personalityId) => {
+      const config = await deps.config();
+      if (config === null) return null;
+      if (resolveGoalVerifier(config).judge.sameFamily === 'allow') return true;
+      return (await judgeFor(personalityId)) !== null;
+    },
     ...(deps.thinkPortsComposed !== undefined
       ? { thinkPortsComposed: deps.thinkPortsComposed }
       : {}),

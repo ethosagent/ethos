@@ -1673,6 +1673,8 @@ export async function buildAgentLoop(
   const composedVerification = goalVerification.verification;
   if (composedVerification) {
     goalRunnerRef.existingFiles = (goal, paths) => composedVerification.existingFiles(goal, paths);
+    // `goal_propose_checks` drops the rubric when no judge slot exists (extensions/tools-goals `judgeConfigured`).
+    goalRunnerRef.judgeConfigured = () => composedVerification.judgeSlots.length > 0;
   }
   const goalRunner = new GoalRunner({
     store: goalStore,

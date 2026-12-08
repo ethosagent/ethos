@@ -19,6 +19,12 @@ export interface PreflightProbes {
   llmKeyPresent(personalityId: string): Promise<boolean>;
   /** A judge from a different model family is in `goals.verifier.judge.models`. */
   hasCrossFamilyJudge(personalityId: string): Promise<boolean>;
+  /**
+   * Any judge at all sits on the goal verifier's panel for this personality (cross-family, or the worker's own
+   * family under `sameFamily: allow`). `false`: rubric items are dropped at draft time (`goal_propose_checks`).
+   * `null` or absent: cannot tell, no `judge_model` row.
+   */
+  hasJudge?(personalityId: string): Promise<boolean | null>;
   dockerRunning(): Promise<boolean>;
   portFree(port: number): Promise<boolean>;
   /**
@@ -86,6 +92,7 @@ export type PreflightCheckId =
   | 'personality'
   | 'llm_key'
   | 'judge_family'
+  | 'judge_model'
   | 'sandbox_provider'
   | 'coding_agent'
   | 'local_deploy'
@@ -456,6 +463,22 @@ export async function preflightMission(input: PreflightInput): Promise<Preflight
               fix: 'add a judge from another model family to goals.verifier.judge.models in config.yaml (a modelRegistry alias, for example: goals.verifier.judge.models: gpt-review)',
             },
     );
+
+    const hasJudge = input.probes.hasJudge;
+    if (hasJudge !== undefined) {
+      const any = await probe('judge_model', () => hasJudge(charter.personality));
+      if ('check' in any) checks.push(any.check);
+      else if (any.value === true) checks.push({ id: 'judge_model', status: 'pass' });
+      else if (any.value === false) {
+        checks.push({
+          id: 'judge_model',
+          status: 'warn',
+          code: 'judge_model_missing',
+          message: 'no judge model: written criteria are dropped and the checks alone decide',
+          fix: 'configure a judge model for this personality',
+        });
+      }
+    }
   }
 
   // A bad ceiling already failed the schema check (it covers a missing provider), so the posture and

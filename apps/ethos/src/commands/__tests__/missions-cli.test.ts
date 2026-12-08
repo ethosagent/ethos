@@ -388,7 +388,17 @@ describe('ethos missions preflight', () => {
       true,
     );
     expect(out.lines.some((l) => l.startsWith('WARN') && l.includes('judge_family'))).toBe(true);
-    expect(out.lines.at(-1)).toMatch(/0 failed, 1 warning/);
+    // No judge model on this host: the rubric is dropped and the checks alone decide (judge_model WARN).
+    expect(
+      out.lines.some(
+        (l) =>
+          l.startsWith('WARN') &&
+          l.includes(
+            'no judge model: written criteria are dropped and the checks alone decide. Fix: configure a judge model for this personality',
+          ),
+      ),
+    ).toBe(true);
+    expect(out.lines.at(-1)).toMatch(/0 failed, 2 warnings/);
     expect(out.data).toMatchObject({ ok: true });
   });
 

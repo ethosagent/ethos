@@ -441,6 +441,7 @@ export const MissionPreflightCheckSchema = z.object({
     'personality',
     'llm_key',
     'judge_family',
+    'judge_model',
     'sandbox_provider',
     'coding_agent',
     'local_deploy',

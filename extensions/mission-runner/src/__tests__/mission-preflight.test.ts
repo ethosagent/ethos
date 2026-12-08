@@ -83,6 +83,27 @@ describe('preflightMission', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('judge_model: no judge at all warns with the fix and never blocks; a judge passes; an unwired or unsure probe adds nothing', async () => {
+    const none = await run(acceptanceYaml(), fakeProbes({ hasJudge: async () => false }));
+    expect(none.checks.find((c) => c.id === 'judge_model')).toEqual({
+      id: 'judge_model',
+      status: 'warn',
+      code: 'judge_model_missing',
+      message: 'no judge model: written criteria are dropped and the checks alone decide',
+      fix: 'configure a judge model for this personality',
+    });
+    expect(none.ok).toBe(true);
+    const some = await run(acceptanceYaml(), fakeProbes({ hasJudge: async () => true }));
+    expect(status(some, 'judge_model')).toBe('pass');
+    expect(
+      status(
+        await run(acceptanceYaml(), fakeProbes({ hasJudge: async () => null })),
+        'judge_model',
+      ),
+    ).toBeUndefined();
+    expect(status(await run(acceptanceYaml()), 'judge_model')).toBeUndefined();
+  });
+
   it('judge family: absent warns at every level and never blocks (mission-preflight-stall.test.ts)', async () => {
     const probes = fakeProbes({ hasCrossFamilyJudge: async () => false });
     const low = await run(
