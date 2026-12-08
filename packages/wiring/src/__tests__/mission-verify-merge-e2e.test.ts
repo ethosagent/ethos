@@ -4,7 +4,7 @@
 // committed in its box, and a sibling goal's `git_merge` lands that commit on a real bare repo.
 // Fakes only at the edges: the CheckSandbox (sh -c in a copy of the verify dir), the box (the rig of
 // mission-git-rig.ts) and the LLM (the spec has no rubric, so no judge is ever asked).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { DefaultHookRegistry } from '@ethosagent/core';
 import { GoalRunner, type GoalVerifierPort } from '@ethosagent/goal-runner';
@@ -13,7 +13,6 @@ import { canonicalJson, sha256Hex } from '@ethosagent/goal-verifier';
 import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { ExecutionPosture, Goal, Tool, VerifierSpec } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
-import { branchOfCommit } from '../compose-missions-think';
 import {
   composeLoopGoalVerification,
   type LoopGoalVerificationInput,
@@ -47,6 +46,9 @@ const CI_HOOK =
   'while read old new ref; do\n' +
   '  GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com git notes --ref=ci add -f -m "$CI_NOTE" "$new"\n' +
   'done';
+
+/** The mission's host staging repo, as the rig's binding derives it (`mission-act-binding.ts` stagingDirOf). */
+const stagingOf = (r: ActRig): string => join(r.dataDir, 'missions', 'm1', 'push-staging.git');
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -260,6 +262,7 @@ async function world(
     verify,
     push,
     merge,
+    call,
     box,
     verifyDir,
   };
@@ -308,8 +311,6 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     const sha = w.commitHere();
     expect(git(w.g.boxRepo, 'symbolic-ref', '--short', 'HEAD')).toBe(branch);
     expect(await w.verify()).toMatchObject({ decision: 'converged', verifiedSha: sha });
-    // The lander's own lookup: a protected `main` is never returned, the goal branch is.
-    expect(await branchOfCommit(w.r.binding.gitExec, 'm1', w.a.id, sha, w.g.bare)).toBe(branch);
     expect(await w.push(branch)).toMatchObject({ ok: true });
     expect(await w.merge(branch)).toMatchObject({ ok: true });
     expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
@@ -327,6 +328,34 @@ describe('a mission goal is verified on the commit it stamps, and that commit me
     expect(await w.push(branch)).toMatchObject({ ok: true });
     expect(await w.merge(branch)).toMatchObject({ ok: true });
     expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+  });
+
+  // Live failure: goal 1 accepted, its box gone, the lander said no_branch. Real git and gates; no box exec.
+  it('an accepted goal lands from host staging with its box destroyed: main is the accepted sha', async () => {
+    const w = await world();
+    await w.lockAndBaseline();
+    const branch = `mission/${w.a.id}`;
+    const sha = w.commitHere();
+    expect(await w.reviewAndAccept('alice')).toMatchObject({
+      verificationLevel: 'human',
+      verifiedSha: sha,
+    });
+    git(stagingOf(w.r), 'cat-file', '-e', `${sha}^{commit}`); // verification staged the commit
+    rmSync(w.g.boxRepo, { recursive: true, force: true });
+    rmSync(w.g.boxGitDir, { recursive: true, force: true });
+    const boxCalls = w.g.boxCalls.length;
+    const args = { remote: w.g.bare, branch, sha };
+    expect(await w.call('git_push', w.a, args)).toMatchObject({ ok: true });
+    expect(await w.call('git_merge', w.b, args)).toMatchObject({ ok: true });
+    expect(git(w.g.bare, 'rev-parse', 'refs/heads/main')).toBe(sha);
+    expect(git(w.g.bare, 'rev-parse', `refs/heads/${branch}`)).toBe(sha);
+    expect(w.g.boxCalls.length).toBe(boxCalls); // nothing ran in the box
+    // A sha the verifier never checked is refused by the same gate, even though it is in staging.
+    expect(
+      await w.call('git_push', w.a, { ...args, branch: 'mission/other', sha: 'f'.repeat(40) }),
+    ).toMatchObject({
+      ok: false,
+    });
   });
 
   it.each([

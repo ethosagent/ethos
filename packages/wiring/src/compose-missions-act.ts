@@ -93,6 +93,8 @@ export interface ActPartsDeps {
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
+  /** A goal's checked commit; the bridge's `waiting_earlier_item` rule (`ActBridgeDeps.verifiedShaOf`). */
+  verifiedShaOf?: (goalId: string) => string | null | undefined;
   onStale: (missionId: string, code: string) => void;
   tokens: GitHubTokenPort;
   gitExec: GitExec | undefined;
@@ -207,6 +209,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         estimateUsd: d.estimateUsd,
         codingAgents: d.codingAgents,
         ownerUserId: () => OWNER_GOAL_USER_ID,
+        ...(d.verifiedShaOf ? { verifiedShaOf: d.verifiedShaOf } : {}),
       })
     : undefined;
   return {
@@ -346,6 +349,14 @@ export interface MissionActRuntime {
    * resolves, or the goal's own origin is not `mission:<that item's mission>`.
    */
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
+  /**
+   * The latest earlier-rank done code item's goal and checked commit (`verifiedSha`), for the seed's
+   * "build on earlier unlanded work" base (`seedGoalWorkspace`); `undefined` when there is none.
+   */
+  earlierWorkOf(
+    missionId: string,
+    goalId: string,
+  ): Promise<{ goalId: string; sha: string } | undefined>;
   /** One `fyi` event (actor `system`) on the mission's timeline, e.g. a planning turn's change was undone. */
   noteFyi(missionId: string, payload: Record<string, unknown>): void;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
@@ -370,7 +381,9 @@ export interface ActRuntimeDeps {
   inert(): Promise<boolean>;
   constitution: () => Promise<Constitution>;
   sessionKeyOf(sessionId: string): Promise<string | null>;
-  goalStore: { get(id: string): Pick<Goal, 'origin'> | null };
+  goalStore: {
+    get(id: string): (Pick<Goal, 'origin'> & Partial<Pick<Goal, 'verifiedSha'>>) | null;
+  };
   codingAgents: CodingAgentRegistry | undefined;
   posture: MissionPosturePorts | undefined;
   defaultSandboxProvider: (() => Promise<string | undefined>) | undefined;
@@ -504,6 +517,24 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     gitRemoteOf,
     workspaceFolderOf,
     workspaceNetworkOf: workspaceNetworkOfMission,
+    earlierWorkOf: async (missionId, goalId) => {
+      const { view } = d.built();
+      const me = view.findBacklogByGoalId(goalId);
+      if (me === null) return undefined;
+      const prev = view
+        .listBacklog(missionId)
+        .filter(
+          (i) =>
+            i.sourceKind === 'plan' &&
+            i.kind === 'code' &&
+            i.state === 'done' &&
+            i.goalId !== null &&
+            i.rank < me.rank,
+        )
+        .sort((a, b) => b.rank - a.rank)[0];
+      const sha = prev?.goalId ? d.goalStore.get(prev.goalId)?.verifiedSha : undefined;
+      return prev?.goalId && sha ? { goalId: prev.goalId, sha } : undefined;
+    },
     runnerFor: async (goalId) => {
       const { view, charters } = d.built();
       const item = view.findBacklogByGoalId(goalId);

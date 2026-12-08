@@ -179,14 +179,16 @@ describe('a native mission goal runs in a seeded /workspace/repo, or not at all'
         cmds.push({ key, cmd });
         const code = cmd.includes("'git' 'init'")
           ? initCode
-          : cmd.includes('"$GIT_DIR"; then echo') || // the mounted probe: exit 0, no output = not mounted
-              cmd.includes("'config'") ||
-              cmd.includes("'commit'") ||
-              cmd.includes("'add'") ||
-              cmd.includes("'checkout'") || // the goal branch `mission/<goalId>`
-              cmd.includes('README.md')
-            ? 0
-            : 1;
+          : cmd.includes('git add -A') // the folder base script: nothing staged, the README commit follows
+            ? 9
+            : cmd.includes('"$GIT_DIR"; then echo') || // the mounted probe: exit 0, no output = not mounted
+                cmd.includes("'config'") ||
+                cmd.includes("'commit'") ||
+                cmd.includes("'add'") ||
+                cmd.includes("'checkout'") || // the goal branch `mission/<goalId>`
+                cmd.includes('README.md')
+              ? 0
+              : 1;
         return {
           chunks: (async function* () {
             yield { stream: 'exit', code };

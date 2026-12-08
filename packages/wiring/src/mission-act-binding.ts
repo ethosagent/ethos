@@ -86,6 +86,8 @@ export interface MissionActBinding {
   readonly gitExec: GitExec;
   /** `GitPushDeps.bundleOf`: a branch from the session's box to the host staging repo. */
   readonly bundleOf: GitBundleOf;
+  /** `GitPushDeps.stagingDirOf`: the mission's host staging repo (the `sha` push reads and pushes from it). */
+  readonly stagingDirOf: (missionId: string) => string;
   /**
    * G-MSN-VERIFY: the committed HEAD of the goal's box workspace checked out on the host
    * (`createMaterializer`); `null` for a goal that is not a mission goal. Never throws.
@@ -234,6 +236,9 @@ export function createMissionActBinding(deps: {
       ? async () => ({ ok: false, code: 'host_git_unavailable' })
       : createBundleTransfer({ host, boxes, stagingDirOf });
 
+  const earlierWorkOf = async (missionId: string, goalId: string) =>
+    act?.earlierWorkOf?.(missionId, goalId);
+
   const materializer = createMaterializer({ host, boxes, stagingDirOf, verifyRoot, bundleOf });
   const materialize = async (goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null> => {
     const mission = act?.missionOfGoalKey(`goal:${goal.id}`) ?? null;
@@ -244,7 +249,7 @@ export function createMissionActBinding(deps: {
     const runner = await act?.runnerFor(goal.id);
     if (runner?.kind === 'native') {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) return { ok: false, code: 'seed_failed' };
@@ -289,7 +294,7 @@ export function createMissionActBinding(deps: {
     const turnBoxes = boxesFor({ lease: deps.sandbox.holderOf?.(`goal:${goalId}`) });
     if (mission !== null) {
       const seeded = await seedGoalWorkspace(
-        { host, boxes: turnBoxes, remoteOf: gitRemoteOf, stagingDirOf },
+        { host, boxes: turnBoxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) {
@@ -428,6 +433,7 @@ export function createMissionActBinding(deps: {
     boxes,
     gitExec,
     bundleOf,
+    stagingDirOf,
     materialize,
     workspaceNetworkOf: async (missionId) => {
       if (act === undefined)

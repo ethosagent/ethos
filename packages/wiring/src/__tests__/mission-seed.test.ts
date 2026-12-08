@@ -206,35 +206,129 @@ describe('seedGoalWorkspace with a mounted workspace folder', () => {
   // (exit `FOLDER_NOT_EMPTY_EXIT`), mapped by `seedGoalWorkspace`.
   const files = (dir: string) => readdirSync(dir).sort();
 
-  it('a folder with files and an EMPTY remote fails closed, deleting nothing, and leaves no git dir', async () => {
+  // (a) An empty remote and a folder with files: the folder IS the base. Nothing is pushed at seed.
+  it('(a) a folder with files and an EMPTY remote commits the folder as the base, deleting nothing and pushing nothing', async () => {
     rig = gitRig({ mounted: true });
     mkdirSync(rig.boxRepo, { recursive: true });
     writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
+    writeFileSync(join(rig.boxRepo, '.gitignore'), 'junk/\n');
     writeFileSync(join(rig.boxRepo, 'old.txt'), 'leftover');
     mkdirSync(join(rig.boxRepo, 'junk'));
     writeFileSync(join(rig.boxRepo, 'junk', 'a.log'), 'x');
-    const out = await mountedSeed(rig);
-    expect(out).toMatchObject({ ok: false });
-    expect((out as { error: string }).error).toContain(
-      'mission_seed_failed: seed_folder_not_empty',
-    );
-    expect(files(rig.boxRepo)).toEqual(['.ethos-mission', 'junk', 'old.txt']);
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(files(rig.boxRepo)).toEqual(['.ethos-mission', '.gitignore', 'junk', 'old.txt']);
     expect(readFileSync(join(rig.boxRepo, 'old.txt'), 'utf8')).toBe('leftover');
     expect(readFileSync(join(rig.boxRepo, 'junk', 'a.log'), 'utf8')).toBe('x');
-    // A retry must not see a half-made repo as "already seeded".
-    expect(existsSync(rig.boxGitDir)).toBe(false);
+    expect(rig.boxGit('symbolic-ref', '--short', 'HEAD')).toBe('mission/g1');
+    expect(rig.boxGit('log', '-1', '--format=%s')).toBe(
+      'mission m1: base from the workspace folder',
+    );
+    expect(rig.boxGit('ls-tree', '-r', '--name-only', 'HEAD')).toBe('.gitignore\nold.txt');
+    expect(rig.boxGit('status', '--porcelain')).toBe('');
+    expect(git(rig.bare, 'for-each-ref')).toBe(''); // the first land creates main
   });
 
-  it('a folder with files that differ from the remote main fails closed, deleting and overwriting nothing', async () => {
+  it('(a) a folder whose files are all ignored makes the README commit as before', async () => {
+    rig = gitRig({ mounted: true });
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, '.gitignore'), '*\n');
+    writeFileSync(join(rig.boxRepo, 'x.txt'), 'x');
+    expect(await mountedSeed(rig)).toEqual({ ok: true });
+    expect(rig.boxGit('log', '-1', '--format=%s')).toBe('mission m1: start');
+    expect(readFileSync(join(rig.boxRepo, 'x.txt'), 'utf8')).toBe('x');
+  });
+
+  it('(d) a folder that differs from the remote main is not seeded and nothing is deleted or overwritten', async () => {
     rig = gitRig({ bareMain: true, mounted: true });
     mkdirSync(rig.boxRepo, { recursive: true });
     writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
     writeFileSync(join(rig.boxRepo, 'README.md'), 'owner version');
     writeFileSync(join(rig.boxRepo, 'notes.txt'), 'owner edit');
     const out = await mountedSeed(rig);
-    expect((out as { error: string }).error).toContain('seed_folder_not_empty');
+    const error = (out as { error: string }).error;
+    expect(error).toContain('mission_seed_failed: seed_folder_diverged: ');
+    expect(error).toContain('notes.txt');
+    expect(error).toContain('README.md');
     expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe('owner version');
     expect(readFileSync(join(rig.boxRepo, 'notes.txt'), 'utf8')).toBe('owner edit');
+    expect(existsSync(rig.boxGitDir)).toBe(false);
+  });
+
+  /** A commit on top of the remote main holding `work.txt`, fetched into the mission's staging repo like a pushed goal. */
+  function stagedEarlierGoal(r: GitRig, goalId: string): string {
+    const scratch = join(r.root, 'earlier');
+    execFileSync('git', ['clone', '-q', r.bare, scratch]);
+    writeFileSync(join(scratch, 'work.txt'), 'earlier goal work');
+    git(scratch, 'add', '.');
+    git(scratch, 'commit', '-q', '-m', 'earlier goal');
+    const staging = r.stagingDirOf('m1');
+    mkdirSync(staging, { recursive: true });
+    execFileSync('git', ['init', '-q', '--bare', staging]);
+    git(scratch, 'push', '-q', staging, `HEAD:refs/incoming/mission/${goalId}`);
+    return git(scratch, 'rev-parse', 'HEAD');
+  }
+
+  it('(c) earlier unlanded work is the base: the folder equals it, it is kept, and the goal starts on top', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    const sha = stagedEarlierGoal(rig, 'g0');
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
+    writeFileSync(join(rig.boxRepo, 'README.md'), 'seed');
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'earlier goal work');
+    const out = await seed(rig, { earlierWorkOf: async () => ({ goalId: 'g0', sha }) });
+    expect(out).toEqual({ ok: true });
+    expect(rig.boxGit('rev-parse', 'HEAD')).toBe(sha);
+    expect(rig.boxGit('symbolic-ref', '--short', 'HEAD')).toBe('mission/g1');
+    expect(rig.boxGit('status', '--porcelain')).toBe('');
+    expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('earlier goal work');
+    expect(git(rig.bare, 'rev-parse', 'refs/heads/main')).not.toBe(sha); // nothing landed by the seed
+  });
+
+  it('(c) an EMPTY folder takes the earlier work whole', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    const sha = stagedEarlierGoal(rig, 'g0');
+    expect(await seed(rig, { earlierWorkOf: async () => ({ goalId: 'g0', sha }) })).toEqual({
+      ok: true,
+    });
+    expect(rig.boxGit('rev-parse', 'HEAD')).toBe(sha);
+    expect(readFileSync(join(rig.boxRepo, 'work.txt'), 'utf8')).toBe('earlier goal work');
+  });
+
+  it('(c) earlier work already on the remote default branch is ignored (the base is the remote main)', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    const sha = stagedEarlierGoal(rig, 'g0');
+    // It landed: the remote main now holds the earlier goal's commit.
+    git(
+      rig.bare,
+      'fetch',
+      '-q',
+      rig.stagingDirOf('m1'),
+      '+refs/incoming/mission/g0:refs/heads/main',
+    );
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, 'README.md'), 'seed');
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'earlier goal work');
+    expect(await seed(rig, { earlierWorkOf: async () => ({ goalId: 'g0', sha }) })).toEqual({
+      ok: true,
+    });
+    expect(rig.boxGit('rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  it('(d) a folder that differs from the earlier work is not seeded: nothing deleted, non-fatal error lists the paths', async () => {
+    rig = gitRig({ bareMain: true, mounted: true });
+    const sha = stagedEarlierGoal(rig, 'g0');
+    mkdirSync(rig.boxRepo, { recursive: true });
+    writeFileSync(join(rig.boxRepo, '.ethos-mission'), 'm1\n');
+    writeFileSync(join(rig.boxRepo, 'README.md'), 'seed');
+    writeFileSync(join(rig.boxRepo, 'work.txt'), 'earlier goal work');
+    for (const n of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+      writeFileSync(join(rig.boxRepo, `own-${n}.txt`), n);
+    const out = await seed(rig, { earlierWorkOf: async () => ({ goalId: 'g0', sha }) });
+    const error = (out as { error: string }).error;
+    expect(error).toMatch(/^mission_seed_failed: seed_folder_diverged: own-a\.txt/);
+    expect(error.split(',').length).toBeLessThanOrEqual(5); // up to 5 paths
+    expect(files(rig.boxRepo)).toHaveLength(10);
+    expect(readFileSync(join(rig.boxRepo, 'own-g.txt'), 'utf8')).toBe('g');
     expect(existsSync(rig.boxGitDir)).toBe(false);
   });
 
@@ -251,7 +345,7 @@ describe('seedGoalWorkspace with a mounted workspace folder', () => {
 });
 
 // G-MSN-VERIFY: each mission goal's box works on its own branch `mission/<goalId>`, so the coder's
-// "commit on the current branch" lands on a branch `branchOfCommit` can return (never `main`).
+// "commit on the current branch" lands on `mission/<goalId>`, the branch the lander pushes (never `main`).
 // Enforcer: `seedGoalWorkspace` (`goalBranchOf`).
 describe('seedGoalWorkspace puts the goal on mission/<goalId>', () => {
   it.each([
@@ -345,7 +439,7 @@ describe('seedGoalWorkspace puts the goal on mission/<goalId>', () => {
     chmodSync(join(shim, 'git'), 0o755);
     try {
       const out = await seed(rig, { boxes: flaky(rig, '', shim) as never });
-      expect((out as { error: string }).error).toContain('seed_folder_not_empty');
+      expect((out as { error: string }).error).toContain('seed_folder_diverged');
       expect(readFileSync(join(rig.boxRepo, 'README.md'), 'utf8')).toBe('seed');
       expect(existsSync(rig.boxGitDir)).toBe(false);
     } finally {

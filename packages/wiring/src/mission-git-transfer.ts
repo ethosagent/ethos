@@ -25,9 +25,12 @@ import { MISSION_MARKER } from './mission-workspace-folder';
  *   after decoding.
  * - "Objects from the box are fsck'd before they reach a ref": `-c transfer.fsckObjects=true fetch`.
  * - "A seed failure is fail-closed": `mission_seed_failed`, the workspace is not run in.
- * - "A mounted owner folder is never wiped": a folder with files the seed does not account for fails
- *   `seed_folder_not_empty` and nothing is deleted (`MOUNTED_INIT_SCRIPT`, `MOUNTED_CLONE_SCRIPT`;
- *   mission-seed.test.ts, "fails closed ... deleting nothing").
+ * - "The seed never deletes a file in the owner's folder and never fails an item for a non-empty folder":
+ *   the base is (c) an earlier goal's checked, unlanded commit, else (b) the remote main, else (a) the
+ *   folder itself committed; a folder that differs from the chosen base (d) removes only the git dir and
+ *   answers `seed_folder_diverged: <up to 5 paths>`, which goal-ended requeues (never a failed item)
+ *   (`MOUNTED_CLONE_SCRIPT`, `FOLDER_BASE_SCRIPT` in `seedGoalWorkspace`; mission-seed.test.ts, cases
+ *   (a) to (d), each asserting no folder file is deleted).
  * - "A goal box starts on `mission/<goalId>`": `seedGoalWorkspace` (`onGoalBranch`); mission-seed.test.ts and
  *   mission-verify-merge-e2e.test.ts ("a box commit on the seeded mission/<goalId> branch ... lands").
  * Limitation: the staging repo is never garbage-collected (one per mission, under the state dir).
@@ -60,29 +63,42 @@ const MOUNTED_PROBE_YES = 'mounted';
 const MOUNTED_PROBE_SCRIPT = `if test -n "$GIT_DIR"; then echo ${MOUNTED_PROBE_YES}; fi`;
 /**
  * The owner's folder is NEVER wiped (no `git clean`, no delete of a folder file). Every box over the same
- * folder shares it, and files in it that the seed does not account for are live work (a done-but-unlanded
- * goal's files) or the owner's own, so a folder with content beyond the marker `$1` is handled so:
- * - empty remote: exit `FOLDER_NOT_EMPTY_EXIT` (`seed_folder_not_empty`);
- * - remote main: the index is set to it WITHOUT touching the folder (`reset --mixed`), and only a folder
- *   that then shows no change (it already equals the remote main) is kept; anything else is the same exit.
- * On that exit the half-made git dir (`$GIT_DIR`, outside the folder, the mission's own scratch) is removed so
- * a retry does not see a seeded repo. An empty folder takes the remote main with `reset --hard`.
- * Pinned by mission-seed.test.ts ("fails closed ... deleting nothing").
+ * folder shares it, and files in it that the seed does not account for are live work or the owner's own:
+ * - empty remote and no earlier work: the folder is committed as the base (`FOLDER_BASE_SCRIPT`);
+ * - a base commit (remote main, or an earlier goal's checked commit): the index is set to it WITHOUT touching
+ *   the folder (`reset --mixed`), and only a folder that then shows no change is kept; anything else exits
+ *   `FOLDER_DIVERGED_EXIT` after printing up to five paths.
+ * On that exit the half-made git dir (`$d`, outside the folder, the mission's own scratch) is removed so
+ * a retry does not see a seeded repo. An empty folder takes the base with `reset --hard`.
+ * Pinned by mission-seed.test.ts ("(d) ... nothing is deleted").
  */
-const FOLDER_NOT_EMPTY_EXIT = 7;
-const FOLDER_HAS_CONTENT = 'test -n "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" -print -quit)"';
-const FOLDER_REFUSE = `rm -rf "\${GIT_DIR:?}"; exit ${FOLDER_NOT_EMPTY_EXIT}`;
+const FOLDER_DIVERGED_EXIT = 7;
+/** A commit of the folder's own files was not made because nothing was staged (all ignored): the README commit follows. */
+const NOTHING_STAGED_EXIT = 9;
+const MAX_DIVERGED_PATHS = 5;
+const FOLDER_HAS_CONTENT =
+  'test -n "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" ! -name .git -print -quit)"';
+// `$d` is the git dir (the mounted `GIT_DIR`, else `.git`): the mission's own scratch, never a folder file.
+const FOLDER_REFUSE = `rm -rf "\${d:?}"; exit ${FOLDER_DIVERGED_EXIT}`;
+const FOLDER_DIVERGED = `printf '%s\\n' "$s" | head -n ${MAX_DIVERGED_PATHS} | cut -c4-; ${FOLDER_REFUSE}`;
 const MOUNTED_INIT_HEAD =
-  'set -e; git init -q -b main; mkdir -p "$GIT_DIR/info"; printf \'%s\\n\' "$1" >> "$GIT_DIR/info/exclude"; ';
-const MOUNTED_INIT_SCRIPT = `${MOUNTED_INIT_HEAD}if ${FOLDER_HAS_CONTENT}; then ${FOLDER_REFUSE}; fi`;
+  'set -e; git init -q -b main; d=$(git rev-parse --absolute-git-dir); mkdir -p "$d/info"; printf \'%s\\n\' "$1" >> "$d/info/exclude"; ';
+/** (a) The init only: a folder with files is never a refusal, `FOLDER_BASE_SCRIPT` commits it. */
+const MOUNTED_INIT_SCRIPT = MOUNTED_INIT_HEAD;
+/** (a) `$1` marker, `$2` the commit message: stage the folder (`.gitignore` applies) and commit it; exit 9 when nothing was staged. */
+const FOLDER_BASE_SCRIPT = `set -e; if ${FOLDER_HAS_CONTENT}; then git add -A; if ! git diff --cached --quiet; then git commit -q -m "$2"; exit 0; fi; fi; exit ${NOTHING_STAGED_EXIT}`;
+/**
+ * (b) and (c): `$1` marker, `$2` the ref the bundle on stdin carries (the remote's main, or an earlier goal's
+ * `refs/checked/<goal>`). The folder must already EQUAL that commit; anything else prints up to five paths and exits 7.
+ */
 const MOUNTED_CLONE_SCRIPT =
   BUNDLE_TO_FILE +
-  `${MOUNTED_INIT_HEAD}git fetch -q "$f" refs/heads/main; ` +
+  `${MOUNTED_INIT_HEAD}git fetch -q "$f" "$2"; ` +
   `if ${FOLDER_HAS_CONTENT}; then git reset -q --mixed FETCH_HEAD; ` +
   // A `git status` that FAILS is a refusal, never a clean folder: `[ -n "$(git status ...)" ]` would read its
   // empty output as "no change". Pinned by mission-seed.test.ts ("a failing `git status` ... refuses").
   `s=$(git status --porcelain --untracked-files=all) || { ${FOLDER_REFUSE}; }; ` +
-  `if [ -n "$s" ]; then ${FOLDER_REFUSE}; fi; ` +
+  `if [ -n "$s" ]; then ${FOLDER_DIVERGED}; fi; ` +
   'else git reset -q --hard FETCH_HEAD; fi';
 
 /** `$1` is the repo dir, `$2` the mission id: both reach `printf` as arguments, not as format text. */
@@ -113,6 +129,7 @@ export function createBundleTransfer(d: TransferDeps): GitBundleOf {
         maxStdoutBytes: MAX_BUNDLE_STDOUT_BYTES,
       });
       if (boxed.overCap === true || boxed.code === TOO_LARGE_EXIT) return fail('bundle_too_large');
+      if (boxed.code === 126) return fail('box_unavailable');
       if (boxed.code !== 0) return fail('bundle_failed');
       const bytes = Buffer.from(boxed.stdout, 'base64');
       if (bytes.length === 0) return fail('bundle_failed');
@@ -160,12 +177,27 @@ export type SeedResult = { ok: true } | { ok: false; error: string };
 export async function seedGoalWorkspace(
   d: TransferDeps & {
     remoteOf(missionId: string): Promise<string | undefined>;
+    /**
+     * The latest earlier-rank done code item of the mission whose checked commit (`verifiedSha`) is in
+     * host staging, or undefined. The seed decides whether it is already on the remote default branch.
+     */
+    earlierWorkOf?(
+      missionId: string,
+      goalId: string,
+    ): Promise<{ goalId: string; sha: string } | undefined>;
   },
   o: { missionId: string; workspaceKey: string },
 ): Promise<SeedResult> {
   const failed = (why: string): SeedResult => ({ ok: false, error: `mission_seed_failed: ${why}` });
-  const FOLDER_NOT_EMPTY =
-    'seed_folder_not_empty: the workspace folder already holds files this goal did not start from, so nothing was changed; land or move them, or retry the earlier item first';
+  const diverged = (paths: string): SeedResult => {
+    const list = paths
+      .split('\n')
+      .map((p) => p.trim())
+      .filter((p) => p !== '')
+      .slice(0, MAX_DIVERGED_PATHS)
+      .join(', ');
+    return failed(`seed_folder_diverged: ${list === '' ? '(unreadable)' : list}`);
+  };
   const { missionId } = o;
   let manager: Awaited<ReturnType<MissionBoxes['managerFor']>>;
   try {
@@ -188,13 +220,14 @@ export async function seedGoalWorkspace(
   // Fail closed: a `.git` made by a probe-less guess would land in the owner's mounted folder.
   if (probe.code !== 0) return failed('box_probe_failed');
   const mounted = probe.stdout.trim() === MOUNTED_PROBE_YES;
-  const box = (argv: string[], stdin?: string) =>
+  // `inRepo`: run in the repo dir even when it is not a mount (the repo dir exists once the seed's init ran).
+  const box = (argv: string[], stdin?: string, inRepo = false) =>
     inBox(d.boxes, argv, {
       missionId,
       key: o.workspaceKey,
       timeoutMs: REPO_BOX_TIMEOUT_MS,
       ...(stdin !== undefined ? { stdin } : {}),
-      ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
+      ...(mounted || inRepo ? { cwd: MISSION_REPO_DIR } : {}),
     });
   // A fresh repo has no identity, so `git commit` in the box would fail. Repo-local, as argv (the
   // id never reaches a shell: `inBox` quotes each element). Pinned by mission-seed.test.ts.
@@ -206,7 +239,7 @@ export async function seedGoalWorkspace(
     return mail.code === 0;
   };
   // The goal's own branch (G-MSN-VERIFY): created at the seed commit, so the coder's "commit on the current
-  // branch" lands on a branch `branchOfCommit` returns (never `main`). Only a fresh seed gets one.
+  // branch" lands on `mission/<goalId>`, the branch the lander pushes (never `main`). Only a fresh seed gets one.
   const onGoalBranch = async (): Promise<boolean> =>
     (await box(['git', '-C', MISSION_REPO_DIR, 'checkout', '-q', '-b', goalBranch])).code === 0;
   // Seeded means the git dir AND this goal's branch exist (one box call): a git dir alone may be a half-made
@@ -246,11 +279,29 @@ export async function seedGoalWorkspace(
     if (listed.code !== 0) return failed('remote_unreadable');
     mainSha = listed.stdout.trim();
   }
-  if (mainSha === '') {
+  // (c) Earlier work that is checked but not on the remote's default branch is the base: this goal builds on it.
+  const earlier = await d.earlierWorkOf?.(missionId, goalBranch.slice('mission/'.length));
+  let earlyBase: { goalId: string; sha: string } | undefined;
+  if (earlier !== undefined) {
+    const landed =
+      mainSha !== '' &&
+      remote !== undefined &&
+      (
+        await d.host(missionId, [
+          '--git-dir',
+          remote,
+          'merge-base',
+          '--is-ancestor',
+          earlier.sha,
+          mainSha,
+        ])
+      ).code === 0;
+    if (!landed) earlyBase = earlier;
+  }
+  if (earlyBase === undefined && mainSha === '') {
     const init = mounted
       ? await box(['sh', '-c', MOUNTED_INIT_SCRIPT, 'sh', MISSION_MARKER])
       : await box(['git', 'init', '-q', '-b', 'main', MISSION_REPO_DIR]);
-    if (init.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
     if (init.code !== 0) return failed('init_failed');
     // From here the repo exists: any failure removes it (`abandon`) so a retry starts clean.
     const undo = async (why: string): Promise<SeedResult> => {
@@ -258,12 +309,28 @@ export async function seedGoalWorkspace(
       return failed(why);
     };
     if (!(await setIdentity())) return undo('identity_failed');
+    // (a) A folder with files of its own is the base (what the owner already has), committed as it is.
+    // Nothing is pushed: the first land creates main. All ignored or no files: the README commit below.
+    const folder = await box(
+      [
+        'sh',
+        '-c',
+        FOLDER_BASE_SCRIPT,
+        'sh',
+        MISSION_MARKER,
+        `mission ${missionId}: base from the workspace folder`,
+      ],
+      undefined,
+      true,
+    );
+    if (folder.code === 0) return (await onGoalBranch()) ? { ok: true } : undo('branch_failed');
+    if (folder.code !== NOTHING_STAGED_EXIT) return undo('initial_commit_failed');
     // An empty remote leaves an UNBORN HEAD; `autoLock`/`captureBaseline`/materialize need a commit
     // (H2), and `captureBaseline` refuses an empty tree, so the first commit holds a README.md. The
     // id is a positional argument of the script and of `git commit`, never part of a shell string.
     const wrote = await box(['sh', '-c', README_SCRIPT, 'sh', MISSION_REPO_DIR, missionId]);
     if (wrote.code !== 0) return undo('initial_commit_failed');
-    const added = await box(['git', '-C', MISSION_REPO_DIR, 'add', 'README.md']);
+    const added = await box(['git', '-C', MISSION_REPO_DIR, 'add', '-f', 'README.md']);
     if (added.code !== 0) return undo('initial_commit_failed');
     const born = await box([
       'git',
@@ -277,35 +344,55 @@ export async function seedGoalWorkspace(
     if (born.code !== 0) return undo('initial_commit_failed');
     return (await onGoalBranch()) ? { ok: true } : undo('branch_failed');
   }
-  if (remote === undefined || manager.capabilities.stdin !== true) return failed('box_stdin');
-  const file = join(dirname(d.stagingDirOf(missionId)), `seed-${randomUUID()}.bundle`);
+  if ((earlyBase === undefined && remote === undefined) || manager.capabilities.stdin !== true) {
+    return failed('box_stdin');
+  }
+  const staging = d.stagingDirOf(missionId);
+  const file = join(dirname(staging), `seed-${randomUUID()}.bundle`);
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const made = await d.host(missionId, [
-      '--git-dir',
-      remote,
-      'bundle',
-      'create',
-      file,
-      'refs/heads/main',
-    ]);
-    if (made.code !== 0) return failed('bundle_failed');
+    // (c) pins the earlier goal's checked commit as `refs/checked/<goal>` in host staging and bundles that
+    // one ref; (b) bundles the remote's main. Either way the box gets objects only, never a path.
+    const ref = earlyBase === undefined ? 'refs/heads/main' : `refs/checked/${earlyBase.goalId}`;
+    const steps: string[][] = [];
+    if (earlyBase !== undefined) {
+      steps.push(
+        ['--git-dir', staging, 'init', '--bare'],
+        ['--git-dir', staging, 'update-ref', ref, earlyBase.sha],
+        ['--git-dir', staging, 'bundle', 'create', file, ref],
+      );
+    } else if (remote !== undefined) {
+      steps.push(['--git-dir', remote, 'bundle', 'create', file, ref]);
+    }
+    for (const argv of steps) {
+      if ((await d.host(missionId, argv)).code !== 0) {
+        return failed(earlyBase === undefined ? 'bundle_failed' : 'base_unavailable');
+      }
+    }
     const bytes = readFileSync(file);
     if (bytes.length > MAX_BUNDLE_BYTES) return failed('bundle_too_large');
-    const cloned = await inBox(
-      d.boxes,
-      mounted
-        ? ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER]
-        : ['sh', '-c', CLONE_SCRIPT, 'sh', MISSION_REPO_DIR],
-      {
-        missionId,
-        key: o.workspaceKey,
-        stdin: bytes.toString('base64'),
-        timeoutMs: REPO_BOX_TIMEOUT_MS,
-        ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
-      },
-    );
-    if (cloned.code === FOLDER_NOT_EMPTY_EXIT) return failed(FOLDER_NOT_EMPTY);
+    // A non-mounted repo dir may not exist yet: the earlier-work script makes it and enters it ($3).
+    const script = mounted
+      ? ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER, ref]
+      : earlyBase !== undefined
+        ? [
+            'sh',
+            '-c',
+            `mkdir -p "$3"; cd "$3"; ${MOUNTED_CLONE_SCRIPT}`,
+            'sh',
+            MISSION_MARKER,
+            ref,
+            MISSION_REPO_DIR,
+          ]
+        : ['sh', '-c', CLONE_SCRIPT, 'sh', MISSION_REPO_DIR];
+    const cloned = await inBox(d.boxes, script, {
+      missionId,
+      key: o.workspaceKey,
+      stdin: bytes.toString('base64'),
+      timeoutMs: REPO_BOX_TIMEOUT_MS,
+      ...(mounted ? { cwd: MISSION_REPO_DIR } : {}),
+    });
+    if (cloned.code === FOLDER_DIVERGED_EXIT) return diverged(cloned.stdout);
     if (cloned.code !== 0) return failed('clone_failed');
     if (!(await setIdentity())) {
       await abandon('clone');
