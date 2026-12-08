@@ -481,11 +481,118 @@ export function inlineEvalReason(command: string): string | null {
 const APPROVAL_PATTERNS: Array<{ test: (cmd: string) => boolean; reason: string }> = [
   {
     // Command substitution: $(…) and backticks. `$((…))` is arithmetic and
-    // runs nothing, so it is excluded.
-    test: (cmd) => /\$\((?!\()/.test(cmd) || /`[^`]*`/.test(cmd),
+    // runs nothing, so it is excluded. The bodies of quoted heredocs are
+    // literal text (bash never substitutes in them), so they are not tested
+    // (`stripQuotedHeredocBodies`); only `approvalRequiredReason` strips —
+    // the hardline `PATTERNS` always read the full command.
+    test: (raw) => {
+      const cmd = stripQuotedHeredocBodies(raw);
+      return /\$\((?!\()/.test(cmd) || /`[^`]*`/.test(cmd);
+    },
     reason: 'command substitution',
   },
 ];
+
+// A heredoc's interpreter: when the operator's line names one of these, the
+// body is a program it may run, so it is NOT literal data and is kept.
+const HEREDOC_RUNNER =
+  /^(?:(?:ba|z|da|k|fi)?sh|python[0-9.]*|node|nodejs|perl|ruby|php|eval|source|\.)$/;
+
+/**
+ * `command` with the bodies of QUOTED heredocs (`<<'X'`, `<<"X"`, `<<\X`, and
+ * the `<<-` forms) removed: from the line after the operator up to the line
+ * that is exactly the terminator (leading tabs allowed for `<<-`). Kept as-is,
+ * because bash substitutes in them or may run them: unquoted `<<X` bodies, a
+ * body whose operator line names a shell or interpreter (`bash <<'X'`,
+ * `… | sh`), an operator inside quotes, a `<<<` here-string, and an
+ * unterminated quoted heredoc (fail safe). Text after the terminator stays.
+ * Pinned by the 'command substitution inside heredoc bodies' tests in
+ * `__tests__/guard.test.ts`.
+ */
+export function stripQuotedHeredocBodies(command: string): string {
+  if (!command.includes('<<')) return command;
+  type Pending = { delim: string; dash: boolean; strip: boolean };
+  const queue: Pending[] = [];
+  let out = '';
+  let quote: '' | "'" | '"' = '';
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i] as string;
+    if (quote === "'") {
+      out += ch;
+      if (ch === "'") quote = '';
+      i++;
+      continue;
+    }
+    if (ch === '\\') {
+      out += command.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (quote === '"') {
+      out += ch;
+      if (ch === '"') quote = '';
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '\n' && queue.length > 0) {
+      out += '\n';
+      i++;
+      for (const p of queue) {
+        let body = '';
+        let terminated = false;
+        while (i < command.length) {
+          const end = command.indexOf('\n', i);
+          const line = command.slice(i, end < 0 ? command.length : end);
+          i = end < 0 ? command.length : end + 1;
+          const bare = p.dash ? line.replace(/^\t+/, '') : line;
+          if (bare === p.delim) {
+            out += `${p.strip ? '' : body}${line}${end < 0 ? '' : '\n'}`;
+            terminated = true;
+            break;
+          }
+          body += `${line}${end < 0 ? '' : '\n'}`;
+        }
+        if (!terminated) out += body; // unterminated: keep the text
+      }
+      queue.length = 0;
+      continue;
+    }
+    if (
+      ch === '<' &&
+      command.startsWith('<<', i) &&
+      command[i - 1] !== '<' &&
+      command[i + 2] !== '<'
+    ) {
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\([A-Za-z0-9_]+)|([A-Za-z0-9_]+))/.exec(
+        command.slice(i),
+      );
+      if (m) {
+        const delim = m[2] ?? m[3] ?? m[4] ?? m[5] ?? '';
+        const quoted = m[5] === undefined;
+        const lineStart = command.lastIndexOf('\n', i) + 1;
+        const lineEndAt = command.indexOf('\n', i);
+        const lineText = command.slice(lineStart, lineEndAt < 0 ? command.length : lineEndAt);
+        const runs = splitSimpleCommands(lineText).some(({ words }) =>
+          words.some((w) => HEREDOC_RUNNER.test(commandName(w))),
+        );
+        queue.push({ delim, dash: m[1] === '-', strip: quoted && !runs });
+        out += m[0];
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
 
 // Ch.5 — bash argv fs-path floor (defense-in-depth on top of the
 // always-deny ScopedStorage floor). The shell can build paths in many
