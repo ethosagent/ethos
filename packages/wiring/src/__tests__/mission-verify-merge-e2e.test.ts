@@ -208,7 +208,9 @@ async function world(
   };
 }
 
-describe('a mission goal is verified on the commit it stamps, and that commit merges (G-MSN-VERIFY)', () => {
+describe('a mission goal is verified on the commit it stamps, and that commit merges (G-MSN-VERIFY)', {
+  timeout: 60_000, // real git: the default 15s is too tight under full-suite load
+}, () => {
   it('starts from an unseeded box: autoLock seeds it, the checkout is outside the state dir', async () => {
     const w = await world();
     expect(existsSync(join(w.g.boxRepo, '.git'))).toBe(false);
