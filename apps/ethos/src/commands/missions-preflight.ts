@@ -16,6 +16,7 @@ const CHECK_LABELS: Record<PreflightCheck['id'], string> = {
   git_remote: 'git remote exists',
   merge_path: 'a place to merge exists',
   check_image: 'check image is pinned',
+  think_ports: 'this host plans versions',
   network: 'personality network policy allows the granted hosts',
 };
 const STATUS_WORD: Record<PreflightCheck['status'], string> = {

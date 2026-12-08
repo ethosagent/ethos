@@ -38,6 +38,8 @@ describe('preflightMission', () => {
       ['merge_path', 'pass'],
       ['initiative', 'pass'],
       ['network', 'pass'],
+      // The fixture host wires no planning probe: skipped with a reason, never a pass.
+      ['think_ports', 'skipped'],
       ['verifier_mode', 'pass'],
       ['check_image', 'pass'],
       ['workloads', 'pass'],

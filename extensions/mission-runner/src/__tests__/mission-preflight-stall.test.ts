@@ -215,6 +215,30 @@ describe('preflight: the setup that would stall a mission', () => {
     }
   });
 
+  it('think_ports: fails at level 1 and up when the host composed no planning, with the fix', async () => {
+    const r = await run(charter({ level: 1 }), probes({ thinkPortsComposed: async () => false }));
+    const c = check(r, 'think_ports');
+    expect(c?.status).toBe('fail');
+    expect(c?.code).toBe('think_ports_missing');
+    expect(c?.fix).toContain('ethos serve');
+    expect(r.ok).toBe(false);
+  });
+
+  it('think_ports: passes when composed, is skipped with a reason when unwired or unknown, absent at level 0', async () => {
+    const pass = await run(charter(), probes({ thinkPortsComposed: async () => true }));
+    expect(check(pass, 'think_ports')?.status).toBe('pass');
+    const unwired = await run(charter(), probes());
+    expect(check(unwired, 'think_ports')?.status).toBe('skipped');
+    expect(check(unwired, 'think_ports')?.message).toBeTruthy();
+    const unknown = await run(charter(), probes({ thinkPortsComposed: async () => null }));
+    expect(check(unknown, 'think_ports')?.status).toBe('skipped');
+    const level0 = await run(
+      charter({ level: 0 }),
+      probes({ thinkPortsComposed: async () => false }),
+    );
+    expect(check(level0, 'think_ports')).toBeUndefined();
+  });
+
   it('a save (environment: false) runs none of them', async () => {
     const r = await preflightMission({
       yaml: charter(),

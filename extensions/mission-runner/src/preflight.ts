@@ -43,6 +43,11 @@ export interface PreflightProbes {
   gitRemoteExists?(remote: string): Promise<boolean | null>;
   /** The initiative is saved (the owner has created it). `null`: cannot tell. */
   initiativeSaved?(initiativeId: string): Promise<boolean | null>;
+  /**
+   * The host that runs this mission's ticks composed the version planner and the pre-mortem (the
+   * think turn; `buildThinkParts`). `false` means no version is ever planned. `null`: cannot tell.
+   */
+  thinkPortsComposed?(): Promise<boolean | null>;
   /** The granted `host:port`s the personality's network policy blocks; empty when none. `null`: cannot tell. */
   networkBlocked?(personalityId: string, hosts: readonly string[]): Promise<string[] | null>;
 }
@@ -62,6 +67,7 @@ export type PreflightCheckId =
   | 'git_remote'
   | 'merge_path'
   | 'check_image'
+  | 'think_ports'
   | 'network';
 
 export interface PreflightCheck {

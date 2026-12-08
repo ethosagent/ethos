@@ -1669,6 +1669,7 @@
                   "git_remote",
                   "merge_path",
                   "check_image",
+                  "think_ports",
                   "network"
                 ],
                 "type": "string"

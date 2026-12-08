@@ -22,6 +22,7 @@ const LABEL: Record<MissionPreflightCheck['id'], string> = {
   git_remote: 'Git remote exists',
   merge_path: 'A place to merge exists',
   check_image: 'Check image is pinned',
+  think_ports: 'This host plans versions',
   network: 'Personality network policy allows the granted hosts',
 };
 

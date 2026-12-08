@@ -46,5 +46,8 @@ export function buildMissionsService(
     runtime,
     config: readConfig,
     secrets,
+    // The loop host's runtime (`opts.missions`) is built by `composeLoopMissions`, which always
+    // composes the planning turn. A standalone runtime has no loop and its ticks run elsewhere: unknown.
+    thinkPortsComposed: async () => (opts.missions !== undefined ? true : null),
   });
 }

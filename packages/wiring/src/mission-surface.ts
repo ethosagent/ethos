@@ -122,6 +122,12 @@ export interface MissionEnvironmentDeps {
    * `skipped`. `createInitiativeSavedProbe` binds it to the initiative store.
    */
   initiativeSaved?: (id: string) => Promise<boolean | null>;
+  /**
+   * Whether the host that ticks missions composed the version planner and pre-mortem (the loop
+   * host's `thinkLoop`, `buildThinkParts`); `null` cannot tell. Absent: the `think_ports` check is
+   * `skipped`. A host that composes missions without a think loop answers `false`.
+   */
+  thinkPortsComposed?: () => Promise<boolean | null>;
 }
 
 const offeredBuiltins = (): string[] =>
@@ -279,6 +285,9 @@ export function createMissionEnvironment(deps: MissionEnvironmentDeps): MissionE
       return false;
     },
     hasCrossFamilyJudge: async (personalityId) => (await judgeFor(personalityId)) !== null,
+    ...(deps.thinkPortsComposed !== undefined
+      ? { thinkPortsComposed: deps.thinkPortsComposed }
+      : {}),
     dockerRunning: async () => (await dockerInfo()).ok,
     portFree: deps.portFree ?? localPortFree,
     // A docker provider is reachable only when it is a registered sandbox provider AND Docker answers:

@@ -99,6 +99,7 @@ describe('missions contract drift', () => {
       git_remote: true,
       merge_path: true,
       check_image: true,
+      think_ports: true,
       network: true,
     };
     expect([...MissionStateSchema.options].sort()).toEqual(Object.keys(states).sort());

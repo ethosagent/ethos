@@ -204,6 +204,32 @@ async function charterChecks(
 }
 
 /**
+ * `think_ports`: a level 1+ mission plans each version through the host's planning turn. A host that
+ * did not compose it never plans, so the mission would sit locked with nothing to do. There is no
+ * config key for it: the host that runs ticks composes it, so the fix is where to run the mission.
+ */
+async function thinkPortsCheck(input: PreflightInput): Promise<PreflightCheck> {
+  const r = await ask(
+    'think_ports',
+    input.probes.thinkPortsComposed,
+    'this host does not say whether version planning is available, so it was not checked',
+  );
+  if ('check' in r) return r.check;
+  if (r.value === null) {
+    return skipped('think_ports', 'this host cannot tell whether version planning is available');
+  }
+  if (r.value) return pass('think_ports');
+  return {
+    id: 'think_ports',
+    status: 'fail',
+    code: 'think_ports_missing',
+    message:
+      'this host cannot plan versions, so the mission would never get past its first version',
+    fix: 'run the mission from the host that runs your agent (`ethos serve`); a one-off command has no planning turn and no config key adds one',
+  };
+}
+
+/**
  * The environment checks that catch a mission that could never start or progress: each names the
  * config key and value that fixes it (`mission-preflight-stall.test.ts`). Run only with
  * `environment: true`; a probe this host does not wire is `skipped` with the reason.
@@ -213,6 +239,7 @@ export async function setupChecks(
   input: PreflightInput,
 ): Promise<PreflightCheck[]> {
   const out = await charterChecks(charter, input);
+  if (charter.level >= 1) out.push(await thinkPortsCheck(input));
   if (charter.level >= 1) {
     const probe = input.probes.setupSettings;
     const r = await ask(

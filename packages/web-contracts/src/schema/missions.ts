@@ -442,6 +442,7 @@ export const MissionPreflightCheckSchema = z.object({
     'git_remote',
     'merge_path',
     'check_image',
+    'think_ports',
     'network',
   ]),
   /** `skipped`: this host could not honestly run the check; `message` says why. */

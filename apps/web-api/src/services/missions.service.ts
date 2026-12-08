@@ -95,6 +95,8 @@ export interface MissionsServiceOptions {
   secrets: Parameters<typeof createMissionEnvironment>[0]['secrets'];
   /** Test seam: the environment probes. */
   environment?: MissionEnvironment;
+  /** Whether this process composed the version planner (`think_ports` preflight); absent: not checked. */
+  thinkPortsComposed?: () => Promise<boolean | null>;
 }
 
 /** Events a timeline answers when the caller names no limit (the newest N; the contract caps it at 1000). */
@@ -174,6 +176,9 @@ export class MissionsService {
           storage: opts.storage,
           dataDir: opts.dataDir,
         }),
+        ...(opts.thinkPortsComposed !== undefined
+          ? { thinkPortsComposed: opts.thinkPortsComposed }
+          : {}),
       });
   }
 
