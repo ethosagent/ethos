@@ -2,7 +2,6 @@
 // calls (`create`, `hibernate`, `restore`, `destroy`, `snapshot`, `deleteSnapshot`) and the only
 // writer of the ledger. The backend, the reapers, the goal port, the seeder and the CLI ask it.
 // Pinned by `__tests__/single-owner.test.ts`.
-//
 // Per workspace key, lifecycle steps run on one promise chain, so a create, a restore and a
 // hibernate never interleave; execs are counted in flight and a hibernate drains them first. A goal
 // key whose box is gone becomes `lost` (`workspace_lost`) and is never recreated empty; other keys
@@ -252,11 +251,7 @@ export class SandboxLifecycleManager {
   adopt(key: string, lease: string): boolean {
     return adoptHold(this.ledger, this.held, key, lease, this.clock());
   }
-
-  /** Hand this process's own hold on `key` back to the process holder (a run ended; later execs are not its lease). */
-  releaseHold(key: string): boolean {
-    return adoptHold(this.ledger, this.held, key, this.opts.processHolder, this.clock());
-  }
+  releaseHold = (key: string): boolean => this.adopt(key, this.opts.processHolder); // a run ended
 
   // Running
 
