@@ -1,7 +1,7 @@
-import type { VersionVerifierPort } from '@ethosagent/mission-runner';
+import { isVersionVerifyItem, type VersionVerifierPort } from '@ethosagent/mission-runner';
 import type { GitExec } from '@ethosagent/tools-missions';
-import type { Goal, MissionStoreNoUpdate } from '@ethosagent/types';
-import { onDefaultBranch } from './mission-default-branch';
+import type { BacklogItem, Goal, MissionStoreNoUpdate } from '@ethosagent/types';
+import { isAncestorOf, onDefaultBranch } from './mission-default-branch';
 
 export interface VersionVerifierDeps {
   view: Pick<MissionStoreNoUpdate, 'getMission' | 'listBacklog' | 'listActions'>;
@@ -18,18 +18,23 @@ export interface VersionVerifierDeps {
 }
 
 /**
- * The `VersionVerifierPort` behind `MissionVersions.achieve` (owner decision 3: aggregate). A version
- * passes only when it has plan items and EVERY plan item of it is `done`, its goal is `verified`
- * (`verificationLevel`, with a `verifiedSha`: the sandboxed verifier's stamp, G-MSN-VERIFY), or is `human`
- * and `landable` at that sha (`landableAt`), and that commit has LANDED: at level 2 and up it is an
- * ancestor of the default branch of the granted bare repo (`onDefaultBranch`); at level 1 the goal has a
- * `done` `pr_open` ledger row. The level is `verified` only when every goal is; a version that leans on a
- * `human` goal is `human`, which `MissionVersions.achieve` does not accept. A rejected, failed
- * or parked plan item, or a mission below level 1, never passes, except a `rejected` item the caller names in
- * `skipped` (the mission's own YOLO skip, `skippedByMission` in mission-runner retry-item.ts): it is left out. Enforcer of "achieved only when
- * verified and merged"; pinned by `mission-version-verifier.test.ts`.
- * LIMITATION: the verifier does not re-run the suites on the merged head, so a merge that is clean
- * for git but breaks the integration of two items is not caught here (`limitation_integration`).
+ * The `VersionVerifierPort` behind `MissionVersions.achieve` (owner decision 3: aggregate; plan C2: integration).
+ * A version passes only when its plan items are its build items plus its ONE verify item (`isVersionVerifyItem`,
+ * written last by `MissionPlanner`), there is at least one build item, and EVERY one of them is `done` with a
+ * goal that is `verified` with a `verifiedSha` (the sandboxed verifier's stamp, G-MSN-VERIFY), or `human` and
+ * `landable` at that sha (`landableAt`: a person's accept, or the mission's YOLO accept), and whose commit has
+ * LANDED: at level 2 and up an ancestor of the default branch of the granted bare repo (`onDefaultBranch`); at
+ * level 1 a `done` `pr_open` ledger row of the goal. At level 2 and up every build item's commit must also be an
+ * ancestor of the verify goal's (`isAncestorOf`): the verify goal's checks ran on the integrated head that
+ * holds every item's work. The level is the verify goal's: `verified` when it converged `verified`, even if
+ * build goals were `human` (a YOLO accept; in standard mode a `human` build goal still needs a person's accept
+ * through `landable`); `human` otherwise, which `MissionVersions.achieve` does not accept. A rejected, failed or
+ * parked plan item, a version with no verify item, or a mission below level 1, never passes, except a `rejected`
+ * build item the caller names in `skipped` (the mission's own YOLO skip, `skippedByMission` in mission-runner
+ * retry-item.ts): it is left out. Enforcer of "achieved only when verified, merged and integrated"; pinned by
+ * `mission-version-verifier.test.ts`.
+ * LIMITATION: at level 1 nothing merges, so the integration proof is not made there: each item is proved on
+ * its own PR and the verify goal on its own (`limitation_integration_l1`).
  */
 export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifierPort {
   return {
@@ -43,36 +48,54 @@ export function createVersionVerifier(deps: VersionVerifierDeps): VersionVerifie
         .listBacklog(missionId)
         .filter((i) => i.sourceKind === 'plan' && i.versionId === versionId)
         .filter((i) => !(i.state === 'rejected' && left.has(i.id)));
-      if (items.length === 0) return no;
+      const verifyItems = items.filter(isVersionVerifyItem);
+      const builds = items.filter((i) => !isVersionVerifyItem(i));
+      const [verifyItem] = verifyItems;
+      if (verifyItem === undefined || verifyItems.length > 1 || builds.length === 0) return no;
       const remote = mission.level >= 2 ? await deps.remoteOf(missionId) : undefined;
-      let allVerified = true;
-      for (const item of items) {
-        if (item.state !== 'done' || item.goalId === null) return no;
-        const goal = deps.goals.get(item.goalId);
-        if (!goal?.verifiedSha) return no;
+      if (mission.level >= 2 && (deps.gitExec === undefined || remote === undefined)) return no;
+
+      /** The item's checked commit and level when it is done, counts, and landed; else null. */
+      const proved = async (
+        item: BacklogItem,
+      ): Promise<{ sha: string; level: 'verified' | 'human' } | null> => {
+        if (item.state !== 'done' || item.goalId === null) return null;
+        const goalId = item.goalId;
+        const goal = deps.goals.get(goalId);
+        const sha = goal?.verifiedSha;
+        if (!sha) return null;
+        let level: 'verified' | 'human' = 'verified';
         if (goal.verificationLevel !== 'verified') {
-          // A `human` goal counts only through `landableAt` at its own sha (a person's accept, or the
-          // mission's YOLO accept under the full rule); the version is then `human`, not `verified`.
           const ok =
             goal.verificationLevel === 'human' &&
-            (await deps.landable?.({ missionId, goalId: item.goalId, sha: goal.verifiedSha })) ===
-              true;
-          if (!ok) return no;
-          allVerified = false;
+            (await deps.landable?.({ missionId, goalId, sha })) === true;
+          if (!ok) return null;
+          level = 'human';
         }
-        if (mission.level >= 2) {
-          if (deps.gitExec === undefined || remote === undefined) return no;
-          if (!(await onDefaultBranch(deps.gitExec, missionId, remote, goal.verifiedSha)))
-            return no;
+        if (deps.gitExec !== undefined && remote !== undefined) {
+          if (!(await onDefaultBranch(deps.gitExec, missionId, remote, sha))) return null;
         } else {
-          const goalId = item.goalId;
           const opened = deps.view
             .listActions(missionId)
             .some((a) => a.actionClass === 'pr_open' && a.state === 'done' && a.goalId === goalId);
-          if (!opened) return no;
+          if (!opened) return null;
+        }
+        return { sha, level };
+      };
+
+      const verify = await proved(verifyItem);
+      if (verify === null) return no;
+      for (const item of builds) {
+        const build = await proved(item);
+        if (build === null) return no;
+        // The integration proof: the verify goal's checks ran on a head that holds this item's work.
+        if (deps.gitExec !== undefined && remote !== undefined) {
+          if (!(await isAncestorOf(deps.gitExec, missionId, remote, build.sha, verify.sha))) {
+            return no;
+          }
         }
       }
-      return { passed: true, level: allVerified ? 'verified' : 'human' };
+      return { passed: true, level: verify.level };
     },
   };
 }

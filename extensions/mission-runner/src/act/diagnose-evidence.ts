@@ -30,6 +30,22 @@ export interface DiagnoseReads {
     resumeCount?: number | undefined;
   } | null;
   events(goalId: string): readonly DiagnoseGoalEvent[];
+  /**
+   * The goal's attempts, oldest first, with each judged verdict (`GoalStore.getAttempts`): where a version's
+   * verify goal names its failing checks (`failingChecks`, act/version-fix.ts). Absent: no per-check detail.
+   */
+  attempts?(goalId: string): ReadonlyArray<{ verdict: DiagnoseVerdict | null }>;
+}
+
+/** The part of a goal verdict a diagnosis reads: each check's id, outcome, gap and evidence. */
+export interface DiagnoseVerdict {
+  perCriterion: ReadonlyArray<{
+    id: string;
+    pass?: boolean;
+    status?: string;
+    gap?: string;
+    evidence?: string;
+  }>;
 }
 
 /**

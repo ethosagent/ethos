@@ -1,10 +1,11 @@
-import type { BacklogItem, Mission, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { BacklogItem, Mission, MissionEvent, MissionStoreNoUpdate } from '@ethosagent/types';
 import { isOwnerActor, missionActor } from '../actor';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, retryCounts, skipRequested } from '../retry-item';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { ownerAnswerIn } from '../tell/question-rows';
+import { isVersionVerifyItem } from '../think/version-plan';
 import {
   countedDiagnoses,
   DIAGNOSIS_CAP,
@@ -13,9 +14,13 @@ import {
   type StoredDiagnosis,
 } from './diagnose';
 import { type DiagnoseDeps, tellDiagnosis, writeDiagnosis } from './diagnose-item';
+import { fixVerifyFailure } from './version-fix';
 
 export interface RetryFailedDeps {
-  store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listVersions' | 'listEvents'>;
+  store: Pick<
+    MissionStoreNoUpdate,
+    'listBacklog' | 'listVersions' | 'listEvents' | 'insertBacklogItem' | 'hasEvent'
+  >;
   audit: Pick<MissionAudit, 'append'>;
   /** `skipByMission` absent: an item past its retries stays `failed` for the owner, as before the skip existed. */
   machine: Pick<MissionStateMachine, 'retryByMission' | 'parkByMission'> &
@@ -39,6 +44,7 @@ export interface RetryFailedDeps {
  *   `diagnosis_blocked` with the fix. A repeated tamper is therefore classified, not retried again.
  * In standard mode the diagnosis is written the same way, but a `retry` or `park` is an owner question with
  * the action recommended; the owner's "yes" (option 0) is carried out here as `mission:<id>` on a later run.
+ * A version's verify item goes to `verifyFailed` instead (plan C2): fix items, never a skip or a blind retry.
  * Under YOLO an item the mission's review asked to skip (`skipRequested`) is skipped first. Returns the
  * retried item ids. Pinned by `diagnose-item.test.ts`, `retry-item.test.ts` and `skip-item.test.ts`.
  */
@@ -57,7 +63,10 @@ export async function retryFailedItems(
     .sort((a, b) => a.rank - b.rank);
   for (const item of failed) {
     const events = store.listEvents(mission.id);
-    if (yolo && item.goalId !== null && skipRequested(events, item.goalId)) {
+    // A version's verify item is never skipped and never blindly retried: its failure becomes fix items (plan C2).
+    const verify = isVersionVerifyItem(item);
+    if (verify && (await verifyFailed(deps, mission, item, events, yolo, out))) continue;
+    if (!verify && yolo && item.goalId !== null && skipRequested(events, item.goalId)) {
       machine.skipByMission?.(
         mission.id,
         item.id,
@@ -93,6 +102,36 @@ export async function retryFailedItems(
   return out;
 }
 
+/**
+ * A failed verify item (`isVersionVerifyItem`), in both modes. Its newest goal is diagnosed first (no
+ * `DIAGNOSIS_CAP`: `VERSION_FIX_ROUNDS` bounds it). An Ethos bug or an environment cause stays D1's: on the
+ * fresh diagnosis the park, the alert and a YOLO `retry` are done here (true); a stored one goes on to the
+ * generic path (false: YOLO's `act`, or the owner's answer in standard mode). Anything else is a failing
+ * version: `fixVerifyFailure` writes the fix items and re-adopts the verify item, or past its rounds records
+ * `version_verify_failed`. No owner question is asked on that path. True when the item was handled.
+ */
+async function verifyFailed(
+  deps: RetryFailedDeps,
+  mission: Mission,
+  item: BacklogItem,
+  events: readonly MissionEvent[],
+  yolo: boolean,
+  out: string[],
+): Promise<boolean> {
+  const goalId = item.goalId ?? 'none';
+  const stored = diagnosesOf(events, item.id).find((d) => d.goal_id === goalId);
+  const d = stored ?? writeDiagnosis(deps, mission, item, events, yolo);
+  if (d.ethos_bug || d.cause === 'environment') {
+    if (stored !== undefined) return false;
+    if (yolo && d.action === 'park') deps.machine.parkByMission(mission.id, item.id, d.summary);
+    await tellDiagnosis(deps, mission, item, d, yolo);
+    if (yolo && act(deps, mission, item, d)) out.push(item.id);
+    return true;
+  }
+  if (fixVerifyFailure(deps, mission, item).kind === 'fixing') out.push(item.id);
+  return true;
+}
+
 /** YOLO carries out a `retry` diagnosis: a retry while retries are left, else the skip. True when retried. */
 function act(
   deps: RetryFailedDeps,
@@ -103,6 +142,8 @@ function act(
   if (d.action !== 'retry') return false;
   const { auto } = retryCounts(deps.store.listEvents(mission.id), item.id);
   if (auto >= AUTO_RETRIES) {
+    // A verify item is never skipped: a version without it is never achieved (`createVersionVerifier`).
+    if (isVersionVerifyItem(item)) return false;
     deps.machine.skipByMission?.(
       mission.id,
       item.id,

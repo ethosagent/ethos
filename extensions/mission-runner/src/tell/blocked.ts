@@ -15,6 +15,7 @@ import {
 } from '../act/diagnose';
 import { SEED_BLOCK } from '../act/goal-ended';
 import type { LandStall } from '../act/land';
+import { VERSION_FIX_ROUNDS, verifyFailedRef } from '../act/version-fix';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
@@ -48,6 +49,7 @@ export const BLOCKED_CODES = [
   'ethos_bug_suspected',
   'diagnosis_exhausted',
   'diagnosis_blocked',
+  'version_verify_failed',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
 
@@ -285,6 +287,16 @@ export function blockedCopy(
       return {
         sentence: `${title} stopped because ${summary}. Goal: /goals/${goal}. Evidence: ${excerpt}.`,
         fix: `${what.charAt(0).toUpperCase()}${what.slice(1)}: \`ethos missions idea ${id} ${ref} retry\`.`,
+      };
+    }
+    case 'version_verify_failed': {
+      // `detail` is `<item id>\n<title>\n<goal id>\n<check, check...>` (`BlockedTracker`, `fixVerifyFailure`).
+      const parts = (detail ?? '').split('\n');
+      const [ref = '<item id>', title = 'The version check', goal = '<goal id>', checks = ''] =
+        parts;
+      return {
+        sentence: `${title} still fails after ${VERSION_FIX_ROUNDS} rounds of fixes${checks === '' ? '' : `, on: ${checks}`}. Goal: /goals/${goal}.`,
+        fix: `Read the failing checks on the Goals page, fix them, then run \`ethos missions idea ${id} ${ref} retry\`.`,
       };
     }
   }
@@ -561,6 +573,8 @@ export class BlockedTracker {
     checks.push(['ethos_bug_suspected', diag.bug !== undefined]);
     checks.push(['diagnosis_exhausted', diag.exhausted !== undefined]);
     checks.push(['diagnosis_blocked', diag.blocked !== undefined]);
+    const verifyFailed = this.#verifyFailed(mission.id);
+    checks.push(['version_verify_failed', verifyFailed !== undefined]);
     if (facts.goal !== undefined) {
       const none = facts.goal.awaiting && facts.goal.noChecks === true;
       const unlockable = facts.goal.awaiting && facts.goal.unlockable === true;
@@ -621,7 +635,9 @@ export class BlockedTracker {
                         ? diag.bug
                         : code === 'diagnosis_blocked'
                           ? diag.blocked
-                          : undefined,
+                          : code === 'version_verify_failed'
+                            ? verifyFailed
+                            : undefined,
         );
       } else clearBlocked(this.#deps, mission, code);
     }
@@ -704,6 +720,10 @@ export class BlockedTracker {
     for (const item of store.listBacklog(missionId, 'failed')) {
       if (current !== undefined && item.versionId !== current.versionId) continue;
       const goal = item.goalId ?? 'none';
+      // A verify item past its fix rounds is `version_verify_failed`'s, not a diagnosis reason.
+      if (events.some((e) => e.kind === 'fyi' && e.refId === verifyFailedRef(item.id, goal))) {
+        continue;
+      }
       const d = diagnosesOf(events, item.id).find((x) => x.goal_id === goal);
       if (d === undefined && countedDiagnoses(events, item.id) >= DIAGNOSIS_CAP) {
         out.exhausted ??= { id: item.id, title: item.title, times: DIAGNOSIS_CAP };
@@ -719,6 +739,31 @@ export class BlockedTracker {
       }
     }
     return out;
+  }
+
+  /**
+   * A current-version `failed` verify item whose newest goal spent the last fix round (`fixVerifyFailure` wrote
+   * its `version_verify_failed` fyi): `<item id>\n<title>\n<goal id>\n<checks>` for `blockedCopy`.
+   */
+  #verifyFailed(missionId: string): string | undefined {
+    const { store } = this.#deps;
+    const current = currentVersion(store.listVersions?.(missionId) ?? []);
+    const events = store.listEvents(missionId);
+    for (const item of store.listBacklog(missionId, 'failed')) {
+      if (current !== undefined && item.versionId !== current.versionId) continue;
+      const goal = item.goalId ?? 'none';
+      const e = events.find((x) => x.kind === 'fyi' && x.refId === verifyFailedRef(item.id, goal));
+      if (e === undefined) continue;
+      let checks: unknown;
+      try {
+        checks = (JSON.parse(e.payloadJson) as { checks?: unknown }).checks;
+      } catch {
+        checks = undefined; // An unreadable payload names no check; the reason still shows.
+      }
+      const named = Array.isArray(checks) ? checks.filter((c) => typeof c === 'string') : [];
+      return [item.id, item.title, goal, named.join(', ')].join('\n');
+    }
+    return undefined;
   }
 
   /** True once the condition has held `AFTER[code]` ticks (default 1) in a row. */

@@ -149,11 +149,18 @@ export async function capsOf(
  * through the one `MissionDecisionService.ask` (an FYI under YOLO, an owner question in standard mode).
  */
 export function diagnoseDepsOf(
-  goalStore: Pick<ComposeMissionsDeps['goalStore'], 'get' | 'getEvents'>,
+  goalStore: Pick<ComposeMissionsDeps['goalStore'], 'get' | 'getEvents'> &
+    Partial<Pick<ComposeMissionsDeps['goalStore'], 'getAttempts'>>,
   questions: () => Pick<MissionDecisionService, 'ask'> | undefined,
 ): ActBridgeDeps['diagnose'] {
+  const { getAttempts } = goalStore;
   return {
-    reads: { goal: (id) => goalStore.get(id), events: (id) => goalStore.getEvents(id) },
+    reads: {
+      goal: (id) => goalStore.get(id),
+      events: (id) => goalStore.getEvents(id),
+      // A version's verify goal names its failing checks here (`failingChecks`, act/version-fix.ts).
+      ...(getAttempts !== undefined ? { attempts: (id) => getAttempts.call(goalStore, id) } : {}),
+    },
     ask: async (input) => questions()?.ask(input),
   };
 }

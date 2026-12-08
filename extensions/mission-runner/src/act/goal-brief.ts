@@ -125,7 +125,11 @@ export function buildGoalBrief(input: GoalBriefInput): string {
   done.sort((a, b) => a.rank - b.rank);
   const position = sequence === null ? -1 : sequence.findIndex((i) => i.id === item.id);
   const redraft = input.events === undefined ? undefined : redraftNoteOf(item, input.events);
-  const previous = input.events === undefined ? undefined : previousAttemptOf(item, input.events);
+  // A verify goal is told to verify, never to fix what its last run found (the fix items do that).
+  const previous =
+    input.events === undefined || isVersionVerifyItem(item)
+      ? undefined
+      : previousAttemptOf(item, input.events);
   const checks = [
     ...(previous === undefined ? [] : ['## Previous attempt', previous, '']),
     ...(redraft === undefined ? [] : ['## Checks', redraft, '']),

@@ -29,6 +29,28 @@ export async function onDefaultBranch(
 }
 
 /**
+ * True when `ancestor` is an ancestor of (or equal to) `descendant` in the granted bare repo `remote`: one
+ * allow-listed `merge-base --is-ancestor <sha> <sha>` (`remoteAllowed`, mission-host-git.ts) that exits 0. A
+ * malformed sha or any refusal is `false`. The version verifier's integration proof (`createVersionVerifier`):
+ * every build item's checked commit is under the verify goal's. Pinned by `mission-version-verifier.test.ts`.
+ */
+export async function isAncestorOf(
+  exec: GitExec,
+  missionId: string,
+  remote: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  if (!SHA.test(ancestor) || !SHA.test(descendant)) return false;
+  const where = { cwd: remote, missionId, where: 'remote' } as const;
+  const r = await exec(
+    ['--git-dir', remote, 'merge-base', '--is-ancestor', ancestor, descendant],
+    where,
+  );
+  return r.code === 0;
+}
+
+/**
  * The commit `branch` points at on the granted bare repo `remote`, or '' when it is absent, unreadable or not a
  * plain branch name (one allow-listed `rev-parse --verify refs/heads/<branch>^{commit}`). `LandPort.branchTip`:
  * the lander uses it to see a `mission/<goalId>` the coder pushed itself. Pinned by `mission-version-verifier.test.ts`.
