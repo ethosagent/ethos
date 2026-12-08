@@ -6,6 +6,14 @@ const refuse = (code: string): MissionToolEffect => ({ effect: 'refuse', code })
 
 const SHELL_TARGET = 'workspace:local';
 
+// Pieces of the curl/wget patterns below, named so each pattern reads as a sentence.
+/** A command's argument span: ends at `;` `&` `|` or a newline; a backslash-newline continues it. */
+const ARGS = String.raw`(?:[^;&|\n]|\\\n)*`;
+/** A body-sending HTTP method name, any case (the short flags beside it are case-sensitive). */
+const WRITE_METHOD = String.raw`['"]?(?:[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\b`;
+/** No-argument curl short flags that may precede an upload flag in one cluster (`-sd`, `-fsSL -X`). */
+const CURL_PLAIN = '[sSfLikvgqIjN#]*';
+
 // Every alternative is one regex so a command cannot pick the first and slip past the second.
 const EXTERNAL_COMMANDS: RegExp[] = [
   /(^|[;&|(\s'"])git(\s+-[a-zA-Z]\s+\S+|\s+--?\S+)*\s+(push|remote\s+(set-url|add))\b/,
@@ -15,13 +23,21 @@ const EXTERNAL_COMMANDS: RegExp[] = [
   // end at `)` (`curl "$(cat f)" -d x` must still be refused). Short flags are case-sensitive
   // (`-f` fail, `-D` dump-header and `-t` are read-only); only the method name is not. A flag cluster
   // (`-sd`, `-fsSL -X`) counts when every letter before the upload flag is a no-argument one.
-  /(^|[;&|(\s])curl\b(?:[^;&|\n]|\\\n)*(\s-[sSfLikvgqIjN#]*[dFT](?![A-Za-z])|\s--(data|upload-file|form|json)|\s(-[sSfLikvgqIjN#]*X|--request)[\s=]*['"]?([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\b)/,
+  new RegExp(
+    String.raw`(^|[;&|(\s])curl\b${ARGS}(` +
+      String.raw`\s-${CURL_PLAIN}[dFT](?![A-Za-z])` + // -d -F -T, alone or last in a cluster
+      String.raw`|\s--(data|upload-file|form|json)` +
+      String.raw`|\s(-${CURL_PLAIN}X|--request)[\s=]*${WRITE_METHOD}` +
+      ')',
+  ),
   // wget: `-T` is its timeout, so only the long body/method options count.
-  /(^|[;&|(\s])wget\b(?:[^;&|\n]|\\\n)*(\s--(post-|body-)|\s--method[\s=]*['"]?([Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])\b)/,
+  new RegExp(
+    String.raw`(^|[;&|(\s])wget\b${ARGS}(\s--(post-|body-)|\s--method[\s=]*${WRITE_METHOD})`,
+  ),
   /(^|[;&|(\s])(npm|pnpm|yarn)\s+publish\b/,
   /(^|[;&|(\s])docker\s+push\b/,
   /(^|[;&|(\s])(ssh|scp|sftp)\s/,
-  /(^|[;&|(\s])rsync\b(?:[^;&|\n]|\\\n)*\S+:\S/,
+  new RegExp(String.raw`(^|[;&|(\s])rsync\b${ARGS}\S+:\S`),
 ];
 
 /**
