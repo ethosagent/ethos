@@ -709,6 +709,7 @@ export class GoalRunner {
         store: this.store,
         ws: this.ws,
         runPlan: this.runPlan,
+        sleep: this.sleep,
         hooks: this.hooks,
         verifier: this.verifier,
         verifierMode: this.verifierMode,

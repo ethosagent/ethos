@@ -62,9 +62,33 @@ export function abortedPromise(signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A Responses API failure the provider reported mid-stream (`response.failed` / `error` SSE
+ *  events, extensions/llm-codex/src/transport.ts). AgentLoop folds every provider throw into
+ *  `{ code: 'llm_error' }`, so the vendor code survives only inside the message as `(code)`. */
+const STREAM_FAILURE_RE = /\b(?:stream error|response failed)(?: \(([^)]*)\))?:/i;
+
+/** Vendor codes that mean the provider's side broke; anything else with a code is the request's fault. */
+const SERVER_SIDE_CODES = new Set(['server_error', 'internal_error', 'internal', 'unavailable']);
+
+/**
+ * Transient iff the stream failure carries no vendor code (`stream error: no detail`), a code in
+ * `SERVER_SIDE_CODES`, or a code `TRANSIENT_ERROR_RE` already treats as transient (rate limits).
+ * Any other code (invalid_request_error, context_length_exceeded, insufficient_quota, ...) is not,
+ * whatever its detail text says. Pinned by `__tests__/transient-classification.test.ts`.
+ */
+function streamFailureTransient(error: string): boolean | undefined {
+  const m = STREAM_FAILURE_RE.exec(error);
+  if (!m) return undefined;
+  const vendorCode = m[1]?.trim().toLowerCase();
+  if (!vendorCode) return true;
+  return SERVER_SIDE_CODES.has(vendorCode) || TRANSIENT_ERROR_RE.test(vendorCode);
+}
+
 export function isTransientError(error: string, code: string): boolean {
   // Aborts are deliberate; watcher terminations are safety decisions. Never retry.
   if (code === 'aborted' || code.startsWith('watcher_')) return false;
+  const stream = streamFailureTransient(error);
+  if (stream !== undefined) return stream;
   return TRANSIENT_ERROR_RE.test(code) || TRANSIENT_ERROR_RE.test(error);
 }
 

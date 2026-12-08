@@ -18,6 +18,7 @@ import {
   renderGoalPrompt,
   renderPlanPrompt,
 } from './prompts';
+import { abortedPromise, isTransientError, TRANSIENT_RETRY_DELAYS_MS } from './run-support';
 import type { GoalVerifierPort } from './verifier-port';
 import type { GoalWorkspaceHooks } from './workspace-port';
 
@@ -32,6 +33,8 @@ export interface PlanStreamResult {
   planText: string;
   accumulated: string;
   planError: string | undefined;
+  /** The `code` of the `error` event behind `planError`. */
+  planErrorCode: string | undefined;
   /** The sum of the turn's `usage` events. */
   costUsd: number;
 }
@@ -51,6 +54,7 @@ export async function drainPlanStream(
   let accumulated = '';
   let costUsd = 0;
   let planError: string | undefined;
+  let planErrorCode: string | undefined;
   // Drained to the end, never `return` on `error` inside the loop: AgentLoop
   // yields `error` before its usage flush and trace close (and `done` before
   // its turn-end work), and closing the generator skips them (F07). The goal
@@ -81,6 +85,7 @@ export async function drainPlanStream(
       case 'error':
         deps.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
         planError = event.error;
+        planErrorCode = event.code;
         break;
       case 'done':
         // A `returnDirect` tool's answer arrives only as `done.text`, after
@@ -92,7 +97,51 @@ export async function drainPlanStream(
         break;
     }
   }
-  return { planText, accumulated, planError, costUsd };
+  return { planText, accumulated, planError, planErrorCode, costUsd };
+}
+
+/**
+ * `drainPlanStream` with the attempt loop's bounded transient retry (`isTransientError`,
+ * `TRANSIENT_RETRY_DELAYS_MS`): a transient `error` event re-runs the SAME plan session with a
+ * continuation message after a backoff that an abort cuts short. Spend and text accumulate across
+ * tries. Pinned by `__tests__/planning-transient.test.ts`.
+ */
+export async function drainPlanStreamWithRetry(
+  deps: Parameters<typeof drainPlanStream>[0] & {
+    sleep: (ms: number) => Promise<void>;
+    onSpend: (costUsd: number) => void;
+  },
+  goal: Goal,
+  controller: AbortController,
+  sessionKey: string,
+  prompt: string,
+): Promise<PlanStreamResult> {
+  let spentUsd = 0;
+  let text = '';
+  let message = prompt;
+  for (let retries = 0; ; retries++) {
+    const r = await drainPlanStream(deps, goal, controller, sessionKey, message);
+    spentUsd += r.costUsd;
+    deps.onSpend(spentUsd);
+    text += r.accumulated;
+    const out = { ...r, accumulated: text, costUsd: spentUsd };
+    if (
+      r.planError === undefined ||
+      controller.signal.aborted ||
+      retries >= TRANSIENT_RETRY_DELAYS_MS.length ||
+      !isTransientError(r.planError, r.planErrorCode ?? '')
+    ) {
+      return out;
+    }
+    const delayMs = TRANSIENT_RETRY_DELAYS_MS[retries] ?? 0;
+    deps.store.appendEvent(goal.id, 'turn_text', {
+      text: `↻ Transient error while planning — retrying (${retries + 1}/${TRANSIENT_RETRY_DELAYS_MS.length}) after ${delayMs / 1000}s: ${r.planError}`,
+    });
+    message =
+      `The previous request failed transiently (${r.planError}). ` +
+      'Continue planning from where you left off.';
+    await Promise.race([deps.sleep(delayMs), abortedPromise(controller.signal)]);
+  }
 }
 
 /** What `runPlanningPhase` uses of the runner: its stores and ports, and its bound status/lease closures. */
@@ -100,6 +149,8 @@ export interface PlanPhaseDeps<C extends AbortController> {
   store: Pick<GoalStore, 'appendEvent' | 'get'>;
   ws: GoalWorkspaceHooks;
   runPlan: GoalRunnerConfig['runPlan'];
+  /** Backoff sleep for transient-error retries (the runner's `sleepFn`). */
+  sleep: (ms: number) => Promise<void>;
   hooks: HookRegistry | undefined;
   verifier: GoalVerifierPort | undefined;
   verifierMode: GoalRunnerVerifierMode;
@@ -170,8 +221,16 @@ export async function runPlanningPhase<C extends AbortController>(
       accumulated,
       planError,
       costUsd: planCostUsd,
-    } = await drainPlanStream(
-      { store: d.store, ws: d.ws, runPlan },
+    } = await drainPlanStreamWithRetry(
+      {
+        store: d.store,
+        ws: d.ws,
+        runPlan,
+        sleep: d.sleep,
+        onSpend: (usd) => {
+          planCostUsd = usd;
+        },
+      },
       goal,
       controller,
       sessionKey,
