@@ -205,8 +205,8 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 339, contains: "export function createMissionGrantGate" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 157, contains: "export const STATIC_TOOL_META" }
-    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 198, contains: "'private_read'" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 180, contains: "export const STATIC_TOOL_META" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 221, contains: "'private_read'" }
 
   G-MSN-SESSION:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 30, contains: "export class UnresolvedSessionError" }
@@ -319,12 +319,12 @@ register_anchors:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 300, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 313, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
     - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
-    - { path: packages/wiring/src/mission-verified-sha.ts, line: 134, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 160, contains: "export function withMissionWorkspace" }
     - { path: packages/wiring/src/mission-verified-sha.ts, line: 36, contains: "export function defaultVerificationOf" }
     - { path: packages/wiring/src/goal-verification.ts, line: 244, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
@@ -339,7 +339,7 @@ register_anchors:
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 47, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 194, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 250, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 252, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
