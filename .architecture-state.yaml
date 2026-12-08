@@ -256,7 +256,7 @@ register_anchors:
 
   G-MSN-SURFACE:
     - { path: apps/web-api/src/middleware/dual-auth.ts, line: 132, contains: "missions: {" }
-    - { path: apps/web-api/src/rpc/missions.ts, line: 16, contains: "function requireAdminSession" }
+    - { path: apps/web-api/src/rpc/missions.ts, line: 11, contains: "function requireAdminSession" }
     - { path: apps/web-api/src/rpc/missions-via.ts, line: 5, contains: "export function viaOf" }
     - { path: apps/mcp-server/src/tools/missions.ts, line: 124, contains: "export async function callMissionTool" }
     - { path: apps/mcp-server/src/missions-port.ts, line: 164, contains: "resume: async" }
