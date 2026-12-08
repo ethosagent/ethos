@@ -219,7 +219,7 @@ register_anchors:
 
   G-MSN-ACTIVE:
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
-    - { path: extensions/mission-runner/src/runner.ts, line: 162, contains: "export const MISSIONS_DISABLED" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 161, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
@@ -319,7 +319,7 @@ register_anchors:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
 
   G-MSN-EXEC:
-    - { path: packages/wiring/src/mission-act-binding.ts, line: 242, contains: "containedExec: true" }
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 241, contains: "containedExec: true" }
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
 
   G-MSN-VERIFY:
@@ -330,12 +330,12 @@ register_anchors:
     - { path: extensions/tools-missions/src/merge.ts, line: 189, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
     - { path: extensions/mission-runner/src/act/activation.ts, line: 24, contains: "export function signedActivation" }
-    - { path: extensions/mission-runner/src/act/versions.ts, line: 189, contains: "export class MissionVersions" }
+    - { path: extensions/mission-runner/src/act/versions.ts, line: 191, contains: "export class MissionVersions" }
   G-MSN-THINK:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 68, contains: "export function createMissionThinkTurn" }
     - { path: extensions/mission-runner/src/think/version-plan.ts, line: 62, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
-    - { path: extensions/mission-runner/src/act/land.ts, line: 48, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 51, contains: "export class MissionLander" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 34, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:

@@ -164,14 +164,14 @@ describe('MissionLander.landVerified', () => {
     expect(r.log.map((l) => l.split(':')[1])).toEqual(['g2', 'g2']);
   });
 
-  it.each([
-    'nothing_to_merge',
-    'ledger_in_flight',
-  ])('a merge refused as %s (another process landed it, or is landing it) writes no fyi (review 4, M-C)', async (code) => {
-    const r = rig([done('p1', 'g1')], { calls: { git_merge: { ok: false, code } } });
-    expect(await r.land()).toEqual({ ciNotGreen: false });
-    expect(r.events).toEqual([]);
-  });
+  it.each(['nothing_to_merge', 'ledger_in_flight'])(
+    'a merge refused as %s (another process landed it, or is landing it) writes no fyi (review 4, M-C)',
+    async (code) => {
+      const r = rig([done('p1', 'g1')], { calls: { git_merge: { ok: false, code } } });
+      expect(await r.land()).toEqual({ ciNotGreen: false });
+      expect(r.events).toEqual([]);
+    },
+  );
 
   it('no granted remote or no branch for the commit is a block event, not a call', async () => {
     const noRemote = rig([done('p1', 'g1')], { remote: undefined });
