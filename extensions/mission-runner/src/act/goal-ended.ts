@@ -253,6 +253,16 @@ export function createOnGoalEnded(
     if (!goal.origin.startsWith('mission:')) return;
     const item = deps.store.findBacklogByGoalId(goal.id);
     if (item === null || goal.origin !== `mission:${item.missionId}`) return;
+    const events = deps.store.listEvents(item.missionId);
+    // A goal whose end is already recorded for this item is ending AGAIN (its item was linked to it again): the item
+    // still settles, but no hold is charged, since a held hold now belongs to a later start, never to this goal (the
+    // goal's own hold was settled at its first end). Pinned by `redraft-relink.test.ts`.
+    const repeat = events.some((e) => {
+      if (e.kind !== 'goal') return false;
+      const p = payloadOf(e);
+      return p.code === 'goal_ended' && p.goal_id === goal.id && p.item_id === item.id;
+    });
+    const holdOf = () => (repeat ? null : findGoalHold(deps.store, item.missionId, item.id));
     // A seed block never fails the item (G-MSN-WSFOLDER): back to `adopted`, the hold settled at what the goal
     // spent, no retry counted; the bridge waits 10 minutes (`SEED_RETRY_MS`). Pinned by `seed-requeue.test.ts`.
     // After `SEED_REQUEUE_CAP` requeues the block falls through to the normal failure below: the item is `failed`
@@ -260,14 +270,14 @@ export function createOnGoalEnded(
     if (
       status === 'failed' &&
       SEED_BLOCK.test(goal.errorText ?? '') &&
-      requeuesSinceRetry(deps.store.listEvents(item.missionId), item.id) < SEED_REQUEUE_CAP
+      requeuesSinceRetry(events, item.id) < SEED_REQUEUE_CAP
     ) {
       const requeued = deps.machine.requeueAfterSeed(goal.id, {
         status,
         verificationLevel,
         extra: { error: goal.errorText },
       });
-      const held = requeued === null ? null : findGoalHold(deps.store, item.missionId, item.id);
+      const held = requeued === null ? null : holdOf();
       if (held !== null)
         deps.budget.settle(held.id, goal.costUsd ?? 0, missionActor(item.missionId));
       return;
@@ -276,10 +286,10 @@ export function createOnGoalEnded(
     // a fresh goal (the bridge counts `redraftEnds` into its attempt), at most `REDRAFT_CAP` times; then the item
     // stops, parked with the reason (`checks_redraft_exhausted`), never an owner question. Pinned by
     // `redraft-requeue.test.ts`.
-    const events = status === 'cancelled' ? deps.store.listEvents(item.missionId) : [];
     const redraft = status === 'cancelled' ? redraftOf(events, goal.id) : undefined;
     if (redraft !== undefined) {
-      const before = redraftEnds(events, item.id);
+      // The earlier redrafts: other goals, so a repeat end of this one is not counted twice.
+      const before = redraftEnds(events, item.id, goal.id);
       const again = before < REDRAFT_CAP;
       deps.machine.settleBacklogForGoal(goal.id, again ? 'adopted' : 'parked', {
         status,
@@ -291,7 +301,7 @@ export function createOnGoalEnded(
             }
           : { redraft_exhausted: true, why: redraftStopText(before + 1, redraft) },
       });
-      const hold = findGoalHold(deps.store, item.missionId, item.id);
+      const hold = holdOf();
       if (hold !== null) {
         deps.budget.settle(hold.id, goal.costUsd ?? hold.reservedUsd, missionActor(item.missionId));
       }
@@ -314,7 +324,7 @@ export function createOnGoalEnded(
       verificationLevel,
       extra: capped,
     });
-    const hold = findGoalHold(deps.store, item.missionId, item.id);
+    const hold = holdOf();
     if (hold !== null) {
       deps.budget.settle(hold.id, goal.costUsd ?? hold.reservedUsd, missionActor(item.missionId));
     }

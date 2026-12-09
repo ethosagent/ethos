@@ -115,6 +115,11 @@ describe("a YOLO redraft's cancel gets a fresh goal", () => {
 
     const second = (await run(h)).goals[0]?.goalId ?? '';
     expect(second).not.toBe(first);
+    // Exactly one fresh goal, linked: the normal (under-cap) re-queue never starts two.
+    expect(item(h)).toMatchObject({ state: 'in_goal', goalId: second });
+    expect(goals.calls).toHaveLength(2);
+    await run(h);
+    expect(goals.calls).toHaveLength(2);
     expect(goals.calls.at(-1)?.attempt).toBe(1);
     expect(goals.calls.at(-1)?.bodyMd).toContain('## Previous attempt');
     expect(goals.calls.at(-1)?.bodyMd).toContain(
@@ -186,7 +191,9 @@ describe("a YOLO redraft's cancel gets a fresh goal", () => {
       expect(item(h)?.state).toBe('parked');
       return;
     }
+    expect(next).toBeDefined();
     expect(next).not.toBe(last);
+    expect(item(h)).toMatchObject({ state: 'in_goal', goalId: next });
     expect(goals.calls.length).toBe(before + 1);
     const fyi = h.store
       .listEvents('m1')
@@ -226,7 +233,9 @@ describe("a YOLO redraft's cancel gets a fresh goal", () => {
     expect(item(h)?.state).toBe('parked');
 
     const second = (await run(h)).goals[0]?.goalId ?? '';
+    expect(second).not.toBe('');
     expect(second).not.toBe(first);
+    expect(item(h)).toMatchObject({ state: 'in_goal', goalId: second });
     expect(goals.calls.at(-1)?.attempt).toBe(1);
     const fyi = h.store
       .listEvents('m1')

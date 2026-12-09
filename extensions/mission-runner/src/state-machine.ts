@@ -450,12 +450,11 @@ export class MissionStateMachine {
   }
 
   /**
-   * Claims an `adopted` item of an `active` mission for a goal: `adopted` to `in_goal` in one
-   * transaction, so of two processes that reach the same item exactly one gets it back and the
-   * other gets `null` and creates nothing (the store's `BEGIN IMMEDIATE`, `act-backlog.test.ts`
-   * "two handles"). A claim never linked to a goal (a crash between claim and link) is claimable
-   * again once its `updated_at` is before `reclaimBefore`; the goal port's `create` dedupes on
-   * `backlogItemId`, so that retry cannot make a second goal.
+   * Claims an `adopted` item of an `active` mission for a goal: `adopted` to `in_goal` in one transaction, so of two
+   * processes that reach the same item exactly one gets it back and the other gets `null` and creates nothing (the
+   * store's `BEGIN IMMEDIATE`, `act-backlog.test.ts` "two handles"). A claim never linked to a goal (a crash between
+   * claim and link) is claimable again once its `updated_at` is before `reclaimBefore`; the goal port's `create`
+   * dedupes on `backlogItemId` (an open goal), so that retry cannot make a second goal.
    */
   claimBacklogForGoal(
     missionId: string,
@@ -515,14 +514,15 @@ export class MissionStateMachine {
     return this.settleParkedBacklog(missionId, itemId, 'adopted', actor);
   }
 
-  /** Ends a question's park: `parked` to `adopted` or `failed`; owner or `mission:auto` only. Pinned by `questions.test.ts`, `mission-yolo-never-waits.test.ts`. */
+  /** Ends a park: `parked` to `adopted`/`failed`, owner or `mission:auto`; `clearGoal` drops an ended goal's link (`settleParkedItem`). */
   settleParkedBacklog(
     missionId: string,
     itemId: string,
     to: Extract<BacklogItem['state'], 'adopted' | 'failed'>,
     actor: MissionActor,
+    opts?: { clearGoal?: boolean },
   ): BacklogItem | null {
-    return settleParkedItem(this.#deps.store, missionId, itemId, to, actor);
+    return settleParkedItem(this.#deps.store, missionId, itemId, to, actor, opts);
   }
 
   /** Gives a claim back (`in_goal` with no goal to `adopted`), after the goal port refused. Null otherwise. */

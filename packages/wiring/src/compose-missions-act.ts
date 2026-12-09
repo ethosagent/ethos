@@ -321,11 +321,17 @@ export function buildActParts(d: ActPartsDeps): ActParts {
   };
 }
 
+/** Goal statuses that never run again (`interrupted` resumes; review and approval still settle). */
+const ENDED_GOAL: ReadonlySet<string> = new Set(['completed', 'exhausted', 'failed', 'cancelled']);
+/** Ended keys `createMissionGoalPort` skips past before it refuses the start. */
+const ENDED_KEY_SKIPS = 8;
+
 /**
  * The mission goal port over the goal store (`MissionGoalPort`'s contract): the goal belongs to the
  * owner's user id, carries `origin` `mission:<id>`, and is keyed to its backlog item through
  * `sourceSession` (`backlog:<itemId>`), which is what makes `create` idempotent across hosts: an open
- * or finished goal already keyed to the item is returned instead of a second one. The runner and the
+ * goal already keyed to the item is returned instead of a second one; a key whose goal already ended is
+ * skipped for the next (`ENDED_GOAL`, pinned by `mission-goal-port.test.ts`). The runner and the
  * workspace key are NOT stored on the goal: `MissionActRuntime.runnerFor` derives the engine from the
  * item at attempt time, and the mission box is keyed `mission:<id>`. After the goal exists it is
  * STARTED through `startGoal` (`GoalRunner.startGoal`, late-bound by the loop host): a created goal
@@ -344,15 +350,30 @@ export function createMissionGoalPort(
 ): MissionGoalPort {
   return {
     create: async (input) => {
-      // A retried item (`attempt` 1 and up) is a new goal; the first one keeps the bare key.
-      const retry = input.attempt ? `:retry${input.attempt}` : '';
-      const sourceSession = `backlog:${input.backlogItemId}${retry}`;
-      // One query where the store has it; a store without it (a test double) is scanned.
-      const existing = goalStore.findBySourceSession
-        ? goalStore.findBySourceSession(input.origin, sourceSession)
-        : goalStore
-            .list({ userId: input.userId })
-            .find((g) => g.origin === input.origin && g.sourceSession === sourceSession);
+      // A retried item (`attempt` 1 and up) is a new goal; the first one keeps the bare key. A key whose goal
+      // already ENDED is never handed back for a start (that goal would be linked and reported ended again): the
+      // next key is tried, at most `ENDED_KEY_SKIPS` times. A goal created but never linked cannot resolve its
+      // mission and fails at once, so an ended goal is never a start's useful answer.
+      let sourceSession = '';
+      let existing: { id: string; status: string } | undefined;
+      const first = input.attempt ?? 0;
+      for (let n = first; n <= first + ENDED_KEY_SKIPS; n++) {
+        sourceSession = `backlog:${input.backlogItemId}${n > 0 ? `:retry${n}` : ''}`;
+        // One query where the store has it; a store without it (a test double) is scanned.
+        const key = sourceSession;
+        existing =
+          (goalStore.findBySourceSession
+            ? goalStore.findBySourceSession(input.origin, key)
+            : goalStore
+                .list({ userId: input.userId })
+                .find((g) => g.origin === input.origin && g.sourceSession === key)) ?? undefined;
+        if (existing === undefined || !ENDED_GOAL.has(existing.status)) break;
+      }
+      if (existing !== undefined && ENDED_GOAL.has(existing.status)) {
+        throw new Error(
+          `goal_keys_ended: the last ${ENDED_KEY_SKIPS + 1} goals keyed to ${input.backlogItemId} all ended`,
+        );
+      }
       if (existing) {
         await startGoal(existing.id);
         return { id: existing.id };

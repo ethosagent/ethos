@@ -89,20 +89,26 @@ export function briefPort(initial: IntakeBrief[]) {
 export function goalPort(delayMs = 0) {
   const calls: Array<Parameters<MissionGoalPort['create']>[0]> = [];
   const byItem = new Map<string, string>();
+  /** Goals that ended in the goal store: the port never hands one back for a start (`createMissionGoalPort`). */
+  const ended = new Set<string>();
   const port: MissionGoalPort = {
     create: async (input) => {
       calls.push(input);
       if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-      // The contract: dedupe on backlogItemId, and on the attempt of a retried item (a new goal each).
-      const key = `${input.backlogItemId}:${input.attempt ?? 0}`;
-      const known = byItem.get(key);
-      if (known !== undefined) return { id: known };
-      const id = `goal-${byItem.size + 1}`;
-      byItem.set(key, id);
-      return { id };
+      // The contract: dedupe on backlogItemId, and on the attempt of a retried item (a new goal each); a key
+      // whose goal already ended is skipped for the next one.
+      for (let n = input.attempt ?? 0; ; n++) {
+        const key = `${input.backlogItemId}:${n}`;
+        const known = byItem.get(key);
+        if (known !== undefined && ended.has(known)) continue;
+        if (known !== undefined) return { id: known };
+        const id = `goal-${byItem.size + 1}`;
+        byItem.set(key, id);
+        return { id };
+      }
     },
   };
-  return { port, calls };
+  return { port, calls, ended };
 }
 
 /**

@@ -341,7 +341,8 @@ export const legacyBriefItemId = (explorationId: string, option: string): string
  *    `MissionGoalPort.create` is called with the owner's user id, origin `mission:<id>`, the mission
  *    workspace key `mission:<id>` and the runner (`code` items: the charter's resolved coding agent;
  *    others: the native loop), then `linkBacklogGoal` stores the goal id (UNIQUE) and appends a
- *    `goal` event. A refused create gives the claim back. A claim whose process died before linking
+ *    `goal` event. A refused create gives the claim back; a refused link (the item is linked to another goal)
+ *    gives back the hold that start took, with an `fyi` `goal_link_refused`. A claim whose process died before linking
  *    is retried after `reclaimAfterMs`; the port dedupes on `backlogItemId`.
  *    Before the create the estimate is HELD (`MissionBudget.reserve`, the race-free check; a refusal
  *    leaves the item `adopted` with an `fyi` `budget_refused_<code>` and no goal), and given back if
@@ -732,6 +733,15 @@ export class ActBridge {
       }
       if (machine.linkBacklogGoal(mission.id, item.id, goal.id, actor) !== null) {
         out.goals.push({ itemId: item.id, goalId: goal.id });
+      } else {
+        // The item is linked to another goal, so this goal is not the item's: the hold this start took is given
+        // back (a reused hold stays with the goal it was taken for) and the refusal is said, never a quiet orphan.
+        if (existing === null) budget.release(holdId, actor);
+        const linked = store.listBacklog(mission.id).find((i) => i.id === item.id)?.goalId;
+        fyi(
+          'goal_link_refused',
+          `goal ${goal.id} not linked: the item is linked to ${linked ?? 'no goal'}`,
+        );
       }
     }
   }

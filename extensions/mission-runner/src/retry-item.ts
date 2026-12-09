@@ -1,5 +1,6 @@
 import { redactString } from '@ethosagent/safety-redact';
 import type { BacklogItem, MissionActor, MissionEvent, MissionStore } from '@ethosagent/types';
+import { redraftStopped } from './act/redraft';
 import { isOwnerActor } from './actor';
 import { clip } from './state-reason';
 import type { MissionAudit } from './tell/audit';
@@ -278,12 +279,14 @@ export function retryFailedItem(
     }
     const item = store.listBacklog(missionId).find((i) => i.id === itemId);
     if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
-    // The owner's Retry after an Ethos-bug park (plan D1) is the one way out of that `parked`.
-    const bugPark =
+    // The owner's Retry after an Ethos-bug park (plan D1) or a redraft stop (`checks_redraft_exhausted`, whose
+    // blocked reason tells the owner to retry) is the one way out of that `parked`.
+    const ownerPark =
       item.state === 'parked' &&
       isOwnerActor({ id: actor }) &&
-      parkedAsEthosBug(store.listEvents(missionId), itemId);
-    if (item.state !== 'failed' && !bugPark) {
+      (parkedAsEthosBug(store.listEvents(missionId), itemId) ||
+        redraftStopped(store.listEvents(missionId), itemId));
+    if (item.state !== 'failed' && !ownerPark) {
       throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
     }
     const spent = retryCounts(store.listEvents(missionId), itemId).auto;

@@ -72,11 +72,26 @@ function isRedraftEnd(events: readonly MissionEvent[], p: Record<string, unknown
 }
 
 /**
- * The item's goals that ended cancelled by a YOLO redraft. The bridge adds it to the goal port's `attempt` (as it
- * adds `seedRequeues`), so the start after a redraft is a NEW goal, never the cancelled one the port would dedupe to.
+ * How many of the item's goals ended cancelled by a YOLO redraft, each goal ONCE (a goal reported ended again, e.g.
+ * by the reconcile after its item was linked to it again, is not a second redraft), leaving out `exceptGoalId`. The
+ * bridge adds it to the goal port's `attempt` (as it adds `seedRequeues`), so the start after a redraft is a NEW
+ * goal. Pinned by `redraft-relink.test.ts` "counts a goal that ended twice as ONE redraft".
  */
-export function redraftEnds(events: readonly MissionEvent[], itemId: string): number {
-  return endsOf(events, itemId).filter(({ p }) => isRedraftEnd(events, p)).length;
+export function redraftEnds(
+  events: readonly MissionEvent[],
+  itemId: string,
+  exceptGoalId?: string,
+): number {
+  const goals = new Set<string>();
+  for (const { p } of endsOf(events, itemId)) {
+    if (isRedraftEnd(events, p) && p.goal_id !== exceptGoalId) goals.add(String(p.goal_id));
+  }
+  return goals.size;
+}
+
+/** True when the item's NEWEST goal end stopped it after `REDRAFT_CAP` redrafts (`redraft_exhausted`). */
+export function redraftStopped(events: readonly MissionEvent[], itemId: string): boolean {
+  return endsOf(events, itemId).at(-1)?.p.redraft_exhausted === true;
 }
 
 /** The line `createOnGoalEnded` records when a redraft stops the item: "The planner drafted no checks 3 times: ...". */
@@ -124,6 +139,16 @@ export function redraftPreviousOf(
   return `Planning drafted no checks; commands using ${names} are refused unattended: write scripts to files with the file-write tool and run them with plain commands, and call goal_propose_checks before the planning turn ends.`;
 }
 
+/** True when no goal was linked to `itemId` (`goal_created`) after the re-queue `fyi` `refId`. */
+function requeueLost(events: readonly MissionEvent[], refId: string, itemId: string): boolean {
+  const at = events.findIndex((e) => e.kind === 'fyi' && e.refId === refId);
+  return !events.slice(at + 1).some((e) => {
+    if (e.kind !== 'goal') return false;
+    const p = payloadOf(e);
+    return p.code === 'goal_created' && p.item_id === itemId;
+  });
+}
+
 /**
  * Repairs an item parked by a redraft cancel before the cancel re-queued it (a goal ended cancelled by
  * `checks_redraft`, the item `parked`, no later decision on it, under `REDRAFT_CAP`): it goes back to `adopted` as
@@ -133,6 +158,11 @@ export function redraftPreviousOf(
  * `draftStrongNow` says that goal's draft is strong under the current rule (`checkStrength`, goal-verifier spec.ts):
  * the refusal came from an older rule, so it goes back once more (one `fyi` per goal, so never a loop: a draft
  * refused under the current rule is weak now too). Pinned by redraft-requeue.test.ts "strong now".
+ *
+ * The move drops the ended goal's link (`clearGoal`), so the next start's goal is linked. A re-queue whose start
+ * never linked a goal (no `goal_created` for the item after its `fyi`: before 2026-12-09 the kept link refused the
+ * new goal and the ended goal was reported ended again, parking the item) is honoured once more, under its own
+ * `fyi` (`redraft-requeue:<goal>:lost`), so at most twice per goal. Pinned by `redraft-relink.test.ts`.
  */
 export function releaseRedraftParks(
   deps: {
@@ -157,16 +187,23 @@ export function releaseRedraftParks(
       .slice(last.at + 1)
       .some((e) => e.kind === 'decision' && e.refId === item.id);
     if (later) continue;
-    const refId = `redraft-requeue:${item.goalId}`;
+    const first = `redraft-requeue:${item.goalId}`;
+    const lost =
+      deps.store.hasEvent(missionId, 'fyi', first) && requeueLost(events, first, item.id);
+    const refId = lost ? `${first}:lost` : first;
     if (deps.store.hasEvent(missionId, 'fyi', refId)) continue;
     const facts = redraftOf(events, String(item.goalId));
     if (facts === undefined) continue;
-    const stopped = last.p.redraft_exhausted === true || redraftEnds(events, item.id) > REDRAFT_CAP;
+    // A lost re-queue was already decided; only its start went missing, so the stop it caused does not count.
+    const stopped =
+      !lost && (last.p.redraft_exhausted === true || redraftEnds(events, item.id) > REDRAFT_CAP);
     const strongNow =
       stopped && facts.code === 'weak_spec' && deps.draftStrongNow?.(String(item.goalId)) === true;
     if (stopped && !strongNow) continue;
-    if (deps.machine.settleParkedBacklog(missionId, item.id, 'adopted', 'mission:auto') === null)
-      continue;
+    const moved = deps.machine.settleParkedBacklog(missionId, item.id, 'adopted', 'mission:auto', {
+      clearGoal: true,
+    });
+    if (moved === null) continue;
     deps.audit.append({
       missionId,
       kind: 'fyi',
@@ -175,9 +212,11 @@ export function releaseRedraftParks(
       refId,
       payload: {
         code: 'redraft_requeued',
-        title: strongNow
-          ? 'the drafted checks are strong under the current rule; retrying with a fresh goal'
-          : `${redraftWhy(facts.code, facts.refused)}; retrying with a fresh goal`,
+        title: lost
+          ? 'the last re-queue never started a goal; retrying with a fresh goal'
+          : strongNow
+            ? 'the drafted checks are strong under the current rule; retrying with a fresh goal'
+            : `${redraftWhy(facts.code, facts.refused)}; retrying with a fresh goal`,
         backlog_item_id: item.id,
         goal_id: item.goalId,
       },

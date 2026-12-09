@@ -60,19 +60,28 @@ export function parkItem(store: MovesStore, missionId: string, itemId: string): 
   });
 }
 
-/** `parked` to `adopted` or `failed`, for an owner or `mission:auto` only; null when not parked. */
+/**
+ * `parked` to `adopted` or `failed`, for an owner or `mission:auto` only; null when not parked. The goal link is
+ * kept (a question's park resumes the SAME goal) unless `clearGoal`: an item whose goal already ended must drop
+ * the link, or the next goal's `linkBacklogGoal` is refused and the ended goal is reported ended again
+ * (`releaseRedraftParks`, pinned by `redraft-relink.test.ts`).
+ */
 export function settleParkedItem(
   store: MovesStore,
   missionId: string,
   itemId: string,
   to: Extract<BacklogItem['state'], 'adopted' | 'failed'>,
   actor: MissionActor,
+  opts: { clearGoal?: boolean } = {},
 ): BacklogItem | null {
   if (actor !== 'mission:auto' && !isOwnerActor({ id: actor })) {
     throw new Error('owner_required: only an owner or mission:auto can settle a parked item');
   }
   return store.atomic(() => {
     const item = store.listBacklog(missionId).find((i) => i.id === itemId);
-    return item?.state === 'parked' ? store.setBacklogState(itemId, to) : null;
+    if (item?.state !== 'parked') return null;
+    return opts.clearGoal === true
+      ? store.setBacklogState(itemId, to, undefined, null)
+      : store.setBacklogState(itemId, to);
   });
 }
