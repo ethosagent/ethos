@@ -13,6 +13,11 @@ export {
   SandboxInspectionError,
   WORK_DIR,
 } from './docker-sandbox';
+export {
+  dropReporterOutputMatchers,
+  INSTALL_LOCKFILES,
+  strictLockfileInstalls,
+} from './drafted-check-lint';
 export type {
   EvidenceBlobStore,
   EvidencePruneResult,

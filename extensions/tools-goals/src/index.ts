@@ -5,11 +5,14 @@ import {
   checkCreatorSpec,
   checkStrength,
   classifyTier,
+  dropReporterOutputMatchers,
   formatSpecIssues,
   grantInstallNetwork,
+  INSTALL_LOCKFILES,
   missionPrivateNetworkRefusal,
   type SpecIssue,
   sha256Hex,
+  strictLockfileInstalls,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
 import type {
@@ -656,8 +659,16 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
             }
           }
         }
+        // Judge a test run by its exit code, not its reporter's summary text; install as CI does, from the
+        // lockfile (drafted-check-lint.ts). A workspace that cannot be read skips the install rewrite.
+        const reporter = dropReporterOutputMatchers(drafted, goal.goalText ?? '');
+        const lockfiles = deps.existingFiles
+          ? await deps.existingFiles(goal, INSTALL_LOCKFILES).catch(() => null)
+          : null;
+        const strict = strictLockfileInstalls(reporter.spec, lockfiles ?? new Set());
+        lockNotes = [...lockNotes, ...reporter.notes, ...strict.notes];
         // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
-        const { spec, note: networkNote } = grantInstallNetwork(drafted);
+        const { spec, note: networkNote } = grantInstallNetwork(strict.spec);
         const extraNotes = [...lockNotes, ...(networkNote === null ? [] : [networkNote])];
         const saved = deps.verification.saveDraft({
           goalId,
@@ -677,7 +688,7 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           );
         } else if (!spec.checks.some((c) => checkStrength(c) === 'strong')) {
           warnings.push(
-            'Every check is weak (exit code only): add an output matcher or a JUnit report.',
+            "Every check is weak (exit code only): add a JUnit report, or an output matcher for what the goal itself says the program prints (never the test reporter's summary text).",
           );
         }
         return jsonResult({ rev: saved.rev, draftSha256: saved.draftSha256, tier, warnings });

@@ -52,11 +52,16 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'Before you finish, call `goal_propose_checks` with executable checks that ' +
   'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
   'a script cannot check. Find the real test files and commands with your ' +
-  'read-only tools; prefer checks that match output or a JUnit report over ' +
-  'bare exit codes. Checks run on a FRESH checkout with no installed dependencies, so a ' +
+  'read-only tools; prefer a JUnit report over bare exit codes. Judge a test run by its exit ' +
+  "code or its JUnit report, never by the test reporter's summary text such as `# fail 0` or " +
+  '`ℹ fail 0`: that text differs between reporters and runtime versions. Match output only for ' +
+  'what the goal itself says the program prints. Checks run on a FRESH checkout with no installed dependencies, so a ' +
   'check that installs packages (npm ci, npm install, pnpm install, pip install, cargo fetch) ' +
   'must declare `network: egress`; with `network: none` the install fails offline and the check ' +
-  'can never pass. lockFiles lists only existing test files or fixtures that a check runs and ' +
+  'can never pass. When the repository has a lockfile, install the way CI does, from the lockfile: ' +
+  '`npm ci` (package-lock.json), `pnpm install --frozen-lockfile` (pnpm-lock.yaml) or ' +
+  '`yarn install --frozen-lockfile` (yarn.lock); `npm install` accepts a lock file out of sync ' +
+  'with package.json that CI then rejects. lockFiles lists only existing test files or fixtures that a check runs and ' +
   'the goal must not change; never lock README or docs just to satisfy validation, and never ' +
   'lock a file the goal will create, such as a lockfile in a new project; a test check may ' +
   'lock nothing when its tests are written by this goal. A person approves the checks before any work starts, and ' +

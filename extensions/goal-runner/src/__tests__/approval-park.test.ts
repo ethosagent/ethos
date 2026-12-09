@@ -203,6 +203,21 @@ describe('GoalRunner approval park', () => {
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('never a step that waits for approval');
   });
 
+  // Live: a drafted `stdout contains "# fail 0"` rejected correct code that node 24 reported as
+  // `ℹ fail 0`; checks that ran `npm install` passed a lock file CI's `npm ci` rejected. The
+  // deterministic lints are goal-verifier drafted-check-lint.ts; this pins the drafter's rules.
+  it('tells the drafter to judge a test run by exit code, not reporter text, and to install from the lockfile', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      "Judge a test run by its exit code or its JUnit report, never by the test reporter's summary text",
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`# fail 0`');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('Match output only for what the goal itself says');
+    expect(GOAL_DRAFTING_PARAGRAPH).not.toContain('prefer checks that match output');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`npm ci` (package-lock.json)');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`pnpm install --frozen-lockfile` (pnpm-lock.yaml)');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`yarn install --frozen-lockfile` (yarn.lock)');
+  });
+
   it('tells the attempt the checks are approved and to start now, with one Plan heading', async () => {
     const p = port({ outcome: 'park' }, { approvedCheckDescriptions: () => ['unit tests pass'] });
     const goal = make();
