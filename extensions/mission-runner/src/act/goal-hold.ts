@@ -13,7 +13,7 @@ import type { MissionReservation, MissionStoreNoUpdate } from '@ethosagent/types
 export const GOAL_HOLD_TTL_MS = 7 * 86_400_000;
 
 /** The least a goal is started with: below it a goal cannot do useful work, so it waits for budget instead. */
-export const GOAL_HOLD_FLOOR_USD = 1;
+const GOAL_HOLD_FLOOR_USD = 1;
 
 /** The floor for a goal whose cap is `wantUsd`: a goal capped under the floor may start with its whole cap. */
 export const goalHoldFloor = (wantUsd: number): number => Math.min(GOAL_HOLD_FLOOR_USD, wantUsd);

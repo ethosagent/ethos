@@ -9,7 +9,7 @@ import type { MissionAudit } from '../tell/audit';
 import { landStallFix } from '../tell/blocked';
 import type { AskInput, AskResult } from '../tell/questions';
 import { type CiRepairDeps, ciFailureOf, repairCiRed } from './ci-repair';
-import { COMMIT_LANDED, landedRef } from './landed';
+import { COMMIT_LANDED, landableLevel, landedRef } from './landed';
 
 /** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
 const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
@@ -165,9 +165,9 @@ export class MissionLander {
       if (goalId === null) return false;
       // `human` is a person's accept of a checked commit (`finishReview` stamps the sha only then); whether
       // THIS commit may merge is decided by the `git_merge` gate (`defaultVerificationOf`), not here.
-      const landable =
-        goal?.verificationLevel === 'verified' || goal?.verificationLevel === 'human';
-      if (!landable || !goal?.verifiedSha) {
+      // `landableLevel` (act/landed.ts) is the one definition of which levels land; the bridge's `landing` wait
+      // (`startWaitOf`, act/start-wait.ts) reads the same one, so a wait never outlasts what the lander would merge.
+      if (!landableLevel(goal?.verificationLevel) || !goal?.verifiedSha) {
         const code = goal?.status === 'needs_review' ? 'needs_person_accept' : 'no_checked_commit';
         this.#block(mission.id, item, goalId, code, out, goal?.verificationLevel);
         return false;

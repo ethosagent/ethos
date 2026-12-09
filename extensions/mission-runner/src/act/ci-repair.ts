@@ -14,7 +14,7 @@ import { oneLine } from '../think/model-text';
 /** Fix rounds a red item's lineage gets (the item itself, then its fix items); past them `ci_repair_exhausted`. */
 export const CI_FIX_ROUNDS = 2;
 /** The most characters of the CI output a fix item's brief carries: the head and the tail of the note. */
-export const CI_TAIL_MAX = 6_000;
+const CI_TAIL_MAX = 6_000;
 const CI_HEAD_KEEP = 2_000;
 const REASON_MAX = 200;
 const COMMAND_MAX = 200;
@@ -25,7 +25,7 @@ export const ciFixItemId = (goalId: string, sha: string): string =>
   `cifix-${sha256(`${goalId}\n${sha}`).slice(0, 12)}`;
 
 /** The `fyi` refId that records a lineage past its fix rounds, once per red goal and commit. */
-export const ciRepairExhaustedRef = (goalId: string, sha: string): string =>
+const ciRepairExhaustedRef = (goalId: string, sha: string): string =>
   `ci-repair-exhausted:${goalId}:${sha}`;
 
 /** What the CI said about a red commit: the command it ran (when the note names it), a bounded tail and one line. */
@@ -127,7 +127,7 @@ export function reissuedFixes(events: readonly MissionEvent[]): Set<string> {
 }
 
 /** The `ci_fix` backlog_item payloads of the mission, by fix item id. */
-function ciFixes(events: readonly MissionEvent[]): Map<string, Record<string, unknown>> {
+export function ciFixes(events: readonly MissionEvent[]): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>();
   for (const e of events) {
     if (e.kind !== 'backlog_item' || e.refId === null) continue;

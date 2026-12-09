@@ -3,7 +3,7 @@ import { payloadOf } from '../event-payload';
 import { repairItemIds } from './adopt-conditions';
 import type { ActBridgeDeps, ActBridgeResult } from './bridge';
 import { SEED_RETRY_MS } from './goal-ended';
-import { ciFixInFlight, landableCommit, landedGoals } from './landed';
+import { ciFixInFlight, landableCommit, landableLevel, landedGoals } from './landed';
 
 /** What an earlier item's goal is waiting for, which decides the words and the fix the owner is shown. */
 export type EarlierWhy = 'review' | 'approval' | 'recording' | 'landing' | 'ci_fixing';
@@ -69,8 +69,7 @@ export async function startWaitOf(
         ? 'review'
         : work.status === 'awaiting_approval'
           ? 'approval'
-          : (work.verificationLevel === 'verified' || work.verificationLevel === 'human') &&
-              !work.verifiedSha
+          : landableLevel(work.verificationLevel) && !work.verifiedSha
             ? 'recording'
             : lands &&
                 landableCommit(work.verificationLevel, work.verifiedSha) &&

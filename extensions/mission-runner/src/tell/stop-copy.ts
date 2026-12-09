@@ -16,7 +16,7 @@ const clip = (s: string, max: number): string => {
  * Why the mission turned an item down, in plain words: the adoption refusals (`AdoptRefusal`) are named by what
  * they mean, never by their code; any other reason (a person's) is quoted as written.
  */
-export function plainRefusal(reason: string): string {
+function plainRefusal(reason: string): string {
   if (reason.startsWith('out_of_grant: ')) {
     const target = reason.slice('out_of_grant: '.length).replace(/: [a-z_]+$/, '');
     return `it would reach ${target}, which the mission is not allowed to touch`;
