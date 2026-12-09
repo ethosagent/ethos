@@ -240,6 +240,8 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     // `missions.maxUsdPerDay` (`compose-missions-many.test.ts`, "the budget market is wired ...").
     market: { progress: createMarketProgress(d.view, () => (d.now?.() ?? new Date()).getTime()) },
   });
+  // One goal-ended handler: the goal runner's notifier and the bridge's reconciler (`healEndedGoals`) share it.
+  const onGoalEnded = createOnGoalEnded({ store: d.view, machine: d.machine, budget });
   // The owner's redo of an undone push or merge (`MissionActionLedger.redo`, owner-only): only while
   // the goal's verifiedSha is still the recorded sha, read from the goal store here.
   const verifiedShaOf = (goalId: string) => d.goalWorkOf?.(goalId)?.verifiedSha ?? null;
@@ -293,6 +295,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
         ...(d.goalWorkOf
           ? {
               goalWorkOf: d.goalWorkOf,
+              onGoalEnded,
               // Same rule as `providerOf` below: no provider, or `local`, is the host: no box, nothing to wait for.
               hasBox: async (charter: MissionCharter) => {
                 const provider = charter.workspace?.provider ?? (await d.defaultSandboxProvider());
@@ -308,7 +311,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
     budget,
     constitution: d.constitution,
     bridge,
-    onGoalEnded: createOnGoalEnded({ store: d.view, machine: d.machine, budget }),
+    onGoalEnded,
     bindDiagnoseModel: (port) => {
       diagnoseModel = { port, budget, tickLock: tickLockState };
     },

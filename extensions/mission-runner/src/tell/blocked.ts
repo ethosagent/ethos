@@ -490,7 +490,13 @@ export class BlockedTracker {
       ['v0_unlocked', first !== undefined && !VERSION_LIVE.has(first.state)],
       ['plan_pending', planning !== undefined],
       ['no_item_source', planning === undefined && store.listBacklog(mission.id).length === 0],
-      ['no_progress', this.#stalled(mission.id)],
+      // Finding 11: a goal at work writes no mission event for a long time; that is progress, not a stall.
+      // An item stays `in_goal` only while its goal runs: `healEndedGoals` settles one whose goal ended.
+      [
+        'no_progress',
+        this.#stalled(mission.id) &&
+          !store.listBacklog(mission.id).some((i) => i.state === 'in_goal' && i.goalId !== null),
+      ],
     ];
     if (facts.achieve !== undefined) {
       const b = facts.achieve.blocked;

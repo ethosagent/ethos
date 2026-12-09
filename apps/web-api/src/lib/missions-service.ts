@@ -34,6 +34,8 @@ export function buildMissionsService(
         dataDir: opts.dataDir,
         personalities: opts.personalities,
         config,
+        // The git_push / git_merge undo and redo ports, as the CLI composes them (audit finding 8).
+        hostGit: { stateDir: opts.dataDir },
       });
       return standalone;
     });

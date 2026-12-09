@@ -28,7 +28,13 @@ import type { MissionBudget } from './budget';
 import { reissuedFixes } from './ci-repair';
 import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
-import { releaseEndedLinks, seedRequeues } from './goal-ended';
+import {
+  type createOnGoalEnded,
+  type EndedGoalRow,
+  healEndedGoals,
+  releaseEndedLinks,
+  seedRequeues,
+} from './goal-ended';
 import {
   findGoalHold,
   GOAL_HOLD_TTL_MS,
@@ -239,14 +245,14 @@ export interface ActBridgeDeps {
    * vfix items are exempt. A goal that ended at `verified_host` or `unverified` never gets a commit and never
    * waits. Absent: the rule is off.
    */
-  goalWorkOf?: (goalId: string) =>
-    | {
-        status?: string | undefined;
-        verificationLevel?: string | null | undefined;
-        verifiedSha?: string | null | undefined;
-      }
-    | null
-    | undefined;
+  goalWorkOf?: (
+    goalId: string,
+  ) => (EndedGoalRow & { verifiedSha?: string | null }) | null | undefined;
+  /**
+   * The goal-ended handling (`createOnGoalEnded`). With `goalWorkOf`, an `in_goal` item whose goal the store
+   * holds terminal goes through it each run (`healEndedGoals`, audit finding 12). Absent: no reconcile.
+   */
+  onGoalEnded?: ReturnType<typeof createOnGoalEnded>;
   /** True when the mission's goals run in a box (not the host provider); with no box nothing seeds from earlier work. */
   hasBox?: (charter: MissionCharter) => Promise<boolean>;
   /** How long a claim with no goal waits before another run may retry it. Default 5 minutes. */
@@ -294,8 +300,16 @@ const missionKey = (mission: Mission): MissionActor => `mission:${mission.id}` a
 
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** The id of the backlog item a brief option becomes: deterministic, so a second host derives the same row. */
-export const briefItemId = (explorationId: string, option: string): string =>
+/**
+ * The id of the backlog item a brief option becomes: deterministic, so a second host derives the same row.
+ * The mission is in the hash (audit finding 9): backlog ids are one key space, and two missions can share an
+ * exploration, so without it the second mission's insert hit the first's row. Pinned by `bridge.test.ts`.
+ */
+export const briefItemId = (missionId: string, explorationId: string, option: string): string =>
+  `brief-${explorationId}-${sha256(`${missionId}\n${normalize(option)}`).slice(0, 12)}`;
+
+/** The id rows written before the mission was hashed in carry; `#ensureItem` still finds them. */
+export const legacyBriefItemId = (explorationId: string, option: string): string =>
   `brief-${explorationId}-${sha256(normalize(option)).slice(0, 12)}`;
 
 /**
@@ -346,6 +360,19 @@ export class ActBridge {
     await this.#adopt(mission, charter, yolo, out);
     // The planner's items of the current version (`plan-adopt.ts`), before any goal starts.
     out.adopted.push(...(await adoptPlanItems(this.#deps, mission, charter, yolo)));
+    // An item whose goal already ended in the goal store but was never reported settles first (finding 12).
+    const { goalWorkOf, onGoalEnded } = this.#deps;
+    if (goalWorkOf !== undefined && onGoalEnded !== undefined) {
+      healEndedGoals(
+        {
+          store: this.#deps.store,
+          goalWorkOf,
+          onGoalEnded,
+          ...(this.#deps.now ? { now: this.#deps.now } : {}),
+        },
+        mission.id,
+      );
+    }
     // A failed item is diagnosed before anything retries it (plan D1); under YOLO the diagnosis decides (two more
     // runs, a park as an Ethos bug, or a block), in standard mode it is an owner question (`retryFailedItems`).
     await retryFailedItems(this.#deps, mission, yolo, charter);
@@ -430,7 +457,8 @@ export class ActBridge {
         continue;
       }
       if (option === undefined) continue;
-      const item = this.#ensureItem(mission, brief, draft, suggestion);
+      const legacyId = legacyBriefItemId(brief.explorationId, option);
+      const item = this.#ensureItem(mission, brief, draft, suggestion, legacyId);
       if (!backlog.some((i) => i.id === item.id)) backlog.push(item);
       const decided = await briefs.decide(
         { target: brief.explorationId, gate: 'gate2_adopt', verdict: 'adopt', option },
@@ -451,7 +479,7 @@ export class ActBridge {
   ): BacklogItem {
     const effects = optionEffectsOf(option);
     return {
-      id: briefItemId(brief.explorationId, option),
+      id: briefItemId(mission.id, brief.explorationId, option),
       missionId: mission.id,
       versionId: null,
       milestoneId: null,
@@ -498,9 +526,12 @@ export class ActBridge {
     brief: IntakeBrief,
     draft: BacklogItem,
     suggestion: MissionEvent | undefined,
+    legacyId: string,
   ): BacklogItem {
     const { store, audit } = this.#deps;
-    const find = () => store.listBacklog(mission.id).find((i) => i.id === draft.id);
+    // A row written under the old id (`legacyBriefItemId`) is this option's item too: never a second one.
+    const find = () =>
+      store.listBacklog(mission.id).find((i) => i.id === draft.id || i.id === legacyId);
     let item = find();
     if (item === undefined) {
       try {

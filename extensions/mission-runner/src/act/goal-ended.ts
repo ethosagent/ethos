@@ -157,6 +157,61 @@ export function releaseEndedLinks(
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
 export type MissionGoalEndStatus = 'completed' | 'exhausted' | 'failed' | 'cancelled';
 
+const TERMINAL: ReadonlySet<string> = new Set(['completed', 'exhausted', 'failed', 'cancelled']);
+
+/** How long after a goal's end its own notifier has to settle the item before the reconciler does. */
+export const HEAL_GRACE_MS = 60_000;
+
+/** What `healEndedGoals` reads of a goal: the goal store's row (`GoalStore.get`). */
+export interface EndedGoalRow {
+  status?: string | undefined;
+  verificationLevel?: string | null | undefined;
+  origin?: string | undefined;
+  costUsd?: number | null | undefined;
+  errorText?: string | null | undefined;
+  completedAt?: number | null | undefined;
+}
+
+/**
+ * The general reconciler (audit finding 12): an item still `in_goal` whose goal the goal store already holds
+ * terminal (its end notification was lost: a crash between the status write and the callback, a host with no
+ * callback wired) goes through the normal goal-ended handling (`onGoalEnded`, `createOnGoalEnded`), exactly as
+ * if the runner had reported it: done, failed, parked, or a seed requeue. `interrupted` is not terminal (a
+ * restart resumes it). A goal that ended under `HEAL_GRACE_MS` ago is left to its own notifier. Both paths
+ * are idempotent: the state machine moves only an `in_goal` item and settles only a `held` hold. Returns the
+ * item ids handed over. Pinned by `live-goal-reconcile.test.ts`.
+ */
+export function healEndedGoals(
+  deps: {
+    store: Pick<MissionStoreNoUpdate, 'listBacklog'>;
+    goalWorkOf: (goalId: string) => EndedGoalRow | null | undefined;
+    onGoalEnded: ReturnType<typeof createOnGoalEnded>;
+    now?: () => number;
+  },
+  missionId: string,
+): string[] {
+  const out: string[] = [];
+  const nowMs = (deps.now ?? Date.now)();
+  for (const item of deps.store.listBacklog(missionId, 'in_goal')) {
+    if (item.goalId === null) continue;
+    const goal = deps.goalWorkOf(item.goalId);
+    if (goal == null || goal.status === undefined || !TERMINAL.has(goal.status)) continue;
+    if (typeof goal.completedAt === 'number' && nowMs - goal.completedAt < HEAL_GRACE_MS) continue;
+    deps.onGoalEnded(
+      {
+        id: item.goalId,
+        origin: (goal.origin ?? `mission:${missionId}`) as Goal['origin'],
+        costUsd: goal.costUsd ?? null,
+        errorText: goal.errorText ?? null,
+      },
+      goal.status as MissionGoalEndStatus,
+      (goal.verificationLevel ?? null) as VerificationLevel | null,
+    );
+    out.push(item.id);
+  }
+  return out;
+}
+
 export interface GoalEndedDeps {
   store: Pick<MissionStoreNoUpdate, 'findBacklogByGoalId' | 'listReservations' | 'listEvents'>;
   machine: Pick<MissionStateMachine, 'settleBacklogForGoal' | 'requeueAfterSeed'>;

@@ -1,7 +1,7 @@
 // Plan missions Task 2.5a: the L1 path of the act bridge (plan D4, D6).
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { briefItemId } from '../act/bridge';
+import { briefItemId, legacyBriefItemId } from '../act/bridge';
 import { BUILTIN_CODING_AGENT } from '../act/posture';
 import { brief, briefPort, CAPS, CHARTER, goalPort, hostSetup, tmpFile } from './bridge-fixtures';
 
@@ -358,8 +358,37 @@ describe('dedupe on backlogItemId', () => {
     expect(g.calls).toHaveLength(1);
     expect(a.store.listBacklog('m1')).toHaveLength(1);
     expect(a.store.listBacklog('m1')[0]?.id).toBe(
-      briefItemId('EXP-1', 'Add a streak counter to the dashboard'),
+      briefItemId('m1', 'EXP-1', 'Add a streak counter to the dashboard'),
     );
+  });
+
+  it('the item id hashes in the mission, so two missions sharing an exploration never collide (finding 9)', () => {
+    const option = 'Add a streak counter to the dashboard';
+    expect(briefItemId('m1', 'EXP-1', option)).toMatch(/^brief-EXP-1-[0-9a-f]{12}$/);
+    expect(briefItemId('m1', 'EXP-1', option)).not.toBe(briefItemId('m2', 'EXP-1', option));
+    expect(briefItemId('m1', 'EXP-1', `  ${option.toUpperCase()} `)).toBe(
+      briefItemId('m1', 'EXP-1', option),
+    );
+  });
+
+  it('a row written under the old id (no mission in the hash) is still found: no second item', async () => {
+    const option = 'Add a streak counter to the dashboard';
+    const b = briefPort([brief()]);
+    const h = host({ briefs: b.port, goals: goalPort().port });
+    h.store.insertBacklogItem({
+      id: legacyBriefItemId('EXP-1', option),
+      missionId: 'm1',
+      sourceKind: 'brief',
+      sourceRef: brief().id,
+      title: option,
+      bodyMd: option,
+      kind: 'code',
+      rank: 1,
+    });
+    await run(h);
+    expect(h.store.listBacklog('m1').map((i) => i.id)).toEqual([
+      legacyBriefItemId('EXP-1', option),
+    ]);
   });
 
   it('a claim whose process died before linking is retried after the reclaim window', async () => {

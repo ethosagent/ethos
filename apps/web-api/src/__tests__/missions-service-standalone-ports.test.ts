@@ -8,7 +8,13 @@ import { join } from 'node:path';
 import { FsStorage, InMemorySecretsResolver } from '@ethosagent/storage-fs';
 import type { PersonalityConfig } from '@ethosagent/types';
 import { createStandaloneMissions, DisposerStack } from '@ethosagent/wiring';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// A pass-through spy: every case below still composes the real standalone runtime.
+vi.mock('@ethosagent/wiring', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@ethosagent/wiring')>();
+  return { ...real, createStandaloneMissions: vi.fn(real.createStandaloneMissions) };
+});
 import { buildMissionsService } from '../lib/missions-service';
 import { makeStubPersonalityRegistry } from './test-helpers';
 
@@ -73,5 +79,17 @@ describe('buildMissionsService without a loop host', () => {
 
   it('with no readable config it fails closed (posture_unknown)', async () => {
     await expect(activateFromWeb(null)).rejects.toThrow(/posture_(unchecked|unknown)/);
+  });
+
+  // Audit finding 8: the web fallback runtime had no host git, so a redo of an undone git_push or git_merge
+  // from the web answered not_redoable ("Only a git push or a git merge can be redone"). It now gets
+  // `hostGit` on the state dir, as the CLI does; mission-surface-git-ports.test.ts (wiring) pins that a
+  // runtime composed with `hostGit` has the undo and redo ports.
+  it('composes the standalone runtime with host git on the state dir', async () => {
+    const out = await activateFromWeb(CONFIG);
+    expect(out.mission.state).toBe('active');
+    expect(vi.mocked(createStandaloneMissions)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dataDir, hostGit: { stateDir: dataDir } }),
+    );
   });
 });
