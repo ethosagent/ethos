@@ -74,7 +74,7 @@ import {
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { tickLockState } from './mission-tick-lock';
-import type { StrandWindow } from './mission-workspace-folder';
+import { type StrandWindow, strandWindowOf } from './mission-workspace-folder';
 import { createMissionAcpWrap } from './register-acp-job-runners';
 
 /** Goal statuses whose work never landed and never will: a failed goal's leftovers are what finding 13 moves out. */
@@ -494,6 +494,8 @@ export interface ActRuntimeDeps {
       | (Pick<Goal, 'origin'> &
           Partial<Pick<Goal, 'verifiedSha' | 'status' | 'startedAt' | 'completedAt'>>)
       | null;
+    /** A goal's event stream; `strandWindowOf` bounds an abandoned goal's run by it. Absent: start and end stamps only. */
+    getEvents?(goalId: string): ReadonlyArray<{ createdAt: number }>;
   };
   codingAgents: CodingAgentRegistry | undefined;
   posture: MissionPosturePorts | undefined;
@@ -697,7 +699,14 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
         const g = d.goalStore.get(goalId);
         if (g?.origin !== `mission:${missionId}` || !ABANDONED.has(g.status ?? '')) continue;
         if (typeof g.startedAt !== 'number') continue;
-        windows.push({ goalId, fromMs: g.startedAt, toMs: g.completedAt ?? g.startedAt });
+        // Read only for an abandoned goal, at seed time (not per tick): the stream bounds a goal with no end stamp.
+        windows.push(
+          strandWindowOf(
+            goalId,
+            { startedAt: g.startedAt, completedAt: g.completedAt },
+            d.goalStore.getEvents?.(goalId) ?? [],
+          ),
+        );
       }
       return { yolo, windows };
     },

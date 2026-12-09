@@ -295,6 +295,25 @@ export interface StrandWindow {
   toMs: number;
 }
 
+/**
+ * The window an abandoned goal ran in: from the earlier of its start and first event to the latest of its end stamp
+ * and last event. A goal that ended before `completed_at` was stamped (an `exhausted` row written earlier) has no
+ * end stamp, so its events say how long it ran. Pinned by `mission-seed-strand.test.ts`.
+ */
+export function strandWindowOf(
+  goalId: string,
+  goal: { startedAt: number; completedAt?: number | null | undefined },
+  events: ReadonlyArray<{ createdAt: number }>,
+): StrandWindow {
+  let fromMs = goal.startedAt;
+  let toMs = Math.max(goal.startedAt, goal.completedAt ?? 0);
+  for (const e of events) {
+    fromMs = Math.min(fromMs, e.createdAt);
+    toMs = Math.max(toMs, e.createdAt);
+  }
+  return { goalId, fromMs, toMs };
+}
+
 /** Slack after a goal's end: a write it started can land on disk a little after its row says it ended. */
 const STRAND_SLACK_MS = 60_000;
 

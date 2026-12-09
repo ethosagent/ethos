@@ -11,6 +11,12 @@ export function statusAssignments(
 ): { sets: string[]; values: unknown[] } {
   const sets: string[] = ['status = ?'];
   const values: unknown[] = [status];
+  // A goal that ends without its work still ended: stamp it unless the caller did, so a reader of
+  // `completed_at` (the mission's leftover-file window) never sees NULL on `failed` or `exhausted`.
+  // Pinned by __tests__/goal-store.test.ts ("completed_at on a goal that ends without its work").
+  if ((status === 'failed' || status === 'exhausted') && extra?.completedAt === undefined) {
+    extra = { ...extra, completedAt: Date.now() };
+  }
   const columns = [
     ['outputMd', 'output_md'],
     ['outputPartial', 'output_partial'],

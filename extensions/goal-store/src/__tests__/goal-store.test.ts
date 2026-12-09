@@ -32,6 +32,44 @@ describe('SQLiteGoalStore — maxToolCallsPerTurn', () => {
   });
 });
 
+describe('SQLiteGoalStore — completed_at on a goal that ends without its work', () => {
+  const make = (store: SQLiteGoalStore) =>
+    store.create({ userId: 'u', personalityId: 'p', origin: 'cli', title: 't', goalText: 'x' });
+
+  it.each(['exhausted', 'failed'] as const)('stamps completedAt on updateStatus(%s)', (status) => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = make(store);
+    const before = Date.now();
+    store.updateStatus(goal.id, status);
+    const got = store.get(goal.id);
+    expect(got?.completedAt).toBeGreaterThanOrEqual(before);
+    store.close();
+  });
+
+  it('stamps completedAt through updateRunStatus and keeps an explicit one', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const a = make(store);
+    const b = make(store);
+    expect(store.updateRunStatus(a.id, 'run-1', 'failed')).toBe(true);
+    expect(store.get(a.id)?.completedAt).not.toBeNull();
+    expect(store.updateRunStatus(b.id, 'run-1', 'exhausted', { completedAt: 42 })).toBe(true);
+    expect(store.get(b.id)?.completedAt).toBe(42);
+    store.close();
+  });
+
+  it('leaves completedAt null for a non-terminal status and clears it when a failed goal resumes', () => {
+    const store = new SQLiteGoalStore(':memory:');
+    const goal = make(store);
+    store.updateStatus(goal.id, 'running');
+    expect(store.get(goal.id)?.completedAt).toBeNull();
+    store.updateStatus(goal.id, 'failed');
+    expect(store.get(goal.id)?.completedAt).not.toBeNull();
+    expect(store.resumeGoal(goal.id, 'run-2')).toBe(true);
+    expect(store.get(goal.id)?.completedAt).toBeNull();
+    store.close();
+  });
+});
+
 describe('SQLiteGoalStore — planMd', () => {
   it('defaults planMd to null on a freshly created goal', () => {
     const store = new SQLiteGoalStore(':memory:');

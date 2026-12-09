@@ -490,7 +490,7 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       .prepare(
         `UPDATE goals
          SET status = 'running', ${bumpResume ? 'resume_count = resume_count + 1,' : ''}
-             lease_owner = ?, heartbeat_at = ?
+             completed_at = NULL, lease_owner = ?, heartbeat_at = ?
          WHERE id = ? AND status IN (${marks})`,
       )
       .run(owner, Date.now(), goalId, ...from);

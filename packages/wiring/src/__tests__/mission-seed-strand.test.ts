@@ -13,6 +13,7 @@ import {
   createMissionWorkspaceMounts,
   type StrandWindow,
   strandLeftoverFiles,
+  strandWindowOf,
 } from '../mission-workspace-folder';
 import { type GitRig, gitRig } from './mission-git-rig';
 
@@ -114,6 +115,50 @@ describe("a failed goal's leftovers in the mission's own folder (finding 13)", (
     });
     expect(await mounts.strandLeftovers('m1', [{ status: '??', path: 'x.ts' }])).toBeNull();
     expect(noted).toEqual([]);
+  });
+
+  it('an exhausted goal with no completedAt is windowed to its last event, so a file written an hour in is moved', async () => {
+    rig = folderWithLeftovers();
+    const startedAt = NOW - 2 * 3_600_000;
+    // Live goal g_012641b516124814: started_at set, completed_at NULL, events running an hour on.
+    const window = strandWindowOf('g-exhausted', { startedAt, completedAt: null }, [
+      { createdAt: startedAt + 1000 },
+      { createdAt: startedAt + 3_600_000 },
+    ]);
+    expect(window).toEqual({
+      goalId: 'g-exhausted',
+      fromMs: startedAt,
+      toMs: startedAt + 3_600_000,
+    });
+    const written = (startedAt + 3_000_000) / 1000;
+    for (const f of ['README.md', join('src', 'auth', 'session.ts')]) {
+      utimesSync(join(rig.boxRepo, f), written, written);
+    }
+    // The old one-instant window (startedAt..startedAt) misses it: slack is only a minute.
+    const before = await seedWith(
+      rig,
+      [{ goalId: 'g-exhausted', fromMs: startedAt, toMs: startedAt }],
+      join(rig.root, 'state', 'stranded-old'),
+    );
+    expect((before as { error: string }).error).toMatch(/seed_folder_diverged/);
+    expect(await seedWith(rig, [window], join(rig.root, 'state', 'stranded'))).toEqual({
+      ok: true,
+    });
+    expect(existsSync(join(rig.boxRepo, 'src', 'auth', 'session.ts'))).toBe(false);
+  });
+
+  it('strandWindowOf takes the widest of started, completed and event times', () => {
+    expect(
+      strandWindowOf('g', { startedAt: 500, completedAt: 900 }, [
+        { createdAt: 400 },
+        { createdAt: 700 },
+      ]),
+    ).toEqual({ goalId: 'g', fromMs: 400, toMs: 900 });
+    expect(strandWindowOf('g', { startedAt: 500, completedAt: null }, [])).toEqual({
+      goalId: 'g',
+      fromMs: 500,
+      toMs: 500,
+    });
   });
 
   it('never acts on a path that leaves the folder or names the marker', () => {

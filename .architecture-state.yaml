@@ -351,7 +351,7 @@ register_anchors:
   G-MSN-BLOCKED:
     - { path: extensions/mission-runner/src/tell/blocked.ts, line: 306, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
-    - { path: packages/wiring/src/mission-workspace-folder.ts, line: 412, contains: "export function vetWorkspaceFolder" }
+    - { path: packages/wiring/src/mission-workspace-folder.ts, line: 431, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
   G-MSN-WSNET:
     - { path: extensions/mission-runner/src/charter.ts, line: 658, contains: "export function changedOwnerOnlyFields" }
