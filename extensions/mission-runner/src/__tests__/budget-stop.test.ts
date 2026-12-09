@@ -12,6 +12,7 @@ import {
   budgetStopReason,
   parseBudgetStop,
 } from '../act/budget-stop';
+import type { DiagnoseDeps } from '../act/diagnose-item';
 import type { EndedGoalRow } from '../act/goal-ended';
 import { retryCounts } from '../retry-item';
 import { BlockedTracker } from '../tell/blocked';
@@ -32,7 +33,15 @@ const STOP_TEXT = 'Budget limit reached: LLM $5.99 + compute $0.00 = $5.99 > max
  * One adopted item. `globalDayUsd` is the machine's day; `used` is what other goals already spent of it today, so
  * the first goal is sized to what is left (60 - 54.04 = 5.96, the live number). `want` is the item's estimate.
  */
-function rig(opts: { globalDayUsd?: number; used?: number; want?: number; dayUsd?: number } = {}) {
+function rig(
+  opts: {
+    globalDayUsd?: number;
+    used?: number;
+    want?: number;
+    dayUsd?: number;
+    diagnose?: DiagnoseDeps;
+  } = {},
+) {
   const state = { globalDayUsd: opts.globalDayUsd ?? 60, want: opts.want ?? 8 };
   let goal: EndedGoalRow & { maxCostUsd?: number | null } = { status: 'running' };
   const goals = goalPort();
@@ -43,6 +52,7 @@ function rig(opts: { globalDayUsd?: number; used?: number; want?: number; dayUsd
       caps: async () => ({ dayUsd: opts.dayUsd ?? 1000, globalDayUsd: state.globalDayUsd }),
       estimateUsd: () => state.want,
       goalWorkOf: () => goal,
+      ...(opts.diagnose === undefined ? {} : { diagnose: opts.diagnose }),
     },
   });
   hosts.push(h);
@@ -192,6 +202,50 @@ describe('the live sequence: a goal stopped at the machine day left', () => {
     expect(out.budgetStopped?.bound).toBe('global_day');
     expect(r.goals.calls).toHaveLength(1);
     expect(r.h.store.listBacklog('m1')[0]?.state).toBe('in_goal');
+  });
+});
+
+describe('the next goal carries what the stopped goal found (a failed attempt is diagnosed, the next carries the fix)', () => {
+  const GAP = 'e2e-429: expect(limitedResponse.status()).toBe(429) at e2e/auth.spec.ts:68';
+  const diagnoseWith = (attempts: DiagnoseDeps['reads']['attempts']): DiagnoseDeps => ({
+    reads: {
+      goal: () => ({ status: 'interrupted', errorText: STOP_TEXT }),
+      events: () => [],
+      ...(attempts === undefined ? {} : { attempts }),
+    },
+    ask: async () => undefined,
+  });
+
+  async function stopAndRestart(diagnose: DiagnoseDeps) {
+    const r = rig({ diagnose });
+    await spendEarlier(r.h, 54.04);
+    await run(r.h);
+    r.setGoal(stopped());
+    await run(r.h);
+    r.state.globalDayUsd = 120;
+    r.goals.ended.add('goal-1');
+    await run(r.h);
+    expect(r.goals.calls).toHaveLength(2);
+    return r.goals.calls[1]?.bodyMd ?? '';
+  }
+
+  it('lists the stopped goal verdict gaps under "## Previous attempt" and says the goal was cut at its cap', async () => {
+    const body = await stopAndRestart(
+      diagnoseWith(() => [
+        { verdict: { perCriterion: [{ id: 'e2e-429', pass: false, gap: GAP.slice(9) }] } },
+        { verdict: null },
+      ]),
+    );
+    expect(body).toContain('## Previous attempt');
+    expect(body).toContain('cost cap during attempt 2');
+    expect(body).toContain(`- ${GAP}`);
+  });
+
+  it('without a verdict says only that the goal was stopped at its cost cap during attempt N', async () => {
+    const body = await stopAndRestart(diagnoseWith(() => [{ verdict: null }]));
+    expect(body).toContain('## Previous attempt');
+    expect(body).toContain('stopped at its cost cap during attempt 1 before it reached a verdict');
+    expect(body).not.toContain('- ');
   });
 });
 

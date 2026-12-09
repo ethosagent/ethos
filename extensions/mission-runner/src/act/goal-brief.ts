@@ -2,7 +2,7 @@ import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
-import { diagnosesOf } from './diagnose';
+import { diagnosesOf, GAP_MAX, GAPS_KEPT } from './diagnose';
 import { redraftPreviousOf } from './redraft';
 
 /** Longest summary line kept per earlier item, and the longest outcome kept for the mission. */
@@ -72,6 +72,42 @@ export function redraftNoteOf(
 }
 
 /**
+ * The note for an item sent back to `adopted` after its goal was cut at its cost cap (`settleBudgetStops` writes
+ * that `goal_ended` with `budget_stop: true`, the last verdict's `gaps` and the `attempt` count). Only when no
+ * diagnosis of the item is newer than that end. Gaps are listed as `previousAttemptOf` lists a diagnosis's; without
+ * any, it says only that the goal was stopped at its cap before a verdict. Pinned by `budget-stop.test.ts`.
+ */
+function budgetStopNoteOf(
+  item: Pick<BacklogItem, 'id'>,
+  events: readonly MissionEvent[],
+): string | undefined {
+  let at = -1;
+  events.forEach((e, i) => {
+    if (e.kind !== 'goal') return;
+    const p = payloadOf(e);
+    if (p.code === 'goal_ended' && p.item_id === item.id && p.budget_stop === true) at = i;
+  });
+  if (at < 0) return undefined;
+  const newer = events
+    .slice(at + 1)
+    .some((e) => e.kind === 'item_diagnosed' && payloadOf(e).item_id === item.id);
+  if (newer) return undefined;
+  const p = payloadOf(events[at] as MissionEvent);
+  const during = typeof p.attempt === 'number' ? ` during attempt ${p.attempt}` : '';
+  const gaps = (Array.isArray(p.gaps) ? p.gaps : [])
+    .filter((g): g is string => typeof g === 'string')
+    .map((g) => oneLine(g, GAP_MAX))
+    .slice(0, GAPS_KEPT);
+  if (gaps.length === 0) {
+    return `The previous goal was stopped at its cost cap${during} before it reached a verdict. Work efficiently: keep the change small and verify early.`;
+  }
+  return [
+    `The previous goal was cut at its cost cap${during}. Work efficiently: keep the change small and verify early. Its last verdict found failing checks (check id: what the verifier found):`,
+    ...gaps.map((g) => `- ${g}`),
+  ].join('\n');
+}
+
+/**
  * The "## Previous attempt" line for `item` (plan D1): from its NEWEST `item_diagnosed` when that one sent the
  * item back to work (`retry`): "Previous attempt failed because <summary>. Do: <fix>. Evidence: <excerpt>", then the
  * verdict's failing checks it stored (`gaps`, `<check id>: <gap>`), one per line, as the verifier wrote them.
@@ -80,6 +116,8 @@ export function previousAttemptOf(
   item: Pick<BacklogItem, 'id'>,
   events: readonly MissionEvent[],
 ): string | undefined {
+  const stopped = budgetStopNoteOf(item, events);
+  if (stopped !== undefined) return stopped;
   const d = diagnosesOf(events, item.id).at(-1);
   if (d === undefined || d.action !== 'retry') return undefined;
   const fix = d.fix === undefined ? '' : ` Do: ${oneLine(d.fix, OUTCOME_MAX)}.`;

@@ -26,10 +26,15 @@ import { payloadOf } from '../event-payload';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { budgetStopCopy } from '../tell/budget-copy';
+import { oneLine } from '../think/model-text';
 import type { ActBridgeDeps, ActBridgeResult } from './bridge';
 import type { MissionBudget } from './budget';
+import { type DiagnoseDeps, verdictGaps } from './diagnose-item';
 import { COST_CAP_TEXT_PREFIX, type EndedGoalRow } from './goal-ended';
 import { findGoalHold, goalWantUsd } from './goal-hold';
+
+/** The longest verdict gap a budget-stop `goal_ended` keeps. */
+const STOP_GAP_MAX = 400;
 
 /** The start of the goal runner's budget-stop `errorText`. */
 export const BUDGET_LIMIT_TEXT_PREFIX = 'Budget limit reached';
@@ -115,6 +120,11 @@ export interface BudgetStopDeps {
   goalWorkOf: (goalId: string) => EndedGoalRow | null | undefined;
   /** The cap a fresh goal for `item` would be sized from (`ActBridge`: the estimate, a verify item's lower one). */
   wantOf: (item: BacklogItem) => number;
+  /**
+   * The goal reads a diagnosis uses (`verdictGaps`): the stopped goal's last verdict gaps and attempt count go on its
+   * `goal_ended` event, so the next goal's brief carries them (`previousAttemptOf`). Absent: the event carries neither.
+   */
+  diagnose?: Pick<DiagnoseDeps, 'reads' | 'redactPatterns'>;
 }
 
 /**
@@ -189,11 +199,18 @@ export async function settleBudgetStops(
       continue;
     }
     const hold = findGoalHold(deps.store, missionId, item.id);
+    // Clipped again: the event's `extra` is capped at 4096 bytes by the state machine (`MAX_EXTRA_BYTES`).
+    const gaps = (deps.diagnose === undefined ? [] : verdictGaps(deps.diagnose, goalId)).map((g) =>
+      oneLine(g, STOP_GAP_MAX),
+    );
+    const attempt = deps.diagnose?.reads.attempts?.(goalId).length ?? 0;
     const moved = deps.machine.settleBacklogForGoal(goalId, 'adopted', {
       status: row.status ?? 'interrupted',
       verificationLevel: (row.verificationLevel ?? null) as VerificationLevel | null,
       extra: {
         budget_stop: true,
+        ...(gaps.length > 0 ? { gaps } : {}),
+        ...(attempt > 0 ? { attempt } : {}),
         error: row.errorText,
         why: `its goal stopped at its cost cap (${money(spentUsd)} of ${money(capUsd)}) and the budget allows more now; retrying with a fresh goal`,
       },
@@ -215,7 +232,7 @@ export const budgetFactsOf = (ran: Pick<ActBridgeResult, 'budgetRefused' | 'budg
 export async function budgetStopsOf(
   deps: Pick<
     ActBridgeDeps,
-    'store' | 'audit' | 'machine' | 'budget' | 'goalWorkOf' | 'estimateUsd'
+    'store' | 'audit' | 'machine' | 'budget' | 'goalWorkOf' | 'estimateUsd' | 'diagnose'
   >,
   mission: Pick<Mission, 'id'>,
   charter: MissionCharter,
@@ -234,6 +251,7 @@ export async function budgetStopsOf(
       },
       budget: { roomLimit: roomLimit.bind(budget), settle: settle.bind(budget) },
       goalWorkOf,
+      diagnose: deps.diagnose,
       wantOf: (item) => goalWantUsd(item, estimateUsd(item, charter)),
     },
     mission.id,
