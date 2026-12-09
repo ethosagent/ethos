@@ -311,7 +311,10 @@ describe('the Think to Act path, end to end (YOLO, level 2, empty bare repo)', (
     expect(w.payload(lockedV1).by).not.toBe('activation');
     expect(w.script.prompts.some((p) => p.includes('pre-mortem step'))).toBe(true);
     expect(store.listBacklog('m1').some((i) => i.versionId === 'v1')).toBe(true);
-  });
+    // Real git end to end: two goals, each ~1.1s autoLock + ~0.5s baseline + ~1.5s verify, plus two
+    // ~0.8s landings, so ~8s alone (the same at 9bfb4faa3, before the landing wait) and ~2x under the
+    // full gate's parallel workers. The 15s default sat on that edge; 45s is ~5x the solo time.
+  }, 45_000);
 });
 
 describe('the Think to Act path in standard mode', () => {
