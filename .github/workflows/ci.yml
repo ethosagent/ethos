@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Nightly full suite (job `tests-full`).
+  schedule:
+    - cron: '30 21 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,12 +23,35 @@ jobs:
   tests:
     name: tests
     runs-on: ubuntu-latest
-    # The suite takes 7–10 min on GitHub runners, so 10 cancelled green runs.
+    # Fast tier: the guard set plus the tests related to the change (vitest --changed against the
+    # base sha), full suite when the base is unusable. The full 3.6k-file suite takes 17-20+ min on
+    # one runner, so it runs nightly in 4 shards (`tests-full`). Skipped on schedule/dispatch: base
+    # is empty there and `tests-full` already covers everything.
+    timeout-minutes: 15
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # --changed needs the base commit.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - run: bash scripts/check-tests-changed.sh
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+
+  tests-full:
+    name: tests-full (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: bash scripts/check-tests.sh
+      - run: pnpm vitest run --shard=${{ matrix.shard }}/4 --reporter=minimal
 
   integration:
     name: integration
@@ -70,6 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     # A cold archcheck run over the repository is ~35s; the rest is setup.
     timeout-minutes: 10
+    # The baseline-shrink step needs a base sha; a schedule or manual run has none.
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     permissions:
       contents: read
       security-events: write
@@ -137,6 +166,8 @@ jobs:
     name: context-budget
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Needs a base sha; a schedule or manual run has none (github.event.before is empty).
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

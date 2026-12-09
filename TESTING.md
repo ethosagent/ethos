@@ -59,3 +59,13 @@ Where something could not be verified from inside the repo, it says so.
 | 6. Known gaps, items 6 and 7 (built-in voice personality, not built at all) | [docs/testing/known-gaps-unbuilt.md](docs/testing/known-gaps-unbuilt.md) |
 | 6b. Latency, the bench | [docs/testing/latency-bench.md](docs/testing/latency-bench.md) |
 | 7. Troubleshooting, See also | [docs/testing/troubleshooting.md](docs/testing/troubleshooting.md) |
+
+## CI test tiers
+
+| Tier | Trigger | Runs | Script |
+|---|---|---|---|
+| `tests` (fast) | push to main, pull request | A guard set (archcheck, archcheck fixtures, no-raw-fs, turn-tail, audience-census, prompt-prefix-stability, wiring parity) plus `vitest --changed <base sha>`. A change to `package.json`, `pnpm-lock.yaml`, `tsconfig*.json`, `vitest*.config.ts` or `ci.yml` reruns everything. An empty or unreachable base falls back to the full suite. | `scripts/check-tests-changed.sh` |
+| `tests-full` | nightly (`30 21 * * *`), manual `workflow_dispatch` | The whole suite in 4 shards (`vitest run --shard=N/4`) | `pnpm test` (sharded) |
+| `integration` | every push and pull request | The real-socket tier (`pnpm test:integration`) | `scripts/check-integration.sh` |
+
+Run the full suite locally with `pnpm test`, or `bash scripts/check-tests.sh` for the quiet runner.

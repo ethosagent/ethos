@@ -112,5 +112,14 @@ export default defineConfig({
     // exceeding the 5s default); local stays retry: 0 so real regressions surface immediately.
     testTimeout: 15_000,
     retry: process.env.CI ? 1 : 0,
+    // `vitest --changed` (CI's fast tier, scripts/check-tests-changed.sh) reruns everything when one
+    // of these changes. The defaults cover vitest/vite configs and package.json; the rest are added.
+    forceRerunTriggers: [
+      ...configDefaults.forceRerunTriggers,
+      'pnpm-lock.yaml',
+      '**/tsconfig*.json',
+      '**/vitest*.config.ts',
+      '.github/workflows/ci.yml',
+    ],
   },
 });
