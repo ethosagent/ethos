@@ -24,6 +24,7 @@ import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
 import { budgetRefusedCopy, budgetStopCopy } from './budget-copy';
 import { planningDetail, planPendingCopy } from './plan-pending';
+import { noProgressCopy, noProgressDetail } from './progress-copy';
 import { ciRepairExhaustedCopy, versionStopCopy, versionStopDetail } from './stop-copy';
 import { goalChecksCopy, seedParkedCopy, seedWaitingCopy, waitingEarlierCopy } from './wait-copy';
 
@@ -209,10 +210,7 @@ export function blockedCopy(
       };
     }
     case 'no_progress':
-      return {
-        sentence: 'Nothing has changed for several runs.',
-        fix: `Run \`ethos missions show ${id}\` to see what it is waiting on, or \`ethos missions preflight ${id}\`.`,
-      };
+      return noProgressCopy(id, detail);
     case 'ethos_bug_suspected': {
       // `detail` is `<summary>\n<goal id>\n<excerpt>\n<item id>` (`BlockedTracker`); a breaker hold has no item.
       const parts = (detail ?? '').split('\n');
@@ -560,6 +558,7 @@ export class BlockedTracker {
     // The rest of the codes' `detail`, by code (`blockedCopy` reads each one's lines).
     const detailOf: Partial<Record<BlockedCode, string | undefined>> = {
       plan_pending: planning,
+      no_progress: noProgressDetail(facts.achieve?.blocked),
       ...(ciExhausted === undefined
         ? {}
         : {

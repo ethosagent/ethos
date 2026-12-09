@@ -349,7 +349,7 @@ register_anchors:
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 300, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 322, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 320, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 431, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }

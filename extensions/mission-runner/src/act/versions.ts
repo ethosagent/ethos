@@ -405,10 +405,18 @@ export class MissionVersions {
     });
   }
 
-  /** The version's plan items the mission skipped (`skippedByMission`, retry-item.ts), in backlog order. */
+  /**
+   * The version's `rejected` plan items the mission itself left out, in backlog order: its own skip, split or
+   * superseded fix (`skippedByMission`, retry-item.ts), or a turned-down CI fix it issued again (`reissuedFixes`,
+   * whose re-issue is a plan item of the version and must itself be done). The verifier leaves out only these, so
+   * the achieve step and the verifier count the same items (live auth-flow-local 2026-12-09: a re-issued fix left
+   * out here but not named to the verifier refused v0 with `suite_failed` on every tick). Pinned by
+   * `version-achieve-replaced.test.ts`.
+   */
   #skipped(missionId: string, versionId: string): string[] {
     const { store } = this.#deps;
     const events = store.listEvents(missionId);
+    const replaced = reissuedFixes(events);
     return store
       .listBacklog(missionId)
       .filter(
@@ -416,7 +424,7 @@ export class MissionVersions {
           i.sourceKind === 'plan' &&
           i.versionId === versionId &&
           i.state === 'rejected' &&
-          skippedByMission(events, i.id),
+          (replaced.has(i.id) || skippedByMission(events, i.id)),
       )
       .map((i) => i.id);
   }
@@ -429,7 +437,7 @@ export class MissionVersions {
    * `parked` or `rejected` returns `{ blocked: 'item_not_done', dead }` (each dead item and why) and
    * the verifier is never asked, so a version never passes over a dead item. The one exemption (owner decision 3): a
    * `rejected` item the MISSION skipped (`skippedByMission`, its newest decision is `item_skip` by
-   * `mission:auto`) is not dead; it is left out, passed to the verifier as `skipped` and listed in
+   * `mission:auto`), or a turned-down CI fix it issued again (`#skipped`), is not dead; it is left out, passed to the verifier as `skipped` and listed in
    * `version_achieved`. A version with no plan item (brief items only), or whose items were all skipped,
    * is not achieved here. Enforcer of "achieved only when verified and merged" with
    * `createVersionVerifier`; pinned by `version-achieve-tick.test.ts`.
@@ -441,18 +449,14 @@ export class MissionVersions {
     const current = currentVersion(store.listVersions(mission.id));
     if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress'))
       return {};
+    // Left out: the mission's own skips and the turned-down CI fixes it issued again (`#skipped`, which the verifier
+    // is told, so both count the same items).
     const skipped = new Set(this.#skipped(mission.id, current.versionId));
     const events = store.listEvents(mission.id);
-    // A turned-down CI fix the mission issued again (`reissuedFixes`) is replaced, not part of the version.
-    const replaced = reissuedFixes(events);
     const items = store
       .listBacklog(mission.id)
       .filter(
-        (i) =>
-          i.sourceKind === 'plan' &&
-          i.versionId === current.versionId &&
-          !skipped.has(i.id) &&
-          !replaced.has(i.id),
+        (i) => i.sourceKind === 'plan' && i.versionId === current.versionId && !skipped.has(i.id),
       );
     if (items.length === 0) return {};
     // Work still moving waits, whatever else ended: a dead item blocks only once nothing else can move. The verify
