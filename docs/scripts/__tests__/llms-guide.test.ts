@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { markdownPathFor } from '../../plugins/raw-markdown';
 import { EXTRA_CARDS } from '../generate-cards';
 import {
@@ -105,9 +105,13 @@ describe('readGuideMarkdown', () => {
   });
 });
 
-// guide.md is gitignored; it exists once `generate-guide` (prebuild) has run.
+// guide.md is gitignored; it exists once `generate-guide` (prebuild) has run. Read lazily: vitest
+// still runs a skipped describe's body to collect it, so a top-level read throws ENOENT on a clean checkout.
 describe.skipIf(!existsSync(GUIDE_MD))('generated guide.md', () => {
-  const md = readFileSync(GUIDE_MD, 'utf8');
+  let md = '';
+  beforeAll(() => {
+    md = readFileSync(GUIDE_MD, 'utf8');
+  });
 
   it.each(['# The Ethos map', '## Tour', '## 01 Start here', '## 07 Architecture'])(
     'has the section %s',
