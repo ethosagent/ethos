@@ -64,7 +64,7 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
     if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
     return mission.personalityId;
   };
-  // Each port's answer is untrusted data: `parsePremortem` and `parseVersionPlan` are its only readers.
+  // Each port's answer is untrusted data: `parsePremortem` and `checkVersionPlan` are its only readers.
   const premortem: PremortemPort | undefined = turn && {
     draft: (input) =>
       turn({

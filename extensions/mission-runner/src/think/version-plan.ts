@@ -17,13 +17,13 @@ export const MAX_PLAN_ITEMS = 8;
 /** Most model attempts per version spec; past it the one-item fallback is written. */
 export const MAX_PLAN_ATTEMPTS = 3;
 
-// Model text carries no control character or line separator (`Text`, `./model-text`): a plan item is
-// shown to the owner and handed to a coding goal, so a newline must not forge a line such as "Check:".
 /** Longest text of each plan item field; the planner prompt states them (`planPrompt`) and `PlanSchema` enforces them. */
 export const PLAN_FIELD_LIMITS = { title: 120, bodyMd: 4000, check: 1000 } as const;
 /** Longest rejection reason kept on a `plan_attempt` fyi and shown back to the model. */
 const REASON_MAX = 240;
 
+// Model text carries no control character or line separator (`Text`, `./model-text`): a plan item is
+// shown to the owner and handed to a coding goal, so a newline must not forge a line such as "Check:".
 const PlanSchema = z.object({
   items: z
     .array(
@@ -61,7 +61,7 @@ export interface VersionPlanInput {
 }
 
 /**
- * The LLM behind the plan. The answer is untrusted data: `parseVersionPlan` is the only reader, so a
+ * The LLM behind the plan. The answer is untrusted data: `checkVersionPlan` (`MissionPlanner.ensure`) is the only reader, so a
  * model that returns anything but the shape is the same as no answer.
  */
 export interface VersionPlanPort {
