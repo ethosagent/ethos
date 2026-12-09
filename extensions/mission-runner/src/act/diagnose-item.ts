@@ -5,6 +5,7 @@ import { lastGoalError } from '../tell/blocked';
 import type { AskInput } from '../tell/questions';
 import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
+import { CHECK_SETUP_RULE, type CheckSetup, checkSetupOf } from './check-setup';
 import {
   classifyFailure,
   type Diagnosis,
@@ -80,6 +81,8 @@ export async function writeDiagnosis(
     // Finding 7: only YOLO moves the mission's own leftovers (`strandLeftovers` in wiring); standard mode keeps the fix.
     ownSeedLeftovers: yolo && ownAbandonedGoal(events, goalId),
     failingChecks: gaps,
+    // Read unclipped: a stored gap is cut at `GAP_MAX`, before the output tail that shows the refusal.
+    ...withSetup(checkSetupOf(deps.diagnose.reads, goalId, deps.diagnose.redactPatterns)),
   });
   // A version's verify item is never split (plan C2 answers it with fix items instead).
   const splittable = !isVersionVerifyItem(item);
@@ -138,6 +141,8 @@ export async function writeDiagnosis(
   return stored;
 }
 
+const withSetup = (s: CheckSetup | undefined) => (s === undefined ? {} : { checkSetup: s });
+
 /**
  * The goal's newest judged verdict's failing checks (`pass: false` or `status: 'fail'`), each `<id>: <gap>` as the
  * verifier wrote it, redacted with the mission's patterns, one line, at most `GAPS_KEPT` of `GAP_MAX` characters.
@@ -178,6 +183,8 @@ export async function tellDiagnosis(
   yolo: boolean,
 ): Promise<void> {
   if (d.action === 'block' || (yolo && !d.ethos_bug)) return;
+  // A check setup failure is redrafted, never parked: under YOLO the feed's `item_diagnosed` row is the alert.
+  if (yolo && d.rule === CHECK_SETUP_RULE) return;
   const key = diagnosisRef(d.item_id, d.goal_id);
   const failed = `${item.title} failed because ${d.summary}. Goal: /goals/${d.goal_id}. Evidence: ${d.evidence_excerpt}.`;
   const text = d.ethos_bug

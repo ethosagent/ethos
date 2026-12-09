@@ -2,6 +2,7 @@ import type { BacklogItem, MissionEvent } from '@ethosagent/types';
 import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
+import { CHECK_SETUP_RULE, checkSetupNote } from './check-setup';
 import { diagnosesOf, GAP_MAX, GAPS_KEPT } from './diagnose';
 import { redraftPreviousOf } from './redraft';
 
@@ -69,6 +70,18 @@ export function redraftNoteOf(
   // refId: `goal-redraft:<goalId>:<code>`.
   const code = newest.e.refId?.split(':').at(-1) ?? '';
   return REDRAFT_NOTES[code] ?? REDRAFT_NOTES.weak_spec;
+}
+
+/**
+ * The "## Checks" note after the item's checks failed in their own setup: its NEWEST diagnosis is a
+ * `CHECK_SETUP_RULE` `retry` (`classifyFailure`, or `supersedeSetupFixes` on an older diagnosis), so the fresh goal
+ * drafts checks that need no root. Verify items get it too (they get no "## Previous attempt"). Pinned by
+ * `check-setup.test.ts`.
+ */
+function setupNoteOf(item: Pick<BacklogItem, 'id'>, events: readonly MissionEvent[]) {
+  const d = diagnosesOf(events, item.id).at(-1);
+  if (d === undefined || d.rule !== CHECK_SETUP_RULE || d.action !== 'retry') return undefined;
+  return checkSetupNote(d.evidence_excerpt);
 }
 
 /**
@@ -164,7 +177,10 @@ export function buildGoalBrief(input: GoalBriefInput): string {
   const done = pool.filter((i) => i.state === 'done' && i.rank < item.rank && i.id !== item.id);
   done.sort((a, b) => a.rank - b.rank);
   const position = sequence === null ? -1 : sequence.findIndex((i) => i.id === item.id);
-  const redraft = input.events === undefined ? undefined : redraftNoteOf(item, input.events);
+  const redraft =
+    input.events === undefined
+      ? undefined
+      : (redraftNoteOf(item, input.events) ?? setupNoteOf(item, input.events));
   // A verify goal is told to verify, never to fix what its last run found (the fix items do that).
   // After a YOLO redraft of a goal that drafted no checks, the line says what was refused (`redraftPreviousOf`).
   const previous =

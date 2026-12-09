@@ -110,6 +110,32 @@ describe('goal_propose_checks lints the drafted checks', () => {
     expect(res.ok && res.value).toContain('JEST_JUNIT_OUTPUT_FILE');
   });
 
+  // Live g_5fc84b9377b24b38: `--with-deps` asked for root in the non-root box, so the e2e tests never ran.
+  it('drops --with-deps from playwright install and tells the planner', async () => {
+    const { tool, drafts } = setup('e2e tests pass');
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'e2e',
+            kind: 'command',
+            description: 'the e2e tests pass',
+            run: 'npm ci && npx playwright install --with-deps chromium && npm run test:e2e',
+            network: 'egress',
+          },
+        ],
+        rubric: [],
+      },
+      ctx,
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({
+      run: 'npm ci && npx playwright install chromium && npm run test:e2e',
+    });
+    expect(drafts[0]?.notes).toMatch(/--with-deps/);
+    expect(res.ok && res.value).toMatch(/no root/);
+  });
+
   it('leaves npm install alone when there is no lockfile, or the workspace cannot be read', async () => {
     for (const existingFiles of [async () => new Set<string>(), async () => null]) {
       const { tool, drafts } = setup('tests pass', existingFiles);

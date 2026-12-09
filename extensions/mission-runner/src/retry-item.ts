@@ -65,9 +65,18 @@ export const ITEM_SKIP_TOOL = 'item_skip';
 export function skippedByMission(events: readonly MissionEvent[], itemId: string): boolean {
   const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
   const tool = last === undefined ? undefined : payloadField(last.payloadJson, 'tool');
+  if (last?.actor !== 'mission:auto') return false;
   // A split item (`splitFailedItem`) is replaced by its parts, which block the version in its place.
-  return last?.actor === 'mission:auto' && (tool === ITEM_SKIP_TOOL || tool === ITEM_SPLIT_TOOL);
+  if (tool === ITEM_SKIP_TOOL || tool === ITEM_SPLIT_TOOL) return true;
+  // A version fix item turned down before it ran: its verify failure was the check's own setup (`supersedeSetupFixes`).
+  return (
+    payloadField(last.payloadJson, 'decision') === 'reject' &&
+    events.some((e) => e.kind === 'fyi' && e.refId === fixSupersededRef(itemId))
+  );
 }
+
+/** The `fyi` refId `supersedeSetupFixes` (act/version-fix.ts) writes before it turns fix item `itemId` down. */
+export const fixSupersededRef = (itemId: string): string => `version-fix-superseded:${itemId}`;
 
 /** The `tool` of the mission's split of a failed item into smaller plan items (`splitFailedItem`, plan D2). */
 export const ITEM_SPLIT_TOOL = 'item_split';

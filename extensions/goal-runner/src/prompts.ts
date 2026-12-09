@@ -76,7 +76,9 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'can never pass. When the repository has a lockfile, install the way CI does, from the lockfile: ' +
   '`npm ci` (package-lock.json), `pnpm install --frozen-lockfile` (pnpm-lock.yaml) or ' +
   '`yarn install --frozen-lockfile` (yarn.lock); `npm install` accepts a lock file out of sync ' +
-  'with package.json that CI then rejects. lockFiles lists only existing test files or fixtures that a check runs and ' +
+  'with package.json that CI then rejects. The check sandbox runs without root, and the Playwright image already ' +
+  "has the browsers' system dependencies: never use `--with-deps`, `apt-get` or `sudo` in a check " +
+  '(`npx playwright install chromium` is enough). lockFiles lists only existing test files or fixtures that a check runs and ' +
   'the goal must not change; never lock README or docs just to satisfy validation, and never ' +
   'lock a file the goal will create, such as a lockfile in a new project; a test check may ' +
   'lock nothing when its tests are written by this goal, but then it is strong only with a JUnit report written to /out/junit.xml. A person approves the checks before any work starts, and ' +

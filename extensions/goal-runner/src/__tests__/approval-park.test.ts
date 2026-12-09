@@ -244,6 +244,16 @@ describe('GoalRunner approval park', () => {
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('`yarn install --frozen-lockfile` (yarn.lock)');
   });
 
+  // Live g_5fc84b9377b24b38: `playwright install --with-deps` asked for root in the non-root box and the tests
+  // never ran. The deterministic lint is goal-verifier `dropRootOnlySetup`; this pins the drafter's rule.
+  it('tells the drafter the sandbox has no root and never to use --with-deps, apt-get or sudo', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('The check sandbox runs without root');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      "the Playwright image already has the browsers' system dependencies",
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('never use `--with-deps`, `apt-get` or `sudo`');
+  });
+
   it('tells the attempt the checks are approved and to start now, with one Plan heading', async () => {
     const p = port({ outcome: 'park' }, { approvedCheckDescriptions: () => ['unit tests pass'] });
     const goal = make();

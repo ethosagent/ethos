@@ -2,10 +2,13 @@ import { redactString } from '@ethosagent/safety-redact';
 import type { BacklogItem, Mission, MissionEvent, MissionStoreNoUpdate } from '@ethosagent/types';
 import { missionActor } from '../actor';
 import { payloadOf } from '../event-payload';
+import { fixSupersededRef } from '../retry-item';
 import { sha256 } from '../sha256';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { oneLine } from '../think/model-text';
+import { checkSetupOf } from './check-setup';
+import { checkSetupVerdict, diagnosesOf, diagnosisRef, EXCERPT_MAX } from './diagnose';
 import { buildEvidencePack } from './diagnose-evidence';
 import type { DiagnoseDeps } from './diagnose-item';
 
@@ -73,8 +76,11 @@ export function failingChecks(
 /** The verify goals of `versionId` that already produced fix items: one per fix round (`role: 'version_fix'`). */
 export function fixRoundsOf(events: readonly MissionEvent[], versionId: string): Set<string> {
   const rounds = new Set<string>();
+  const superseded = new Set(events.filter((e) => e.kind === 'fyi').map((e) => e.refId));
   for (const e of events) {
     if (e.kind !== 'backlog_item') continue;
+    // A fix item turned down because the failure was the check's setup (`supersedeSetupFixes`) spent no round.
+    if (e.refId !== null && superseded.has(fixSupersededRef(e.refId))) continue;
     const p = payloadOf(e);
     if (p.role === 'version_fix' && p.version_id === versionId && typeof p.from === 'string') {
       rounds.add(p.from);
@@ -211,4 +217,92 @@ export function fixVerifyFailure(
     );
   }
   return { kind: 'fixing', round, items };
+}
+
+export interface SupersedeSetupDeps {
+  store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listEvents'>;
+  audit: Pick<MissionAudit, 'append'>;
+  machine: Pick<MissionStateMachine, 'rejectByMission'>;
+  /** Absent: nothing is re-read, nothing superseded. */
+  diagnose?: Pick<DiagnoseDeps, 'reads' | 'redactPatterns'>;
+}
+
+/**
+ * Fix items written from a verify failure an older build diagnosed `failing_checks`, when the verify goal's checks in
+ * fact failed in their own setup (`checkSetupOf`, re-read from the goal store on this build): the code is not in
+ * question, so each such fix item still `proposed` (never started) is turned down. Per verify goal, once: a
+ * superseding `item_diagnosed` for the verify item (refId `diagnose:<item>:<goal>:setup`, rule `CHECK_SETUP_RULE`,
+ * `counted: false`) whose "## Checks" note the verify's fresh goal gets (`buildGoalBrief`); per fix item an `fyi`
+ * `version_fix_superseded` (`fixSupersededRef`), then `rejectByMission` as `mission:auto`, so the item no longer
+ * holds its version (`skippedByMission`) and spends no fix round (`fixRoundsOf`). Run by `adoptPlanItems` before it
+ * adopts anything. Returns the turned-down item ids. Pinned by `check-setup.test.ts` "live recovery".
+ */
+export function supersedeSetupFixes(deps: SupersedeSetupDeps, missionId: string): string[] {
+  const { store, audit, machine, diagnose } = deps;
+  if (diagnose === undefined) return [];
+  const proposed = new Set(store.listBacklog(missionId, 'proposed').map((i) => i.id));
+  const events = store.listEvents(missionId);
+  const byGoal = new Map<string, string[]>();
+  for (const e of events) {
+    if (e.kind !== 'backlog_item' || e.refId === null || !proposed.has(e.refId)) continue;
+    const p = payloadOf(e);
+    if (p.role !== 'version_fix' || typeof p.from !== 'string') continue;
+    byGoal.set(p.from, [...(byGoal.get(p.from) ?? []), e.refId]);
+  }
+  const out: string[] = [];
+  for (const [goalId, items] of byGoal) {
+    const verifyId = events
+      .filter((e) => e.kind === 'item_diagnosed')
+      .map((e) => payloadOf(e))
+      .find((p) => p.goal_id === goalId && typeof p.item_id === 'string')?.item_id;
+    if (typeof verifyId !== 'string') continue;
+    const setup = checkSetupOf(diagnose.reads, goalId, diagnose.redactPatterns);
+    if (setup === undefined) continue;
+    const ref = `${diagnosisRef(verifyId, goalId)}:setup`;
+    if (!events.some((e) => e.kind === 'item_diagnosed' && e.refId === ref)) {
+      const previous = diagnosesOf(events, verifyId).map((d) => d.rule);
+      const v = checkSetupVerdict(setup, previous);
+      audit.append({
+        missionId,
+        kind: 'item_diagnosed',
+        actor: 'mission:auto',
+        refStore: 'missions',
+        refId: ref,
+        payload: {
+          item_id: verifyId,
+          goal_id: goalId,
+          cause: v.cause,
+          rule: v.rule,
+          summary: v.summary,
+          evidence_excerpt: oneLine(setup.line, EXCERPT_MAX),
+          action: v.action,
+          ...(v.fix !== undefined ? { fix: v.fix } : {}),
+          ethos_bug: v.ethosBug,
+          counted: false,
+          supersedes: 'failing_checks',
+        },
+      });
+    }
+    for (const id of items) {
+      if (!events.some((e) => e.kind === 'fyi' && e.refId === fixSupersededRef(id))) {
+        audit.append({
+          missionId,
+          kind: 'fyi',
+          actor: 'mission:auto',
+          refStore: 'missions',
+          refId: fixSupersededRef(id),
+          payload: {
+            code: 'version_fix_superseded',
+            title: oneLine(`not fixing the code: ${setup.line} was the check's own setup`, 300),
+            backlog_item_id: id,
+            goal_id: goalId,
+          },
+        });
+      }
+      const reason = `the verify's check failed in its own setup (${setup.line}), not the code: its checks are redrafted`;
+      machine.rejectByMission(missionId, id, 'mission:auto', oneLine(reason, 300));
+      out.push(id);
+    }
+  }
+  return out;
 }

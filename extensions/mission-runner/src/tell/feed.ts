@@ -215,7 +215,7 @@ function diagnosedRow(p: Record<string, unknown>, items: FeedInput['items']): Ro
     category: bug ? 'blocked' : 'work',
     tone: bug ? 'error' : 'warning',
     sentence: clip(
-      `${itemName(items, itemId)} diagnosed: ${str(p.summary) ?? str(p.cause) ?? 'unknown cause'}${bug ? ' Suspected Ethos bug, parked.' : fix ? `; next: ${fix}` : ''}.`,
+      `${itemName(items, itemId)} diagnosed: ${str(p.summary) ?? str(p.cause) ?? 'unknown cause'}${bug && p.action !== 'retry' ? ' Suspected Ethos bug, parked.' : `${bug ? ' Suspected Ethos bug' : ''}${fix ? `; next: ${fix}` : ''}`}.`,
     ),
     ...(itemId ? { itemId } : {}),
     ...(goalId ? { goalId } : {}),

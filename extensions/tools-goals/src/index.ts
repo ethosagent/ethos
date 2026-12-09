@@ -6,6 +6,7 @@ import {
   checkStrength,
   classifyTier,
   dropReporterOutputMatchers,
+  dropRootOnlySetup,
   formatSpecIssues,
   grantInstallNetwork,
   INSTALL_LOCKFILES,
@@ -667,9 +668,11 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           ? await deps.existingFiles(goal, INSTALL_LOCKFILES).catch(() => null)
           : null;
         const strict = strictLockfileInstalls(reporter.spec, lockfiles ?? new Set());
-        lockNotes = [...lockNotes, ...reporter.notes, ...strict.notes];
+        // The sandbox has no root: `playwright install --with-deps` would fail before any test runs.
+        const rootless = dropRootOnlySetup(strict.spec);
+        lockNotes = [...lockNotes, ...reporter.notes, ...strict.notes, ...rootless.notes];
         // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
-        const { spec, note: networkNote } = grantInstallNetwork(strict.spec);
+        const { spec, note: networkNote } = grantInstallNetwork(rootless.spec);
         // A junit test check passes only if its run writes /out/junit.xml: warn the planner, never rewrite.
         const extraNotes = [
           ...lockNotes,

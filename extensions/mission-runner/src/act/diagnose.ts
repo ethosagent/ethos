@@ -1,6 +1,12 @@
 import type { MissionEvent } from '@ethosagent/types';
 import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
+import {
+  CHECK_SETUP_REDRAFTS,
+  CHECK_SETUP_RULE,
+  type CheckSetup,
+  checkSetupFailure,
+} from './check-setup';
 import type { EvidenceSignal } from './diagnose-evidence';
 import { COST_CAP_TEXT_PREFIX } from './goal-ended';
 
@@ -82,6 +88,11 @@ export interface ClassifyInput {
    * matched a signal, they are the cause: the checks still failed (rule `failing_checks`, a retry), never `unknown`.
    */
   failingChecks?: readonly string[];
+  /**
+   * The setup refusal in the goal's failing checks, read unclipped (`checkSetupOf`, act/check-setup.ts). Absent, the
+   * rejected signals' gaps are searched. A `failing_checks` diagnosis with one becomes `CHECK_SETUP_RULE`.
+   */
+  checkSetup?: CheckSetup;
 }
 
 type Verdict = Omit<Diagnosis, 'excerpt' | 'counted'> & { counted?: boolean };
@@ -367,8 +378,49 @@ function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
   return undefined;
 }
 
-/** The diagnosis of one goal's evidence: the newest signal a rule matches, else `unknown`. Pure. */
+/**
+ * A failing check whose own setup failed (act/check-setup.ts): the checks are redrafted (`retry` with the setup note
+ * in the next brief), at most `CHECK_SETUP_REDRAFTS` times, then a `block`. An Ethos bug when the drafted-check lint
+ * covers the refusal (`lintable`), but never a park: a fresh draft passes the lint.
+ */
+export function checkSetupVerdict(
+  setup: CheckSetup,
+  previous: readonly string[],
+): Omit<Diagnosis, 'counted' | 'excerpt'> {
+  const spent = previous.filter((r) => r === CHECK_SETUP_RULE).length >= CHECK_SETUP_REDRAFTS;
+  return {
+    cause: 'spec',
+    rule: CHECK_SETUP_RULE,
+    summary: `a check's own setup failed before its tests ran (${setup.line})`,
+    fix: spent
+      ? `redraft the checks so they need no root (no sudo, su, apt-get or playwright --with-deps): they failed in setup ${CHECK_SETUP_REDRAFTS + 1} times, then Retry`
+      : 'redraft the checks without root-only setup (no sudo, su, apt-get or playwright --with-deps) and run them again',
+    action: spent ? 'block' : 'retry',
+    ethosBug: setup.lintable,
+  };
+}
+
+/**
+ * The diagnosis of one goal's evidence: the newest signal a rule matches, else `unknown`. A `failing_checks` result
+ * whose checks failed in their own setup is `CHECK_SETUP_RULE` instead (`checkSetupVerdict`). Pure.
+ */
 export function classifyFailure(input: ClassifyInput): Diagnosis {
+  const d = classifyByRules(input);
+  if (d.rule !== 'failing_checks') return d;
+  const setup =
+    input.checkSetup ??
+    checkSetupFailure(
+      input.signals.filter((s) => s.kind === 'rejected').flatMap((s) => s.gaps ?? [s.text]),
+    );
+  if (setup === undefined) return d;
+  return {
+    ...checkSetupVerdict(setup, input.previous ?? []),
+    counted: true,
+    excerpt: oneLine(setup.line, EXCERPT_MAX),
+  };
+}
+
+function classifyByRules(input: ClassifyInput): Diagnosis {
   for (const s of [...input.signals].reverse()) {
     const v = ruleFor(s, input);
     if (v !== undefined) {

@@ -19,6 +19,7 @@ import {
 } from './adopt-conditions';
 import { goalHoldFloor } from './goal-hold';
 import { clipText } from './text-limits';
+import { type SupersedeSetupDeps, supersedeSetupFixes } from './version-fix';
 
 export interface PlanAdoptDeps {
   store: Pick<
@@ -30,6 +31,8 @@ export interface PlanAdoptDeps {
   caps: (missionId: string) => Promise<MissionBudgetCaps>;
   estimateUsd: (item: BacklogItem) => number;
   now?: () => number;
+  /** The goal reads `supersedeSetupFixes` re-reads a verify failure through; absent, nothing is superseded. */
+  diagnose?: SupersedeSetupDeps['diagnose'];
 }
 
 const DETAIL_MAX = 300;
@@ -54,6 +57,8 @@ export async function adoptPlanItems(
   const current = currentVersion(store.listVersions(mission.id));
   if (current === undefined) return [];
   const decidedBy: MissionActor = yolo ? 'mission:auto' : (`mission:${mission.id}` as MissionActor);
+  // A fix item an older build wrote for a verify whose checks failed in their own setup is turned down first.
+  supersedeSetupFixes(deps, mission.id);
   const out: string[] = [];
   const todo = store
     .listBacklog(mission.id, 'proposed')

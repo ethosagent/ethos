@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { JUNIT_REPORT_PATH } from '../docker-sandbox-scripts';
 import {
   dropReporterOutputMatchers,
+  dropRootOnlySetup,
   junitReportWarnings,
   strictLockfileInstalls,
 } from '../drafted-check-lint';
@@ -133,5 +134,47 @@ describe('junitReportWarnings', () => {
   it('ignores exit-code test checks and command checks, and never rewrites the run', () => {
     const s = spec(test({ report: 'exit_code' }), cmd({}));
     expect(junitReportWarnings(s)).toEqual([]);
+  });
+});
+
+// Live g_5fc84b9377b24b38: `npx playwright install --with-deps chromium` asked for root in the non-root box
+// ("Switching to root user to install dependencies... su: Authentication failure"), so the e2e tests never ran.
+describe('dropRootOnlySetup', () => {
+  const LIVE =
+    'npm ci && npx playwright install --with-deps chromium && PLAYWRIGHT_JUNIT_OUTPUT_FILE=/out/junit.xml npm run test:e2e -- --reporter=junit';
+  const run = (r: string) =>
+    (dropRootOnlySetup(spec(cmd({ run: r }))).spec.checks[0] as CommandCheck).run;
+
+  it('drops --with-deps from playwright install and keeps the browser args (the live check)', () => {
+    expect(run(LIVE)).toBe(
+      'npm ci && npx playwright install chromium && PLAYWRIGHT_JUNIT_OUTPUT_FILE=/out/junit.xml npm run test:e2e -- --reporter=junit',
+    );
+    expect(run('npx playwright install chromium --with-deps; npm test')).toBe(
+      'npx playwright install chromium; npm test',
+    );
+    expect(run('pnpm exec playwright install --with-deps')).toBe('pnpm exec playwright install');
+  });
+
+  it('rewrites a test check too and notes each changed check for the planner', () => {
+    const t = {
+      id: 'e2e',
+      kind: 'test',
+      description: 'e2e',
+      run: LIVE,
+      report: 'junit',
+    } as TestCheck;
+    const out = dropRootOnlySetup(spec(t, cmd({})));
+    expect((out.spec.checks[0] as TestCheck).run).not.toContain('--with-deps');
+    expect(out.notes).toHaveLength(1);
+    expect(out.notes[0]).toContain('check e2e');
+    expect(out.notes[0]).toContain('npx playwright install chromium');
+    expect(out.notes[0]).toContain('no root');
+  });
+
+  it('leaves a check without --with-deps untouched, and the same spec object', () => {
+    const s = spec(cmd({ run: 'npx playwright install chromium && npm run test:e2e' }));
+    const out = dropRootOnlySetup(s);
+    expect(out.spec).toBe(s);
+    expect(out.notes).toEqual([]);
   });
 });

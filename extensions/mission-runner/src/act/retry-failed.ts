@@ -18,6 +18,7 @@ import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { ownerAnswerIn } from '../tell/question-rows';
 import { isVersionVerifyItem } from '../think/version-plan';
+import { CHECK_SETUP_RULE } from './check-setup';
 import {
   countedDiagnoses,
   DIAGNOSIS_CAP,
@@ -204,6 +205,17 @@ async function verifyFailed(
   const stored = diagnosesOf(events, item.id).find((d) => d.goal_id === goalId);
   const d = stored ?? (await writeDiagnosis(deps, mission, item, events, yolo, charter));
   if (d === null) return true;
+  // The checks failed in their own setup (act/check-setup.ts): the code is not in question, so no fix item; the
+  // verify runs again with a fresh goal whose brief carries the setup note (`buildGoalBrief`). A `block` stays failed.
+  if (d.rule === CHECK_SETUP_RULE) {
+    if (stored === undefined) await tellDiagnosis(deps, mission, item, d, yolo);
+    if (d.action === 'retry' && item.state === 'failed') {
+      const reason = `redraft the checks: ${d.summary}`;
+      deps.machine.retryByMission(mission.id, item.id, missionActor(mission.id), reason);
+      out.push(item.id);
+    }
+    return true;
+  }
   if (d.ethos_bug || d.cause === 'environment') {
     if (stored !== undefined) return false;
     if (yolo && d.action === 'park') deps.machine.parkByMission(mission.id, item.id, d.summary);

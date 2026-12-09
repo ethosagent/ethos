@@ -93,6 +93,32 @@ export function junitReportWarnings(spec: VerifierSpec): string[] {
   );
 }
 
+/** One `playwright install` command, up to the end of its shell command. */
+const PLAYWRIGHT_INSTALL = /\bplaywright\s+install\b[^;&|\n]*/g;
+
+/**
+ * Pure. `dropRootOnlySetup`: the check sandbox runs as a non-root user on the Playwright image, which already
+ * ships the browsers' system dependencies, so `playwright install --with-deps` asks for root (`su`) and fails before
+ * any test runs (live g_5fc84b9377b24b38: "su: Authentication failure"). The flag is dropped from each
+ * `playwright install` in a `command` or `test` check's run, the browser args kept; one note per changed check.
+ * Limitation: only `--with-deps` is rewritten; `apt-get`, `sudo` and `playwright install-deps` are left to the
+ * drafting prompt (goal-runner prompts.ts `GOAL_DRAFTING_PARAGRAPH`) and the mission's setup diagnosis.
+ */
+export function dropRootOnlySetup(spec: VerifierSpec): { spec: VerifierSpec; notes: string[] } {
+  const notes: string[] = [];
+  const checks = spec.checks.map((c): ExecutableCheck => {
+    if (c.kind !== 'command' && c.kind !== 'test') return c;
+    const run = c.run.replace(PLAYWRIGHT_INSTALL, (seg) => seg.replace(/\s+--with-deps\b/g, ''));
+    if (run === c.run) return c;
+    notes.push(
+      `check ${c.id} ran \`playwright install --with-deps\`, which needs root; the check sandbox has no root and ` +
+        `its Playwright image already has the browsers' system dependencies, so it now runs "${run}"`,
+    );
+    return { ...c, run };
+  });
+  return { spec: notes.length === 0 ? spec : { ...spec, checks }, notes };
+}
+
 /** The lockfiles `strictLockfileInstalls` reads; `existingFiles` is asked for exactly these. */
 export const INSTALL_LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'] as const;
 

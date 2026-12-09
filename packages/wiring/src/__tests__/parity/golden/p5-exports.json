@@ -2193,6 +2193,7 @@
       "describeCheck": "value",
       "detectTestInfraChanges": "value",
       "dropReporterOutputMatchers": "value",
+      "dropRootOnlySetup": "value",
       "evaluateApproval": "value",
       "evaluateMatcher": "value",
       "exportGoalVerdict": "value",
