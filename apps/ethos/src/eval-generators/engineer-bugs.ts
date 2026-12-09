@@ -482,7 +482,8 @@ function pyBadEncoding(p: number): TaskBody {
 function shBadEncoding(p: number): TaskBody {
   const bad = `#!/bin/sh\nstrip_bom(){\n  sed 's/^..//'\n}\n`;
   const fix = `#!/bin/sh\nstrip_bom(){\n  sed '1s/\\xEF\\xBB\\xBF//'\n}\n`;
-  const run = `#!/bin/sh\nset -e\n. lib/enc.sh\nprintf '\\xEF\\xBB\\xBFok' | strip_bom | grep -qx ok\n`;
+  // Octal, not `\xEF`: POSIX printf has no hex escapes, and dash (Debian/Ubuntu `sh`) prints them literally.
+  const run = `#!/bin/sh\nset -e\n. lib/enc.sh\nprintf '\\357\\273\\277ok' | strip_bom | grep -qx ok\n`;
   return {
     prompt: `strip_bom removes wrong prefix (variant ${p}). Fix lib/enc.sh.`,
     image: NODE_IMG,
