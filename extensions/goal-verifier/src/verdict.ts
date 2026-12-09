@@ -2,6 +2,7 @@ import type {
   CheckStrength,
   CriterionResult,
   EvidenceRow,
+  ExecutableCheck,
   JudgeVote,
   Verdict,
   VerificationLevel,
@@ -116,7 +117,13 @@ export function buildVerdict(i: {
   lockSha256: string;
   evidence: ReadonlyMap<string, EvidenceRow>;
   workerSandboxed: boolean;
+  /**
+   * Each check's strength for `weak_spec`, the level and `perCriterion`. Default `checkStrength` (the spec's claim);
+   * `verifyLocked` passes the pre-change run's result so a fail_to_pass check that did not fail first is weak.
+   */
+  strengthOf?: (c: ExecutableCheck) => CheckStrength;
 }): Verdict & { decision: VerdictDecision; reviewReason?: string } {
+  const strengthOf = i.strengthOf ?? ((c: ExecutableCheck) => checkStrength(c));
   for (const c of i.checks)
     assertProvenance('check', c.checkId, c.status, c.evidenceIds, i.evidence);
   for (const r of i.rubric)
@@ -134,12 +141,13 @@ export function buildVerdict(i: {
   );
 
   // A missing outcome is unverifiable; a non-finite or out-of-range score makes its item unverifiable.
+  const strengthById = new Map(i.spec.checks.map((c) => [c.id, strengthOf(c)]));
   const checks: CheckOutcome[] = i.spec.checks.map(
     (c) =>
       checkMatch.byId.get(c.id) ?? {
         checkId: c.id,
         status: 'unverifiable',
-        strength: checkStrength(c),
+        strength: strengthById.get(c.id) ?? 'weak',
         detail: 'missing outcome',
         evidenceIds: [],
       },
@@ -161,7 +169,7 @@ export function buildVerdict(i: {
 
   const flags = [...i.flags];
   // R9: no strong check in the locked spec; the approval screen shows a banner.
-  const weakSpec = !i.spec.checks.some((c) => checkStrength(c) === 'strong');
+  const weakSpec = ![...strengthById.values()].includes('strong');
   if (weakSpec && !flags.includes('weak_spec')) flags.push('weak_spec');
 
   const score = weightedScore(
@@ -172,7 +180,6 @@ export function buildVerdict(i: {
     rubric.length === 0 ? 1 : 0,
   );
 
-  const strengthById = new Map(i.spec.checks.map((c) => [c.id, checkStrength(c)]));
   const perCriterion: CriterionResult[] = [
     ...checks.map(
       (c): CriterionResult => ({

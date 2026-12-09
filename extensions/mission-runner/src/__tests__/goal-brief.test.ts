@@ -113,13 +113,21 @@ describe('the redraft note (A2: YOLO rejected the last drafted checks)', () => {
     );
   const o = item({ id: 'o1', rank: 1, sourceKind: 'owner', versionId: null, state: 'in_goal' });
 
-  it('a weak_spec rejection tells the next goal to draft an executable test check', () => {
+  it('a weak_spec rejection tells the next goal what a strong check is', () => {
     const events = [created('g1'), redraft('g1', 'weak_spec'), created('g2')];
     const text = buildGoalBrief({ ...base, item: o, backlog: [o], events });
     expect(text).toBe(`## Checks\n${REDRAFT_NOTES.weak_spec}\n\n## Item\nBody o1.`);
-    expect(text).toContain(
-      'The last checks had no strong check: draft at least one executable test check',
-    );
+    // Every way to be strong (checkStrength, extensions/goal-verifier/src/spec.ts), not just "a test check".
+    for (const part of [
+      'The last checks had no strong check',
+      'baseline "fail_to_pass"',
+      'at least one test file in lockFiles',
+      'report "junit"',
+      'stdout matcher',
+      'expectStatus',
+    ]) {
+      expect(text).toContain(part);
+    }
   });
 
   it('no_draft and lock_mismatch carry their own reason', () => {

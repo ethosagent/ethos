@@ -62,7 +62,10 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'calling it leaves the goal with no checks, and the goal cannot start. Call it with executable checks that ' +
   'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
   'a script cannot check. Find the real test files and commands with your ' +
-  'read-only tools; prefer a JUnit report over bare exit codes. Judge a test run by its exit ' +
+  'read-only tools. At least one check must be STRONG, one of: a test or command check with `baseline: fail_to_pass` ' +
+  'that locks at least one existing test file in lockFiles (the runner runs it before any work, and it counts as ' +
+  'strong only if it fails there); a test check with a JUnit report; a command check with a stdout matcher on output ' +
+  'the goal itself specifies; an http check with expectStatus. A bare exit code with neither is weak. Judge a test run by its exit ' +
   "code or its JUnit report, never by the test reporter's summary text such as `# fail 0` or " +
   '`ℹ fail 0`: that text differs between reporters and runtime versions. Match output only for ' +
   'what the goal itself says the program prints. Checks run on a FRESH checkout with no installed dependencies, so a ' +
@@ -74,7 +77,7 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'with package.json that CI then rejects. lockFiles lists only existing test files or fixtures that a check runs and ' +
   'the goal must not change; never lock README or docs just to satisfy validation, and never ' +
   'lock a file the goal will create, such as a lockfile in a new project; a test check may ' +
-  'lock nothing when its tests are written by this goal. A person approves the checks before any work starts, and ' +
+  'lock nothing when its tests are written by this goal, but then it is strong only with a JUnit report. A person approves the checks before any work starts, and ' +
   'the runner, not you, runs them afterwards. Write the plan for the run that ' +
   'starts once they are approved: the plan describes the work AFTER approval, ' +
   'never a step that waits for approval.';

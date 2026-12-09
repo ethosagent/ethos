@@ -21,9 +21,14 @@ afterEach(() => {
 
 const REFUSED = ['node -e', 'sh -c', '$(…)'];
 
-function host() {
+function host(over: Parameters<typeof hostSetup>[0]['over'] = undefined) {
   const goals = goalPort();
-  const h = hostSetup({ briefs: briefPort([]).port, goals: goals.port, level: 2 });
+  const h = hostSetup({
+    briefs: briefPort([]).port,
+    goals: goals.port,
+    level: 2,
+    ...(over ? { over } : {}),
+  });
   hosts.push(h);
   h.store.insertBacklogItem({
     id: 'i1',
@@ -44,13 +49,18 @@ const ended = (h: Host) =>
   createOnGoalEnded({ store: h.view, machine: h.machine, budget: h.budget });
 
 /** The `goal_redraft` decision `MissionGoalApprover.#redraft` writes before the review service cancels the goal. */
-function redraftDecision(h: Host, goalId: string, refused: string[] = REFUSED): void {
+function redraftDecision(
+  h: Host,
+  goalId: string,
+  refused: string[] = REFUSED,
+  code = 'no_draft',
+): void {
   h.audit.append({
     missionId: 'm1',
     kind: 'decision',
     actor: 'mission:auto',
     refStore: 'goals',
-    refId: `goal-redraft:${goalId}:no_draft`,
+    refId: `goal-redraft:${goalId}:${code}`,
     payload: {
       verdict: 'allow',
       mode: 'yolo',
@@ -58,7 +68,7 @@ function redraftDecision(h: Host, goalId: string, refused: string[] = REFUSED): 
       via: 'mission_yolo',
       policy: 'checks_redraft',
       target: goalId,
-      code: 'no_draft',
+      code,
       refused,
       reasoning: 'rejected',
     },
@@ -145,6 +155,46 @@ describe("a YOLO redraft's cancel gets a fresh goal", () => {
     expect(row.phase).toBe('blocked');
     expect(row.reason).toBe(
       'The planner drafted no checks 3 times: 3 commands refused: node -e, sh -c, $(…)',
+    );
+  });
+
+  // Owner decision 2026-12-09 changed what a strong check is: a weak_spec refusal of a draft that is strong now
+  // was a refusal under the old rule, so it does not stop the item. Enforcer: `releaseRedraftParks` `draftStrongNow`.
+  it.each([
+    [true, 'goes back onto a fresh goal'],
+    [false, 'stays stopped'],
+  ])('weak_spec-stopped item, draft strong now=%s: %s', async (strong) => {
+    const asked: string[] = [];
+    const { h, goals } = host({
+      draftStrongNow: (goalId) => {
+        asked.push(goalId);
+        return strong;
+      },
+    });
+    let last = '';
+    for (let n = 1; n <= REDRAFT_CAP + 1; n++) {
+      last = (await run(h)).goals[0]?.goalId ?? '';
+      redraftDecision(h, last, [], 'weak_spec');
+      ended(h)({ id: last, origin: 'mission:m1', costUsd: 0 }, 'cancelled', null);
+    }
+    expect(goalEnds(h).at(-1)).toMatchObject({ item_state: 'parked', redraft_exhausted: true });
+    const before = goals.calls.length;
+    const next = (await run(h)).goals[0]?.goalId;
+    expect(asked).toContain(last);
+    if (!strong) {
+      expect(next).toBeUndefined();
+      expect(item(h)?.state).toBe('parked');
+      return;
+    }
+    expect(next).not.toBe(last);
+    expect(goals.calls.length).toBe(before + 1);
+    const fyi = h.store
+      .listEvents('m1')
+      .filter((e) => e.kind === 'fyi')
+      .map((e) => JSON.parse(e.payloadJson) as Record<string, unknown>)
+      .find((p) => p.code === 'redraft_requeued');
+    expect(fyi?.title).toBe(
+      'the drafted checks are strong under the current rule; retrying with a fresh goal',
     );
   });
 

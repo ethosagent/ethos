@@ -754,13 +754,37 @@ function normalizeCheck(c: ExecutableCheck): ExecutableCheck {
   }
 }
 
-/** Strong checks can fail for the right reason; weak ones mostly prove the command exited. */
-export function checkStrength(c: ExecutableCheck): CheckStrength {
+/**
+ * True when a `test` or `command` check is strong only through its baseline: `baseline: 'fail_to_pass'` and at
+ * least one locked file, with no JUnit report and no output matcher to make it strong on its own. These checks
+ * are the ones `captureBaseline` runs on the pre-change workspace (baseline.ts).
+ */
+export function provenByBaseline(c: ExecutableCheck): boolean {
+  if (c.kind === 'test') return c.report !== 'junit' && failToPassLocked(c);
+  if (c.kind === 'command') return !c.stdout && !c.stderr && failToPassLocked(c);
+  return false;
+}
+
+const failToPassLocked = (c: { baseline?: string; lockFiles?: readonly string[] }): boolean =>
+  c.baseline === 'fail_to_pass' && (c.lockFiles?.length ?? 0) > 0;
+
+/**
+ * Strong checks can fail for the right reason; weak ones mostly prove the command exited. A `test` or `command`
+ * check is strong with a JUnit report (test), an output matcher (command), or `baseline: 'fail_to_pass'` plus a
+ * locked test file: the locked test cannot be rewritten, and the baseline shows the check fails before the change.
+ * `failedAtBaseline` is what the pre-change run showed (`captureBaseline`, baseline.ts): undefined before that run
+ * exists (a draft under review, so the label is the draft's claim); false when the check passed, could not run or
+ * never ran, which makes a check strong only through its baseline weak (`verifyLocked` passes it, verifier.ts).
+ * Pinned by spec.test.ts "checkStrength" and verifier-baseline-run.test.ts.
+ */
+export function checkStrength(c: ExecutableCheck, failedAtBaseline?: boolean): CheckStrength {
   switch (c.kind) {
     case 'test':
-      return c.report === 'junit' ? 'strong' : 'weak';
+      if (c.report === 'junit') return 'strong';
+      return failToPassLocked(c) && failedAtBaseline !== false ? 'strong' : 'weak';
     case 'command':
-      return c.stdout || c.stderr ? 'strong' : 'weak';
+      if (c.stdout || c.stderr) return 'strong';
+      return failToPassLocked(c) && failedAtBaseline !== false ? 'strong' : 'weak';
     case 'file':
       return c.content ? 'strong' : 'weak';
     case 'http':

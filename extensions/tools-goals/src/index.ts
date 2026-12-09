@@ -688,7 +688,7 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           );
         } else if (!spec.checks.some((c) => checkStrength(c) === 'strong')) {
           warnings.push(
-            "Every check is weak (exit code only): add a JUnit report, or an output matcher for what the goal itself says the program prints (never the test reporter's summary text).",
+            "Every check is weak (exit code only): give a test or command check `baseline: fail_to_pass` and lock an existing test file it runs in lockFiles (it must fail before the change), or add a JUnit report, or an output matcher for what the goal itself says the program prints (never the test reporter's summary text).",
           );
         }
         return jsonResult({ rev: saved.rev, draftSha256: saved.draftSha256, tier, warnings });

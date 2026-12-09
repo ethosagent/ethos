@@ -120,6 +120,8 @@ export interface ActPartsDeps {
   estimateUsd: (item: BacklogItem, charter?: MissionCharter) => number;
   /** A goal's status, verification level and checked commit; the bridge's `waiting_earlier_item` rule (`ActBridgeDeps.goalWorkOf`). */
   goalWorkOf?: ActBridgeDeps['goalWorkOf'];
+  /** A goal's latest draft is strong under the current rule (`ActBridgeDeps.draftStrongNow`). */
+  draftStrongNow?: ActBridgeDeps['draftStrongNow'];
   /**
    * The failure diagnosis's goal reads and alert path (plan D1, `diagnoseDepsOf`). Absent (tests that build
    * no real goal store): no goal is found, so a failed item is diagnosed `unknown` and blocks, never a blind retry.
@@ -303,6 +305,7 @@ export function buildActParts(d: ActPartsDeps): ActParts {
               },
             }
           : {}),
+        ...(d.draftStrongNow ? { draftStrongNow: d.draftStrongNow } : {}),
       })
     : undefined;
   return {

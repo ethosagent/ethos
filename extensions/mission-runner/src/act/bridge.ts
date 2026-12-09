@@ -263,6 +263,11 @@ export interface ActBridgeDeps {
   hasBox?: (charter: MissionCharter) => Promise<boolean>;
   /** How long a claim with no goal waits before another run may retry it. Default 5 minutes. */
   reclaimAfterMs?: number;
+  /**
+   * True when a goal's latest drafted checks hold a strong check under the current rule (`releaseRedraftParks`
+   * re-queues an item a `weak_spec` redraft stopped when its draft is strong now). Absent: no such re-queue.
+   */
+  draftStrongNow?: (goalId: string) => boolean;
 }
 
 export interface ActBridgeResult {
@@ -401,6 +406,7 @@ export class ActBridge {
           store: this.#deps.store,
           machine: { settleParkedBacklog: settleParkedBacklog.bind(this.#deps.machine) },
           audit: this.#deps.audit,
+          ...(this.#deps.draftStrongNow ? { draftStrongNow: this.#deps.draftStrongNow } : {}),
         },
         mission.id,
       );

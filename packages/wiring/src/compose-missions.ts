@@ -1,4 +1,5 @@
 import { loadConstitution } from '@ethosagent/constitution';
+import { evaluateApproval } from '@ethosagent/goal-verifier';
 import {
   createMissionAuditView,
   createMissionPosture,
@@ -340,6 +341,15 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         goals,
         estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
         goalWorkOf: (goalId) => deps.goalStore.get(goalId),
+        // The same strength rule the review service locks by (`evaluateApproval`), on the goal's latest draft.
+        ...(deps.goalStore.latestDraft
+          ? {
+              draftStrongNow: (goalId: string) => {
+                const draft = deps.goalStore.latestDraft?.(goalId);
+                return draft != null && evaluateApproval(draft, 'never').strong;
+              },
+            }
+          : {}),
         diagnose: diagnoseDepsOf(deps.goalStore, () => built?.questions),
         onStale: scheduleRevalidate,
         tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,

@@ -198,6 +198,19 @@ describe('GoalRunner approval park', () => {
     expect(msg.indexOf('## Plan')).toBeLessThan(msg.indexOf('- unit tests pass'));
   });
 
+  // Owner decision 2026-12-09: fail_to_pass plus a locked test file is strong (checkStrength, goal-verifier spec.ts).
+  it('tells the drafter every way a check is strong', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('At least one check must be STRONG');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'a test or command check with `baseline: fail_to_pass` that locks at least one existing test file in lockFiles',
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('strong only if it fails there');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('a test check with a JUnit report');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('a command check with a stdout matcher');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('an http check with expectStatus');
+    expect(GOAL_DRAFTING_PARAGRAPH).not.toContain('prefer a JUnit report over bare exit codes');
+  });
+
   it('tells the planner the plan describes the work after approval, never a wait step', () => {
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('the plan describes the work AFTER approval');
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('never a step that waits for approval');

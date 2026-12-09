@@ -47,8 +47,9 @@
 //     (extensions/goal-runner/src/workspace-port.ts) maps neither status to a `GoalWorkspacePort` call, so the
 //     workspace keeps whatever lifecycle it had until the goal ends. The fix is in goal-runner, not in this
 //     composition (a new `GoalParkReason` and a `createSandboxGoalPort` branch); left for a follow-up.
-//   - `alreadyPassing` (the baseline run of the checks) is not produced: nothing in the verifier runs checks
-//     before attempt 1, so the approval card never warns "already passing". Left undefined on purpose.
+//   - `alreadyPassing` is not produced: the verifier runs a check before attempt 1 only AFTER the lock, and only
+//     a check strong only through fail_to_pass (`runBaselineChecks`, goal-verifier verifier.ts; one that already
+//     passes is weak at verify), so the approval card never warns "already passing". Left undefined on purpose.
 //   - The panel is built once, from the worker families of the default personality plus the personalities
 //     `goals.verifier.personalities` lists (a union: it can only exclude MORE judge candidates).
 //   - Config is read once at compose: flipping `goals.verifier.mode` needs a restart.

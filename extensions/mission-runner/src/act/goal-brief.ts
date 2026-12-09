@@ -34,7 +34,8 @@ function earlierLine(item: BacklogItem, n: number): string {
  * `goal_redraft` decision `MissionGoalApprover` writes), keyed by the refusal code in its refId.
  */
 export const REDRAFT_NOTES: Readonly<Record<string, string>> = {
-  weak_spec: 'The last checks had no strong check: draft at least one executable test check.',
+  weak_spec:
+    'The last checks had no strong check. Draft at least one strong check: a test or command check with baseline "fail_to_pass" and at least one test file in lockFiles (it must fail before your change and pass after it); or a test check with report "junit"; or a command check with a stdout matcher on output the goal itself specifies; or an http check with expectStatus.',
   no_draft:
     'The last goal drafted no checks: draft checks, with at least one executable test check.',
   lock_mismatch:

@@ -18,6 +18,9 @@
 //       `EvidenceStore.putLockedFile` (criterion `WORKSPACE_BASELINE`) and `verify` reads it back through
 //       `EvidenceStore.read` (re-hashed); a mismatch is a `lock_violation`. The worker never supplies it. Pinned by
 //       "is stored once, content-addressed, and read back for diff()", "a tampered baseline row is a lock violation".
+//   - a check strong only through fail_to_pass is strong only if it failed before the work ... `runBaselineChecks`
+//       (run once by `captureBaseline`, criterion `CHECKS_BASELINE`) and `buildVerdict`'s `strengthOf`
+//       (`checkStrength(c, failed)`); pinned by verifier-baseline-run.test.ts.
 //   - the FIRST baseline row of a kind wins ........................................ `baselineRow` takes the first row;
 //       pinned by "V23 the FIRST baseline row wins: an appended row cannot replace it".
 //   - the stored listing is the one the lock recorded ................................ `verifyLocked` compares
@@ -117,7 +120,7 @@ import type {
   Verdict,
   VerificationLevel,
 } from '@ethosagent/types';
-import { createBaselineStore, readChunked } from './baseline';
+import { type BaselineCheckStatus, createBaselineStore, readChunked } from './baseline';
 import { sha256Hex } from './canonical';
 import { type CheckResult, type Ctx, createCheckRunner, errText } from './check-run';
 import { SandboxInspectionError } from './docker-sandbox';
@@ -130,7 +133,7 @@ import type { JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
 import { createRubricJudge } from './rubric-judge';
 import type { CheckSandbox } from './sandbox';
-import { checkStrength, creatorSkipReason } from './spec';
+import { checkStrength, creatorSkipReason, provenByBaseline } from './spec';
 import { detectTestInfraChanges, type InfraReason, type PackageSnapshot } from './test-infra';
 import { buildVerdict, type RubricOutcome } from './verdict';
 
@@ -228,9 +231,56 @@ function causeOf(err: unknown): Cause {
 export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
   const { store, sandbox, evidence } = deps;
 
-  const baselines = createBaselineStore(deps);
+  const baselines = createBaselineStore({ ...deps, runBaselineChecks });
   const { readBaseline } = baselines;
   const { put, runCheck } = createCheckRunner(deps);
+
+  /**
+   * fail_to_pass, enforced: each `provenByBaseline` check of the lock runs once on the pre-change workspace (as
+   * attempt 0, its output stored like any check's). A check that could not run (no sandbox, a lock problem, an
+   * error) is `unverifiable`, so it is not proven. Pinned by verifier-baseline-run.test.ts.
+   */
+  async function runBaselineChecks(goal: Goal): Promise<Record<string, BaselineCheckStatus>> {
+    const lock = store.getLock(goal.id);
+    const targets = lock?.payload.spec.checks.filter(provenByBaseline) ?? [];
+    const out: Record<string, BaselineCheckStatus> = {};
+    if (!lock || targets.length === 0) return out;
+    if (!(await sandbox.isAvailable())) {
+      for (const c of targets) out[c.id] = 'unverifiable';
+      return out;
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), deps.maxVerifySec * 1000);
+    const ctx: Ctx = {
+      goal,
+      attemptN: 0,
+      lock,
+      signal: ctl.signal,
+      rows: new Map(),
+      secrets: new Map(),
+      expired: () => ctl.signal.aborted,
+    };
+    const lockedRows = store
+      .listEvidence(goal.id)
+      .filter((r) => r.kind === 'baseline' && r.criterionId === null && r.purgedAt === null);
+    try {
+      for (const c of targets) {
+        try {
+          out[c.id] = (await runCheck(ctx, c, deps.workspaceFor(goal), lockedRows)).outcome.status;
+        } catch (err) {
+          deps.logger.warn('goal verifier: a baseline check could not be run', {
+            goalId: goal.id,
+            checkId: c.id,
+            err,
+          });
+          out[c.id] = 'unverifiable';
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    return out;
+  }
   const { judgeItem } = createRubricJudge(deps, put);
 
   const lockedEventSha = (goalId: string): string | null => {
@@ -521,6 +571,8 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const checks = spec.checks
       .map((c) => results.get(c.id)?.outcome)
       .filter((o) => o !== undefined);
+    // A check strong only through fail_to_pass is strong only when it failed on the pre-change workspace.
+    const atBaseline = await baselines.readChecksBaseline(goal.id);
     const verdict = buildVerdict({
       spec,
       checks,
@@ -529,6 +581,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       lockSha256: lock.payloadSha256,
       evidence: ctx.rows,
       workerSandboxed: deps.workerSandboxed(goal),
+      strengthOf: (c) => checkStrength(c, atBaseline[c.id] === 'fail'),
     });
 
     const gaps = new Map<string, string>();

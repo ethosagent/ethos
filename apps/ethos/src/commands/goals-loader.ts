@@ -39,7 +39,7 @@ import type { GoalsCommandDeps, GoalsRunFace } from './goals';
 // Limitations (no enforcer):
 //   - `ethos goals` cannot see an `ethos serve` process (it holds no lock): `hostRunning` reads `gateway.lock`,
 //     so the "no host running" note can be wrong while only `ethos serve` is up. The goal is still resumed there.
-//   - `alreadyPassing` is not supplied: nothing runs the checks before attempt 1.
+//   - `alreadyPassing` is not supplied: the only pre-work check run happens after the lock (`runBaselineChecks`).
 
 /** The evidence owner as wiring composes it: bytes for `evidence <id> <sha>`, and `EvidenceStore.prune`. */
 type LoopEvidence = GoalsCommandDeps['evidence'] & {

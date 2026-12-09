@@ -128,12 +128,19 @@ export function redraftPreviousOf(
  * Repairs an item parked by a redraft cancel before the cancel re-queued it (a goal ended cancelled by
  * `checks_redraft`, the item `parked`, no later decision on it, under `REDRAFT_CAP`): it goes back to `adopted` as
  * `mission:auto` with one `fyi` (`redraft_requeued`), so the next start is a fresh goal. Returns the item ids.
+ *
+ * Past the cap (or `redraft_exhausted`) it stays stopped, except when the last refusal was `weak_spec` and
+ * `draftStrongNow` says that goal's draft is strong under the current rule (`checkStrength`, goal-verifier spec.ts):
+ * the refusal came from an older rule, so it goes back once more (one `fyi` per goal, so never a loop: a draft
+ * refused under the current rule is weak now too). Pinned by redraft-requeue.test.ts "strong now".
  */
 export function releaseRedraftParks(
   deps: {
     store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listEvents' | 'hasEvent'>;
     machine: Pick<MissionStateMachine, 'settleParkedBacklog'>;
     audit: Pick<MissionAudit, 'append'>;
+    /** True when the goal's latest drafted checks hold a strong check under the current rule. */
+    draftStrongNow?: (goalId: string) => boolean;
   },
   missionId: string,
 ): string[] {
@@ -145,15 +152,19 @@ export function releaseRedraftParks(
     const last = endsOf(events, item.id).at(-1);
     if (last === undefined || last.p.goal_id !== item.goalId || last.p.item_state !== 'parked')
       continue;
-    if (last.p.redraft_exhausted === true || !isRedraftEnd(events, last.p)) continue;
+    if (!isRedraftEnd(events, last.p)) continue;
     const later = events
       .slice(last.at + 1)
       .some((e) => e.kind === 'decision' && e.refId === item.id);
-    if (later || redraftEnds(events, item.id) > REDRAFT_CAP) continue;
+    if (later) continue;
     const refId = `redraft-requeue:${item.goalId}`;
     if (deps.store.hasEvent(missionId, 'fyi', refId)) continue;
     const facts = redraftOf(events, String(item.goalId));
     if (facts === undefined) continue;
+    const stopped = last.p.redraft_exhausted === true || redraftEnds(events, item.id) > REDRAFT_CAP;
+    const strongNow =
+      stopped && facts.code === 'weak_spec' && deps.draftStrongNow?.(String(item.goalId)) === true;
+    if (stopped && !strongNow) continue;
     if (deps.machine.settleParkedBacklog(missionId, item.id, 'adopted', 'mission:auto') === null)
       continue;
     deps.audit.append({
@@ -164,7 +175,9 @@ export function releaseRedraftParks(
       refId,
       payload: {
         code: 'redraft_requeued',
-        title: `${redraftWhy(facts.code, facts.refused)}; retrying with a fresh goal`,
+        title: strongNow
+          ? 'the drafted checks are strong under the current rule; retrying with a fresh goal'
+          : `${redraftWhy(facts.code, facts.refused)}; retrying with a fresh goal`,
         backlog_item_id: item.id,
         goal_id: item.goalId,
       },

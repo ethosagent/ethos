@@ -334,8 +334,8 @@ register_anchors:
     - { path: packages/wiring/src/mission-review-facts.ts, line: 45, contains: "export function reviewFactsOf" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 248, contains: "export function autoLandable" }
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 142, contains: "export function yoloReviewPolicy" }
-    - { path: extensions/goal-verifier/src/verifier.ts, line: 494, contains: "const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));" }
-    - { path: packages/wiring/src/goal-verification.ts, line: 256, contains: "export const workerSandboxed" }
+    - { path: extensions/goal-verifier/src/verifier.ts, line: 544, contains: "const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 257, contains: "export const workerSandboxed" }
     - { path: extensions/tools-missions/src/verified-gate.ts, line: 42, contains: "async function verifiedRefusal" }
   G-MSN-LOCK:
     - { path: extensions/mission-runner/src/act/activation.ts, line: 24, contains: "export function signedActivation" }
