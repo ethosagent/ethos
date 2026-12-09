@@ -17,4 +17,16 @@ describe('runMissions', () => {
     const call = /createStandaloneMissions\(\{([\s\S]*?)\n {2}\}\);/.exec(src)?.[1] ?? '';
     expect(call).toMatch(/^\s*config,\s*$/m);
   });
+
+  // The live bug: `ethos missions redo` answered `not_redoable` because the CLI's runtime had no git,
+  // so no `git_push` / `git_merge` undo or redo port. The ports themselves are pinned by
+  // packages/wiring/src/__tests__/mission-surface-git-ports.test.ts.
+  it('passes the same host git the loop host builds (stateDir = the data dir)', () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'missions.ts'),
+      'utf8',
+    );
+    const call = /createStandaloneMissions\(\{([\s\S]*?)\n {2}\}\);/.exec(src)?.[1] ?? '';
+    expect(call).toMatch(/^\s*hostGit: \{ stateDir: dataDir \},\s*$/m);
+  });
 });

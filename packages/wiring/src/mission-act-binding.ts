@@ -130,6 +130,60 @@ const PLAN_KEY = /^goal:[^:]+:plan$/;
 const RESOLVE_TRIES = 5;
 const RESOLVE_GAP_MS = 200;
 
+/** `createMissionActBinding`'s `hostGit`; see there. */
+export interface MissionHostGitOptions {
+  stateDir: string;
+  bin?: string | null;
+  spawn?: HostSpawn;
+  verifyRoot?: string;
+}
+
+/**
+ * The host side of mission git (`createHostGitExec` over `<stateDir>/missions/<id>/push-staging.git`),
+ * the one factory every process that runs it uses: the loop host (`createMissionActBinding`) and the
+ * CLI's standalone runtime (`createStandaloneMissions` `hostGit`, for the owner's undo and redo of a
+ * push or merge). `remoteOf` is the mission's granted remote. Absent options, or no `git` on the fixed
+ * PATH: every call answers `host_git_unavailable` (fail closed) and `available` is false.
+ */
+export function createMissionHostGit(
+  opts: MissionHostGitOptions | undefined,
+  remoteOf: (missionId: string) => Promise<string | undefined>,
+): {
+  host: HostGit;
+  available: boolean;
+  stagingDirOf: (missionId: string) => string;
+  verifyRoot: string;
+} {
+  const stateDir = opts?.stateDir;
+  const stagingDirOf = (missionId: string): string =>
+    join(stateDir ?? '', 'missions', missionId, 'push-staging.git');
+  const verifyRoot = opts?.verifyRoot ?? verifyRootOf(stateDir ?? '');
+  const gitBin =
+    opts === undefined
+      ? null
+      : opts.bin !== undefined
+        ? opts.bin
+        : whichOnPath('git', FIXED_DOCKER_PATH);
+  if (stateDir === undefined || gitBin === null) {
+    return {
+      host: async () => ({ code: 126, stdout: '', stderr: 'host_git_unavailable' }),
+      available: false,
+      stagingDirOf,
+      verifyRoot,
+    };
+  }
+  const host = createHostGitExec({
+    ...(opts?.spawn ? { spawn: opts.spawn } : {}),
+    bin: gitBin,
+    path: FIXED_DOCKER_PATH,
+    home: join(stateDir, 'mission-git-home'),
+    remoteOf,
+    stagingDirOf,
+    verifyRoot,
+  });
+  return { host, available: true, stagingDirOf, verifyRoot };
+}
+
 export function createMissionActBinding(deps: {
   sandbox: Pick<SandboxRuntime, 'managerFor'> & Partial<Pick<SandboxRuntime, 'holderOf'>>;
   /**
@@ -148,7 +202,7 @@ export function createMissionActBinding(deps: {
    * `verifyRoot` (a test seam) overrides where verify checkouts go; the default is `verifyRootOf(stateDir)`,
    * a directory in the OS cache dir that is outside every state dir (H1, G-MSN-VERIFY).
    */
-  hostGit?: { stateDir: string; bin?: string | null; spawn?: HostSpawn; verifyRoot?: string };
+  hostGit?: MissionHostGitOptions;
   /**
    * G-MSN-WSFOLDER: the docker box provider's mount resolver, built before the sandbox runtime and bound
    * here once the mission runtime exists (`bind`). Absent: no mission box mounts anything.
@@ -204,37 +258,18 @@ export function createMissionActBinding(deps: {
     port: createSandboxExecPort(boxes),
   };
 
-  const stateDir = deps.hostGit?.stateDir;
-  const stagingDirOf = (missionId: string): string =>
-    join(stateDir ?? '', 'missions', missionId, 'push-staging.git');
-  const verifyRoot = deps.hostGit?.verifyRoot ?? verifyRootOf(stateDir ?? '');
   const gitRemoteOf = async (missionId: string): Promise<string | undefined> =>
     act === undefined ? undefined : act.gitRemoteOf(missionId);
-  const gitBin =
-    deps.hostGit === undefined
-      ? null
-      : deps.hostGit.bin !== undefined
-        ? deps.hostGit.bin
-        : whichOnPath('git', FIXED_DOCKER_PATH);
-  const host: HostGit =
-    stateDir === undefined || gitBin === null
-      ? async () => ({ code: 126, stdout: '', stderr: 'host_git_unavailable' })
-      : createHostGitExec({
-          ...(deps.hostGit?.spawn ? { spawn: deps.hostGit.spawn } : {}),
-          bin: gitBin,
-          path: FIXED_DOCKER_PATH,
-          home: join(stateDir, 'mission-git-home'),
-          remoteOf: gitRemoteOf,
-          stagingDirOf,
-          verifyRoot,
-        });
+  const { host, available, stagingDirOf, verifyRoot } = createMissionHostGit(
+    deps.hostGit,
+    gitRemoteOf,
+  );
   // Git runs UNDER the tick's write lock (review 4: only the Think model call gives it back), each
   // call bounded by its own git timeout; see `mission-tick-lock.ts`.
   const gitExec = createMissionGitExec({ host, boxes });
-  const bundleOf: GitBundleOf =
-    stateDir === undefined || gitBin === null
-      ? async () => ({ ok: false, code: 'host_git_unavailable' })
-      : createBundleTransfer({ host, boxes, stagingDirOf });
+  const bundleOf: GitBundleOf = available
+    ? createBundleTransfer({ host, boxes, stagingDirOf })
+    : async () => ({ ok: false, code: 'host_git_unavailable' });
 
   const earlierWorkOf = async (missionId: string, goalId: string) =>
     act?.earlierWorkOf?.(missionId, goalId);

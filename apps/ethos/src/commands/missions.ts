@@ -767,6 +767,9 @@ export async function runMissions(argv: string[], config: EthosConfig): Promise<
     defaultSandboxProvider: env.defaultSandboxProvider,
     // The posture and the coding-agent check read this config (F5): without it no level 1 mission activates here.
     config,
+    // The same host git the loop host builds (`buildInfrastructure`: `hostGit: { stateDir: dataDir }`),
+    // so `undo` / `redo` of a push or merge work here (missions-cli-standalone-config.test.ts).
+    hostGit: { stateDir: dataDir },
   });
   // `watch` runs until Ctrl-C: the signal ends its loop so the runtime is disposed below. Only `watch`
   // takes SIGINT over; every other verb keeps the default exit.

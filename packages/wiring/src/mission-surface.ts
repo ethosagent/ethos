@@ -25,6 +25,7 @@ import {
   claudeCliAvailable,
 } from '@ethosagent/execution-coding-agents';
 import { probeDockerInfo } from '@ethosagent/execution-docker';
+import { MetricsGoalStore } from '@ethosagent/goal-store/metrics';
 import { pickCrossFamilyJudge } from '@ethosagent/goal-verifier';
 import { constitutionBlockSha256, readConstitutionBlock } from '@ethosagent/initiative-runner';
 import { NoopLogger } from '@ethosagent/logger';
@@ -47,6 +48,7 @@ import {
 } from '@ethosagent/mission-runner';
 import {
   type Constitution,
+  type Goal,
   type Logger,
   type Mission,
   type MissionCharter,
@@ -70,8 +72,10 @@ import {
   workerFamilies,
 } from './goal-verification-models';
 import { createLazyInitiativeStore } from './initiatives';
-import { createMissionPosturePorts } from './mission-act-wiring';
+import { createMissionHostGit, type MissionHostGitOptions } from './mission-act-binding';
+import { createMissionPosturePorts, type MissionBoxes } from './mission-act-wiring';
 import { createLazyGoalAudit } from './mission-goal-audit';
+import { createMissionGitExec } from './mission-host-git';
 import { createWorkspaceFolderProbe } from './mission-workspace-folder';
 import { networkRestrictionOf } from './mission-workspace-network';
 import { providerCredentialStatus, providerEntries } from './model-test';
@@ -520,6 +524,9 @@ const NO_GOALS = {
   getLock: (): null => null,
 };
 
+/** A process with no sandbox: no mission has a box here. */
+const NO_BOXES: MissionBoxes = { managerFor: async () => null };
+
 /**
  * The posture port for a process with no loop (the CLI, the web fallback): whether the personality's
  * tools are routed to the charter's sandbox provider, read from the loaded config
@@ -582,6 +589,16 @@ export function createStandaloneMissions(deps: {
   codingAgents?: CodingAgentRegistry;
   /** How long a write waits for `missions.write.lock` before it answers `missions_busy`; default 15 s. */
   writeLockWaitMs?: number;
+  /**
+   * Host-side git, built by the SAME factory the loop host uses (`createMissionHostGit`, `stateDir` =
+   * the data dir in both): it binds the `git_push` / `git_merge` undo and redo ports, so the owner's
+   * `ethos missions undo|redo` works without a running server. Only `where: 'remote'` git runs here
+   * (the CLI has no box). With it, goal reads come from `goals.db` (opened on first read, only when it
+   * exists): the redo's "only what was verified" check needs the goal's `verifiedSha`. Absent: no git
+   * ports, and an undo or redo of a push or merge answers `no_undo_port` / `not_redoable`.
+   * Pinned by `mission-surface-git-ports.test.ts`.
+   */
+  hostGit?: MissionHostGitOptions;
 }): StandaloneMissions {
   const disposers = new DisposerStack();
   const initiatives = createLazyInitiativeStore({ storage: deps.storage, dataDir: deps.dataDir });
@@ -599,21 +616,47 @@ export function createStandaloneMissions(deps: {
         }));
   const codingAgents =
     deps.codingAgents ?? (snapshot === undefined ? undefined : surfaceCodingAgents(snapshot));
+  // Late bound: the remote is the charter's grant, read through the runtime built below.
+  let built: MissionsRuntime | undefined;
+  const git =
+    deps.hostGit === undefined
+      ? undefined
+      : createMissionHostGit(deps.hostGit, async (missionId) => built?.act.gitRemoteOf(missionId));
+  let goals: MetricsGoalStore | null | undefined;
+  const goalsPath = join(deps.dataDir, 'goals.db');
+  const readGoal = (id: string): Goal | null => {
+    if (goals === undefined) {
+      goals = existsSync(goalsPath) ? new MetricsGoalStore(goalsPath) : null;
+      if (goals !== null) {
+        const opened = goals;
+        disposers.push('goals', () => opened.close());
+      }
+    }
+    return goals?.get(id) ?? null;
+  };
   const missions = composeMissions({
     storage: deps.storage,
     dataDir: deps.dataDir,
     log: deps.log ?? new NoopLogger(),
     personalities: deps.personalities,
     initiatives,
-    goalStore: NO_GOALS,
+    goalStore: git === undefined ? NO_GOALS : { ...NO_GOALS, get: readGoal },
     goalAudit: goalAudit.open,
     disposers,
+    ...(git === undefined
+      ? {}
+      : {
+          // No box in this process: a `worktree` call answers a failure (`createMissionGitExec`).
+          gitExec: createMissionGitExec({ host: git.host, boxes: NO_BOXES }),
+          ports: { stagingDirOf: git.stagingDirOf },
+        }),
     ...(deps.probes ? { probes: deps.probes } : {}),
     ...(deps.defaultSandboxProvider ? { defaultSandboxProvider: deps.defaultSandboxProvider } : {}),
     ...(posture ? { posture } : {}),
     ...(codingAgents ? { codingAgents } : {}),
     ...(deps.writeLockWaitMs !== undefined ? { writeLockWaitMs: deps.writeLockWaitMs } : {}),
   });
+  built = missions;
   return { missions, dispose: () => disposers.dispose() };
 }
 
