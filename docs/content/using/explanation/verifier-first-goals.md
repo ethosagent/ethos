@@ -129,5 +129,5 @@ Each item has no enforcer in code; treat the guarantees above as no stronger tha
 - [Ask a running goal](../how-to/ask-a-running-goal.md)
 - [Learning inbox](learning-inbox.md)
 - [Secrets architecture](secrets-architecture.md)
-- [`extensions/goal-verifier` README](../../../../extensions/goal-verifier/README.md)
-- [`extensions/goal-runner` README](../../../../extensions/goal-runner/README.md)
+- [`extensions/goal-verifier` README](https://github.com/ethosagent/ethos/blob/main/extensions/goal-verifier/README.md)
+- [`extensions/goal-runner` README](https://github.com/ethosagent/ethos/blob/main/extensions/goal-runner/README.md)

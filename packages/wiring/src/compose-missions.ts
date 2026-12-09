@@ -8,12 +8,10 @@ import {
   goalEstimateUsd,
   isOwnerActor,
   MissionAudit,
-  type MissionBriefAdoptPort,
   MissionCharterService,
   type MissionDecisionService,
   type MissionGoalApprover,
   type MissionGoalPort,
-  type MissionIdeaPort,
   type MissionLander,
   type MissionNotify,
   type MissionPosturePorts,
@@ -38,7 +36,7 @@ import {
 import { createBreakerPass } from './compose-missions-breaker';
 import { initiativeDigestTime } from './compose-missions-digest-time';
 import { exportExtrasOf, liveOfRuntime } from './compose-missions-export';
-import { findingToIdea } from './compose-missions-ideas';
+import { createInitiativePorts } from './compose-missions-initiative-ports';
 import { createAssertMayAct } from './compose-missions-may-act';
 import {
   buildQuestionParts,
@@ -57,7 +55,6 @@ import type {
   MissionsSaveResult,
 } from './compose-missions-types';
 import { createWakeRuntime } from './compose-missions-wake';
-import { decideInitiative } from './initiative-decide';
 import { EMPTY_VIEW, readView } from './mission-read-view';
 import { tryAcquireMissionWriteLock } from './mission-write-lock';
 
@@ -209,55 +206,11 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
     deps.startGoal ?? (async () => {}),
   );
 
-  /**
-   * The linked initiatives that belong to the mission's personality. A link to another
-   * personality's initiative (written before `reconcile` refused it, or by hand) carries nothing
-   * into Think. Pinned by `compose-missions-links.test.ts`, "an existing cross-personality link carries
-   * no ideas and no briefs into Think".
-   */
-  const ownLinkedInitiatives = (missionId: string): string[] => {
-    const personalityId = build().view.getMission(missionId)?.personalityId;
-    return initiatives.missionLinks
-      .linkedTo(missionId)
-      .filter((id) => initiatives.store.getInitiative(id)?.personalityId === personalityId);
-  };
-  /** Set by the act run after `initiatives.ready()`: until then the act side reads no briefs and opens no ledger. */
-  let briefsReady = false;
-  const briefs: MissionBriefAdoptPort = {
-    listBriefsForMission: (missionId) => {
-      if (!briefsReady) return [];
-      const own = new Set(ownLinkedInitiatives(missionId));
-      return initiatives.store.listBriefsForMission(missionId).flatMap((b) => {
-        const exploration = initiatives.store.getExploration(b.explorationId);
-        return exploration !== null && own.has(exploration.initiativeId)
-          ? [{ ...b, decidable: exploration.state === 'briefed' }]
-          : [];
-      });
-    },
-    // The bridge records only `adopt` and `park`; `dig_deeper` needs the initiative file and is the owner's.
-    decide: (d, ctx) =>
-      decideInitiative(
-        {
-          store: initiatives.store,
-          file: async () => null,
-          digDeeper: () => {
-            throw new Error('dig_deeper_owner_only');
-          },
-        },
-        d,
-        ctx,
-      ),
-  };
-  /**
-   * Think's ideas for a mission: each finding of the initiatives linked to it, keyed by finding id.
-   * Only called after `initiatives.ready()` (the runner's `think.available`), so it never opens the ledger.
-   */
-  const ideas: MissionIdeaPort = {
-    ideasForMission: (missionId) =>
-      ownLinkedInitiatives(missionId).flatMap((initiativeId) =>
-        (initiatives.store.get(initiativeId)?.findings ?? []).map(findingToIdea),
-      ),
-  };
+  // Briefs and ideas: `compose-missions-initiative-ports.ts` (own-personality links only).
+  const { briefs, ideas, ownLinkedInitiatives, setBriefsReady } = createInitiativePorts({
+    initiatives,
+    view: () => build().view,
+  });
 
   /** Opens the ledger. The disposer already exists, so a built store is always closed by it. */
   const build = (): Built => {
@@ -390,7 +343,7 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
           ? {
               act: {
                 run: async (mission, charter) => {
-                  briefsReady = await initiatives.ready();
+                  setBriefsReady(await initiatives.ready());
                   return bridge.run(mission, charter);
                 },
               },
@@ -410,8 +363,9 @@ export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
         ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
         think: {
           available: async () => {
-            briefsReady = await initiatives.ready();
-            return briefsReady;
+            const ready = await initiatives.ready();
+            setBriefsReady(ready);
+            return ready;
           },
           briefs,
           ideas,
