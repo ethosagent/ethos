@@ -48,6 +48,7 @@ import {
   type CodingAgentRegistry,
   resolveMissionCodingAgent,
 } from './posture';
+import { redraftEnds, releaseRedraftParks } from './redraft';
 import { retryFailedItems } from './retry-failed';
 import { type EarlierWhy, startWaitOf } from './start-wait';
 import { clipText } from './text-limits';
@@ -215,7 +216,12 @@ export interface ActBridgeDeps {
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
   > &
-    Partial<Pick<MissionStateMachine, 'skipByMission' | 'splitByMission' | 'requeueAfterSeed'>>;
+    Partial<
+      Pick<
+        MissionStateMachine,
+        'skipByMission' | 'splitByMission' | 'requeueAfterSeed' | 'settleParkedBacklog'
+      >
+    >;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   /** What a failed item's diagnosis reads and alerts through (plan D1, `retryFailedItems`). */
@@ -383,6 +389,18 @@ export class ActBridge {
         {
           store: this.#deps.store,
           machine: { requeueAfterSeed: requeueAfterSeed.bind(this.#deps.machine) },
+        },
+        mission.id,
+      );
+    }
+    // An item a YOLO redraft's cancel parked before such a cancel re-queued it goes back too (`releaseRedraftParks`).
+    const { settleParkedBacklog } = this.#deps.machine;
+    if (settleParkedBacklog !== undefined) {
+      releaseRedraftParks(
+        {
+          store: this.#deps.store,
+          machine: { settleParkedBacklog: settleParkedBacklog.bind(this.#deps.machine) },
+          audit: this.#deps.audit,
         },
         mission.id,
       );
@@ -674,9 +692,11 @@ export class ActBridge {
         }
         holdId = held.reservation.id;
       }
-      // A seed requeue ended a goal with no retry decision: it counts too, so this start is a new goal (`seedRequeues`).
+      // A seed requeue or a YOLO redraft ended a goal with no retry decision: each counts too, so this start is a new
+      // goal (`seedRequeues`, `redraftEnds`).
       const ends = store.listEvents(mission.id);
-      const attempt = retryCounts(ends, item.id).total + seedRequeues(ends, item.id);
+      const attempt =
+        retryCounts(ends, item.id).total + seedRequeues(ends, item.id) + redraftEnds(ends, item.id);
       let goal: { id: string };
       try {
         goal = await goals.create({

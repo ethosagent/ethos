@@ -87,6 +87,11 @@ function goalRow(p: Record<string, unknown>, items: FeedInput['items']): Row | n
     const tone: FeedTone =
       status === 'completed' ? 'success' : state === 'failed' ? 'error' : 'neutral';
     const error = str(p.error);
+    // A YOLO redraft's end says why planning failed and what happens next (`createOnGoalEnded`, act/redraft.ts).
+    const why = str(p.why);
+    if (why !== undefined) {
+      return { category: 'work', tone: 'warning', sentence: clip(`${name}: ${why}.`), ...ids };
+    }
     return {
       category: 'work',
       tone,
@@ -219,6 +224,15 @@ function fyiRow(p: Record<string, unknown>, items: FeedInput['items']): Row | nu
       sentence: clip(`${itemName(items, itemId)} skipped: ${str(p.reason) ?? title}.`),
       ...(itemId ? { itemId } : {}),
       ...(goalId ? { goalId } : {}),
+    };
+  }
+  if (code === 'redraft_requeued') {
+    const itemId = str(p.backlog_item_id);
+    return {
+      category: 'work',
+      tone: 'warning',
+      sentence: clip(`${itemName(items, itemId)}: ${title}.`),
+      ...(itemId ? { itemId } : {}),
     };
   }
   if (code === 'plan_attempt') {

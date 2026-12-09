@@ -18,6 +18,7 @@ import { goalHoldFloor } from '../act/goal-hold';
 import type { LandStall } from '../act/land';
 import { VERSION_FIX_ROUNDS, verifyFailedRef } from '../act/version-fix';
 import { currentVersion } from '../current-version';
+import { payloadOf as eventPayload } from '../event-payload';
 import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
 import { budgetRefusedCopy } from './budget-copy';
@@ -57,6 +58,7 @@ export const BLOCKED_CODES = [
   'diagnosis_blocked',
   'version_verify_failed',
   'ci_repair_exhausted',
+  'checks_redraft_exhausted',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
 
@@ -248,6 +250,16 @@ export function blockedCopy(
     }
     case 'ci_repair_exhausted':
       return ciRepairExhaustedCopy(id, detail);
+    case 'checks_redraft_exhausted': {
+      // `detail` is `<item id>\n<title>\n<goal id>\n<why>` (`BlockedTracker`, `createOnGoalEnded`'s `why`).
+      const [ref = '<item id>', title = 'An item', goal = '<goal id>', why = 'no usable checks'] = (
+        detail ?? ''
+      ).split('\n');
+      return {
+        sentence: `${title} stopped. ${why}. Goal: /goals/${goal}.`,
+        fix: `Read the goal's planning turn on the Goals page, then run \`ethos missions idea ${id} ${ref} retry\`, or reject it with \`ethos missions idea ${id} ${ref} reject\`.`,
+      };
+    }
   }
 }
 
@@ -513,6 +525,8 @@ export class BlockedTracker {
     checks.push(['diagnosis_blocked', diag.blocked !== undefined]);
     const verifyFailed = this.#verifyFailed(mission.id);
     checks.push(['version_verify_failed', verifyFailed !== undefined]);
+    const redraftStopped = this.#redraftStopped(mission.id);
+    checks.push(['checks_redraft_exhausted', redraftStopped !== undefined]);
     if (facts.goal !== undefined) {
       const none = facts.goal.awaiting && facts.goal.noChecks === true;
       const unlockable = facts.goal.awaiting && facts.goal.unlockable === true;
@@ -596,7 +610,9 @@ export class BlockedTracker {
                           ? diag.blocked
                           : code === 'version_verify_failed'
                             ? verifyFailed
-                            : detailOf[code],
+                            : code === 'checks_redraft_exhausted'
+                              ? redraftStopped
+                              : detailOf[code],
           // A wait whose cause moved (landing, then CI fixing) shows its new words, as `plan_pending` does.
           code === 'plan_pending' || code === 'waiting_earlier_item',
           yolo,
@@ -655,6 +671,28 @@ export class BlockedTracker {
           error,
         };
       }
+    }
+    return undefined;
+  }
+
+  /**
+   * The first parked item a YOLO redraft stopped (`createOnGoalEnded`: `goal_ended` with `redraft_exhausted`, past
+   * `REDRAFT_CAP`), as `<item id>\n<title>\n<goal id>\n<why>`; the reason ends when the owner retries or rejects it.
+   */
+  #redraftStopped(missionId: string): string | undefined {
+    const { store } = this.#deps;
+    const parked = store.listBacklog(missionId, 'parked');
+    if (parked.length === 0) return undefined;
+    const events = store.listEvents(missionId);
+    for (const item of parked) {
+      const end = events
+        .filter((e) => e.kind === 'goal')
+        .map((e) => eventPayload(e))
+        .filter((p) => p.code === 'goal_ended' && p.item_id === item.id)
+        .at(-1);
+      if (end?.redraft_exhausted !== true) continue;
+      const why = typeof end.why === 'string' ? end.why.replace(/\n/g, ' ') : '';
+      return [item.id, item.title.replace(/\n/g, ' '), String(end.goal_id ?? ''), why].join('\n');
     }
     return undefined;
   }

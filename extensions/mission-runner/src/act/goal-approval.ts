@@ -2,6 +2,7 @@ import type { BacklogItem, Constitution, Mission, MissionStoreNoUpdate } from '@
 import { ITEM_SKIP_TOOL } from '../retry-item';
 import type { MissionAudit } from '../tell/audit';
 import { yoloActive } from '../yolo-active';
+import { redraftWhy } from './redraft';
 
 /** Draft refusals a YOLO mission answers by rejecting the draft (`checks_redraft`), not by waiting for a person. */
 const REDRAFT_CODES: ReadonlySet<string> = new Set(['weak_spec', 'no_draft', 'lock_mismatch']);
@@ -11,9 +12,12 @@ export interface GoalApprovalPort {
   /**
    * Locks the latest drafted checks of a goal parked in `awaiting_approval`, as the mission, at any
    * tier. `not_parked` (the goal is not waiting) is the normal quiet answer; any other refusal
-   * (`weak_spec`, a changed draft) leaves the goal parked.
+   * (`weak_spec`, a changed draft) leaves the goal parked. A `no_draft` refusal may carry `refused`: the short
+   * names of the calls the planning turn had refused (`node -e`, `sh -c`, `$(…)`), from its `plan_ready` event.
    */
-  approveParked(goalId: string): Promise<{ ok: true; tier: string } | { ok: false; code: string }>;
+  approveParked(
+    goalId: string,
+  ): Promise<{ ok: true; tier: string } | { ok: false; code: string; refused?: string[] }>;
   /**
    * READ-ONLY: the reason a goal sits in `needs_review` (the verifier or the runner asked for a person),
    * or null when it does not, plus what a YOLO decision needs (the last attempt's verdict, attempts used
@@ -378,7 +382,10 @@ export class MissionGoalApprover {
       if (await this.#decide(mission.id, goalId, asked)) return {};
       return { review: this.#report(mission.id, item.id, goalId, asked.reason) };
     }
-    if (REDRAFT_CODES.has(result.code) && (await this.#redraft(mission.id, goalId, result.code))) {
+    if (
+      REDRAFT_CODES.has(result.code) &&
+      (await this.#redraft(mission.id, goalId, result.code, result.refused ?? []))
+    ) {
       return {};
     }
     const refId = `goal-approval:${goalId}:${result.code}`;
@@ -403,15 +410,23 @@ export class MissionGoalApprover {
 
   /**
    * `checks_redraft`: a YOLO mission rejects a draft it cannot lock (`port.rejectParked`, never run unverified), so the
-   * goal is cancelled, its item fails and `retryFailedItems` drafts a fresh goal. One `decision` per goal and code.
+   * goal is cancelled and `createOnGoalEnded` sends its item back for a fresh goal (`redraftOf`, at most
+   * `REDRAFT_CAP` times, then the item stops). One `decision` per goal and code; it carries `refused` (the calls the
+   * planning turn had refused), which the next goal's brief and the work row read.
    * False when the port is absent or refused: the goal stays parked with its `fyi`.
    */
-  async #redraft(missionId: string, goalId: string, code: string): Promise<boolean> {
+  async #redraft(
+    missionId: string,
+    goalId: string,
+    code: string,
+    refused: readonly string[],
+  ): Promise<boolean> {
     const { view, audit, port } = this.#deps;
     if (!port.rejectParked) return false;
     const refId = `goal-redraft:${goalId}:${code}`;
     if (view.hasEvent(missionId, 'decision', refId)) return true;
-    const reasoning = `rejected the drafted checks of goal ${goalId} (${code}) so a fresh goal drafts them again, because the mission is YOLO`;
+    const why = redraftWhy(code, refused);
+    const reasoning = `rejected the drafted checks of goal ${goalId} (${why}) so a fresh goal drafts them again, because the mission is YOLO`;
     const done = await port.rejectParked(goalId, reasoning);
     if (!done.ok) return false;
     audit.append({
@@ -428,6 +443,8 @@ export class MissionGoalApprover {
         policy: 'checks_redraft',
         class: null,
         target: goalId,
+        code,
+        ...(refused.length > 0 ? { refused: [...refused] } : {}),
         reasoning,
         alternatives: ['leave the goal parked for the owner'],
         gate: 'approval',

@@ -3,6 +3,7 @@ import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
 import { diagnosesOf } from './diagnose';
+import { redraftPreviousOf } from './redraft';
 
 /** Longest summary line kept per earlier item, and the longest outcome kept for the mission. */
 const SUMMARY_MAX = 200;
@@ -118,10 +119,11 @@ export function buildGoalBrief(input: GoalBriefInput): string {
   const position = sequence === null ? -1 : sequence.findIndex((i) => i.id === item.id);
   const redraft = input.events === undefined ? undefined : redraftNoteOf(item, input.events);
   // A verify goal is told to verify, never to fix what its last run found (the fix items do that).
+  // After a YOLO redraft of a goal that drafted no checks, the line says what was refused (`redraftPreviousOf`).
   const previous =
     input.events === undefined || isVersionVerifyItem(item)
       ? undefined
-      : previousAttemptOf(item, input.events);
+      : (redraftPreviousOf(item, input.events) ?? previousAttemptOf(item, input.events));
   const checks = [
     ...(previous === undefined ? [] : ['## Previous attempt', previous, '']),
     ...(redraft === undefined ? [] : ['## Checks', redraft, '']),

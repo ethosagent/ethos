@@ -55,6 +55,33 @@ describe('createGoalChecksApprover', () => {
     });
   });
 
+  // Live: the planner's `node -e`, `sh -c`, `$(…)` were refused; the redraft names them (goal-runner `plan_ready`).
+  it('a no_draft refusal carries the calls the planning turn had refused', async () => {
+    const port = createGoalChecksApprover({
+      store: {
+        get: () => ({ status: 'awaiting_approval' }) as never,
+        latestDraft: () => null,
+        getEvents: () =>
+          [
+            {
+              eventType: 'plan_ready',
+              payload: {
+                summary: 'Planning drafted no checks',
+                noChecks: true,
+                refused: ['node -e', 'sh -c', '$(…)'],
+              },
+            },
+          ] as never,
+      },
+      review: { approveDraft: async () => ({ tier: 'T2' }) },
+    });
+    expect(await port.approveParked('g1')).toEqual({
+      ok: false,
+      code: 'no_draft',
+      refused: ['node -e', 'sh -c', '$(…)'],
+    });
+  });
+
   it('a review-service refusal is its code, any other error approve_failed', async () => {
     const weak = Object.assign(new Error('no strong check'), { code: 'weak_spec' });
     expect(await rig({ throws: weak }).port.approveParked('g1')).toEqual({

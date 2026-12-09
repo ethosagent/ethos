@@ -1,6 +1,7 @@
 import type { BacklogItem, Goal, GoalEvent, GoalEventType, MissionEvent } from '@ethosagent/types';
 import { diagnosesOf } from '../act/diagnose';
 import { ciFixInFlight, landableCommit } from '../act/landed';
+import { lastRedraftOf, redraftWhy } from '../act/redraft';
 import { clipLine, payloadOf, str } from '../event-payload';
 import { ETHOS_BUG_PARK, retryCounts, skippedByMission } from '../retry-item';
 import { isVersionVerifyItem } from '../think/version-plan';
@@ -120,6 +121,25 @@ function lastDecisionReason(events: readonly MissionEvent[], itemId: string): st
   return str(p.reason) ?? str(p.reasoning);
 }
 
+/**
+ * Why a parked item is parked: the newest of its park-like decisions (an adoption is not one) and its goal ends
+ * that parked it (`goal_ended` with `item_state: parked`: the goal's `why`, else its error, else how it ended).
+ * Live: a redraft's cancel parked an item whose row read its adoption text ("auto-adopted: in grant, in budget").
+ */
+function parkReasonOf(events: readonly MissionEvent[], itemId: string): string | undefined {
+  let reason: string | undefined;
+  for (const e of events) {
+    const p = e.kind === 'decision' || e.kind === 'goal' ? payloadOf(e) : undefined;
+    if (p === undefined) continue;
+    if (e.kind === 'decision' && e.refId === itemId && p.decision !== 'adopt') {
+      reason = str(p.reason) ?? str(p.reasoning) ?? reason;
+    } else if (p.code === 'goal_ended' && p.item_id === itemId && p.item_state === 'parked') {
+      reason = str(p.why) ?? str(p.error) ?? `its goal was ${str(p.status) ?? 'ended'}`;
+    }
+  }
+  return reason;
+}
+
 /** The diagnosis of the item's current goal, if the mission wrote one. */
 function diagnosisOf(item: PhaseItem, events: readonly MissionEvent[]) {
   return diagnosesOf(events, item.id)
@@ -230,7 +250,7 @@ export function goalPhaseOf(
           : diagnosisOf(item, events)?.ethos_bug === true;
       const reason = bug
         ? `suspected Ethos bug: ${diagnosisOf(item, events)?.summary ?? lastDecisionReason(events, item.id) ?? 'parked'}`
-        : (lastDecisionReason(events, item.id) ?? 'parked');
+        : (parkReasonOf(events, item.id) ?? 'parked');
       return withReason({ phase: 'blocked', ...(bug ? { ethosBug: true } : {}) }, reason);
     }
     case 'failed': {
@@ -250,6 +270,14 @@ export function goalPhaseOf(
       );
     }
     case 'adopted': {
+      // Back from a YOLO redraft: say why planning failed and that a fresh goal follows.
+      const redraft = lastRedraftOf(item, events);
+      if (redraft !== undefined) {
+        return withReason(
+          { phase: 'retrying' },
+          `${redraftWhy(redraft.code, redraft.refused)}; retrying with a fresh goal`,
+        );
+      }
       const retries = retryCounts(events, item.id).total;
       return retries > 0
         ? withReason({ phase: 'retrying' }, `retry ${retries}: waiting for its next goal`)

@@ -172,7 +172,16 @@ export function createGoalChecksApprover(d: {
       const goal = d.store.get(goalId);
       if (goal?.status !== 'awaiting_approval') return { ok: false, code: 'not_parked' };
       const draft = d.store.latestDraft(goalId);
-      if (draft === null) return { ok: false, code: 'no_draft' };
+      if (draft === null) {
+        // Why: the calls the planning turn had refused, from its newest `plan_ready` (goal-runner `runPlanningPhase`).
+        const plan = (d.store.getEvents?.(goalId) ?? [])
+          .filter((e) => e.eventType === 'plan_ready')
+          .at(-1)?.payload.refused;
+        const refused = Array.isArray(plan)
+          ? plan.filter((s): s is string => typeof s === 'string')
+          : [];
+        return { ok: false, code: 'no_draft', ...(refused.length > 0 ? { refused } : {}) };
+      }
       try {
         const lock = await d.review.approveDraft({
           goalId,

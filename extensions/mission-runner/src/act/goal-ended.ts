@@ -10,6 +10,7 @@ import { payloadOf } from '../event-payload';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionBudget } from './budget';
 import { findGoalHold } from './goal-hold';
+import { REDRAFT_CAP, redraftEnds, redraftOf, redraftStopText, redraftWhy } from './redraft';
 
 /**
  * The start of the `errorText` a goal runner writes when the goal's cost cap stopped it (goal-runner
@@ -225,7 +226,7 @@ const OUTCOME: Record<
   completed: 'done',
   exhausted: 'failed',
   failed: 'failed',
-  // An owner's cancel is a decision to stop, not a failure to retry.
+  // An owner's cancel is a decision to stop, not a failure to retry (a YOLO redraft's cancel is not: see below).
   cancelled: 'parked',
 };
 
@@ -269,6 +270,31 @@ export function createOnGoalEnded(
       const held = requeued === null ? null : findGoalHold(deps.store, item.missionId, item.id);
       if (held !== null)
         deps.budget.settle(held.id, goal.costUsd ?? 0, missionActor(item.missionId));
+      return;
+    }
+    // The mission's own YOLO redraft cancelled the goal (`checks_redraft`): not an owner's stop. Back to `adopted` for
+    // a fresh goal (the bridge counts `redraftEnds` into its attempt), at most `REDRAFT_CAP` times; then the item
+    // stops, parked with the reason (`checks_redraft_exhausted`), never an owner question. Pinned by
+    // `redraft-requeue.test.ts`.
+    const events = status === 'cancelled' ? deps.store.listEvents(item.missionId) : [];
+    const redraft = status === 'cancelled' ? redraftOf(events, goal.id) : undefined;
+    if (redraft !== undefined) {
+      const before = redraftEnds(events, item.id);
+      const again = before < REDRAFT_CAP;
+      deps.machine.settleBacklogForGoal(goal.id, again ? 'adopted' : 'parked', {
+        status,
+        verificationLevel,
+        extra: again
+          ? {
+              redrafted: true,
+              why: `${redraftWhy(redraft.code, redraft.refused)}; retrying with a fresh goal`,
+            }
+          : { redraft_exhausted: true, why: redraftStopText(before + 1, redraft) },
+      });
+      const hold = findGoalHold(deps.store, item.missionId, item.id);
+      if (hold !== null) {
+        deps.budget.settle(hold.id, goal.costUsd ?? hold.reservedUsd, missionActor(item.missionId));
+      }
       return;
     }
     // A goal the cost cap stopped carries its reason and text on `goal_ended`, which the report tells.

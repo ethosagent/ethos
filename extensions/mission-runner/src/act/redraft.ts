@@ -1,0 +1,175 @@
+import type { BacklogItem, MissionEvent, MissionStoreNoUpdate } from '@ethosagent/types';
+import { payloadOf } from '../event-payload';
+import type { MissionStateMachine } from '../state-machine';
+import type { MissionAudit } from '../tell/audit';
+
+// A YOLO mission's `checks_redraft` (`MissionGoalApprover.#redraft`) cancels a goal whose drafted checks it cannot
+// lock. The cancel is the mission's own, so its item goes back for a fresh goal (`createOnGoalEnded`), at most
+// `REDRAFT_CAP` times; then the item stops with a blocked reason that says why (`checks_redraft_exhausted`).
+// Everything here is derived from events, so it survives a restart. Pinned by `redraft-requeue.test.ts`.
+
+/** Fresh goals an item gets after YOLO rejected its goal's checks, before it stops. */
+export const REDRAFT_CAP = 2;
+
+/** What the `goal_redraft` decision on a goal says: the refusal code and the calls the planning turn had refused. */
+export interface RedraftFacts {
+  code: string;
+  refused: string[];
+}
+
+/** The newest `goal_redraft` decision on `goalId` (refId `goal-redraft:<goal>:<code>`), or undefined. */
+export function redraftOf(
+  events: readonly MissionEvent[],
+  goalId: string,
+): RedraftFacts | undefined {
+  const prefix = `goal-redraft:${goalId}:`;
+  const e = events
+    .filter((x) => x.kind === 'decision' && x.refId?.startsWith(prefix) === true)
+    .at(-1);
+  if (e === undefined) return undefined;
+  const p = payloadOf(e);
+  if (p.tool !== 'goal_redraft') return undefined;
+  const refused = Array.isArray(p.refused)
+    ? p.refused.filter((s): s is string => typeof s === 'string')
+    : [];
+  return { code: e.refId?.slice(prefix.length) ?? '', refused };
+}
+
+/**
+ * Why the drafted checks could not be locked, in one line: "Planning drafted no checks (3 commands refused: node -e,
+ * sh -c, $(…))". The same words as goal-runner's `noChecksSummary` (mission-runner never imports goal-runner).
+ */
+export function redraftWhy(code: string, refused: readonly string[]): string {
+  if (code === 'weak_spec') return 'the drafted checks had no strong check';
+  if (code === 'lock_mismatch')
+    return 'the drafted checks named a file the workspace does not have';
+  if (refused.length === 0) return 'Planning drafted no checks';
+  const n = refused.length;
+  return `Planning drafted no checks (${n} command${n === 1 ? '' : 's'} refused: ${[...new Set(refused)].join(', ')})`;
+}
+
+/** The goal-ended payloads of `itemId`, oldest first, each with its index in `events`. */
+function endsOf(
+  events: readonly MissionEvent[],
+  itemId: string,
+): Array<{ at: number; p: Record<string, unknown> }> {
+  const out: Array<{ at: number; p: Record<string, unknown> }> = [];
+  events.forEach((e, at) => {
+    if (e.kind !== 'goal') return;
+    const p = payloadOf(e);
+    if (p.code === 'goal_ended' && p.item_id === itemId) out.push({ at, p });
+  });
+  return out;
+}
+
+/** True when this goal end is a cancel by the mission's own `checks_redraft`. */
+function isRedraftEnd(events: readonly MissionEvent[], p: Record<string, unknown>): boolean {
+  return (
+    p.status === 'cancelled' &&
+    typeof p.goal_id === 'string' &&
+    redraftOf(events, p.goal_id) !== undefined
+  );
+}
+
+/**
+ * The item's goals that ended cancelled by a YOLO redraft. The bridge adds it to the goal port's `attempt` (as it
+ * adds `seedRequeues`), so the start after a redraft is a NEW goal, never the cancelled one the port would dedupe to.
+ */
+export function redraftEnds(events: readonly MissionEvent[], itemId: string): number {
+  return endsOf(events, itemId).filter(({ p }) => isRedraftEnd(events, p)).length;
+}
+
+/** The line `createOnGoalEnded` records when a redraft stops the item: "The planner drafted no checks 3 times: ...". */
+export function redraftStopText(n: number, facts: RedraftFacts): string {
+  if (facts.code === 'no_draft') {
+    const k = facts.refused.length;
+    const why =
+      k === 0
+        ? 'it ended without proposing checks'
+        : `${k} command${k === 1 ? '' : 's'} refused: ${[...new Set(facts.refused)].join(', ')}`;
+    return `The planner drafted no checks ${n} times: ${why}`;
+  }
+  return `The drafted checks could not be locked ${n} times: ${redraftWhy(facts.code, facts.refused)}`;
+}
+
+/**
+ * When the item's NEWEST goal end is a redraft: the reason to show and brief, else undefined. A later end (a
+ * failure, a seed requeue) clears it.
+ */
+export function lastRedraftOf(
+  item: Pick<BacklogItem, 'id'>,
+  events: readonly MissionEvent[],
+): RedraftFacts | undefined {
+  const last = endsOf(events, item.id).at(-1)?.p;
+  if (last === undefined || !isRedraftEnd(events, last) || typeof last.goal_id !== 'string') {
+    return undefined;
+  }
+  return redraftOf(events, last.goal_id);
+}
+
+/**
+ * The "## Previous attempt" line after a redraft of a goal that drafted no checks: what was refused and the way that
+ * works unattended. Undefined for any other item (a `weak_spec` / `lock_mismatch` redraft has its "## Checks" note).
+ */
+export function redraftPreviousOf(
+  item: Pick<BacklogItem, 'id'>,
+  events: readonly MissionEvent[],
+): string | undefined {
+  const facts = lastRedraftOf(item, events);
+  if (facts === undefined || facts.code !== 'no_draft') return undefined;
+  if (facts.refused.length === 0) {
+    return 'Planning drafted no checks: call goal_propose_checks before the planning turn ends.';
+  }
+  const names = [...new Set(facts.refused)].join(' / ');
+  return `Planning drafted no checks; commands using ${names} are refused unattended: write scripts to files with the file-write tool and run them with plain commands, and call goal_propose_checks before the planning turn ends.`;
+}
+
+/**
+ * Repairs an item parked by a redraft cancel before the cancel re-queued it (a goal ended cancelled by
+ * `checks_redraft`, the item `parked`, no later decision on it, under `REDRAFT_CAP`): it goes back to `adopted` as
+ * `mission:auto` with one `fyi` (`redraft_requeued`), so the next start is a fresh goal. Returns the item ids.
+ */
+export function releaseRedraftParks(
+  deps: {
+    store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listEvents' | 'hasEvent'>;
+    machine: Pick<MissionStateMachine, 'settleParkedBacklog'>;
+    audit: Pick<MissionAudit, 'append'>;
+  },
+  missionId: string,
+): string[] {
+  const parked = deps.store.listBacklog(missionId, 'parked').filter((i) => i.goalId !== null);
+  if (parked.length === 0) return [];
+  const events = deps.store.listEvents(missionId);
+  const out: string[] = [];
+  for (const item of parked) {
+    const last = endsOf(events, item.id).at(-1);
+    if (last === undefined || last.p.goal_id !== item.goalId || last.p.item_state !== 'parked')
+      continue;
+    if (last.p.redraft_exhausted === true || !isRedraftEnd(events, last.p)) continue;
+    const later = events
+      .slice(last.at + 1)
+      .some((e) => e.kind === 'decision' && e.refId === item.id);
+    if (later || redraftEnds(events, item.id) > REDRAFT_CAP) continue;
+    const refId = `redraft-requeue:${item.goalId}`;
+    if (deps.store.hasEvent(missionId, 'fyi', refId)) continue;
+    const facts = redraftOf(events, String(item.goalId));
+    if (facts === undefined) continue;
+    if (deps.machine.settleParkedBacklog(missionId, item.id, 'adopted', 'mission:auto') === null)
+      continue;
+    deps.audit.append({
+      missionId,
+      kind: 'fyi',
+      actor: 'mission:auto',
+      refStore: 'goals',
+      refId,
+      payload: {
+        code: 'redraft_requeued',
+        title: `${redraftWhy(facts.code, facts.refused)}; retrying with a fresh goal`,
+        backlog_item_id: item.id,
+        goal_id: item.goalId,
+      },
+    });
+    out.push(item.id);
+  }
+  return out;
+}
