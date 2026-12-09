@@ -230,7 +230,7 @@ describe('the bridge waits 10 minutes after a seed block', () => {
 
 // Review finding 1: `waiting_earlier_item` waits only for work a PERSON or the verifier is still deciding.
 // A goal that ended done at `verified_host` or `unverified` never gets a checked commit, so waiting for one
-// would stall every later item forever. Enforcer: `ActBridge.#startWait`.
+// would stall every later item forever. Enforcer: `startWaitOf` (act/start-wait.ts).
 describe('the bridge never starts a code goal on top of unaccepted earlier work', () => {
   const earlierThenNext = [
     { id: 'i1', rank: 1, state: 'done' as const, goalId: 'g-old' },

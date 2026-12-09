@@ -9,14 +9,14 @@ import { FsStorage, InMemorySecretsResolver } from '@ethosagent/storage-fs';
 import type { PersonalityConfig } from '@ethosagent/types';
 import { createStandaloneMissions, DisposerStack } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildMissionsService } from '../lib/missions-service';
+import { makeStubPersonalityRegistry } from './test-helpers';
 
-// A pass-through spy: every case below still composes the real standalone runtime.
+// A pass-through spy (vitest hoists it above the imports): every case still composes the real runtime.
 vi.mock('@ethosagent/wiring', async (importOriginal) => {
   const real = await importOriginal<typeof import('@ethosagent/wiring')>();
   return { ...real, createStandaloneMissions: vi.fn(real.createStandaloneMissions) };
 });
-import { buildMissionsService } from '../lib/missions-service';
-import { makeStubPersonalityRegistry } from './test-helpers';
 
 let dataDir: string;
 const stacks: DisposerStack[] = [];
