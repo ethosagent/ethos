@@ -5,6 +5,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
+import { CI_FIX_ROUNDS } from '../act/ci-repair';
 import { breakerEthosBug } from '../act/circuit-breaker';
 import {
   countedDiagnoses,
@@ -19,6 +20,7 @@ import { VERSION_FIX_ROUNDS, verifyFailedRef } from '../act/version-fix';
 import { currentVersion } from '../current-version';
 import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
+import { budgetRefusedCopy } from './budget-copy';
 import { planningDetail, planPendingCopy } from './plan-pending';
 
 /**
@@ -52,6 +54,7 @@ export const BLOCKED_CODES = [
   'diagnosis_exhausted',
   'diagnosis_blocked',
   'version_verify_failed',
+  'ci_repair_exhausted',
 ] as const;
 export type BlockedCode = (typeof BLOCKED_CODES)[number];
 
@@ -303,56 +306,14 @@ export function blockedCopy(
         fix: `Read the failing checks on the Goals page, fix them, then run \`ethos missions idea ${id} ${ref} retry\`.`,
       };
     }
-  }
-}
-
-const money = (n: number): string => `$${Number(n.toFixed(2))}`;
-
-const MACHINE_LIMIT = '`ethos missions settings set maxUsdPerDay <n>`';
-
-/**
- * Words for `goal_budget_refused`. `detail` is `<refusal code>\n<goal hold>\n<cap>\n<used>\n<usd_per_day>`
- * (`BlockedTracker.observe`); an absent or odd one reads as the day cap with no numbers.
- */
-function budgetRefusedCopy(detail?: string): { sentence: string; fix: string } {
-  const [code = 'day_cap', ...nums] = (detail ?? '').split('\n');
-  const [usd, cap, used, perDay] = nums.map((n) => Number(n));
-  const known = [usd, cap, used].every((n) => n !== undefined && Number.isFinite(n));
-  const hold = known ? money(usd as number) : 'its spending limit';
-  const left = known ? money(Math.max(0, (cap as number) - (used as number))) : 'too little';
-  const capped = known ? money(cap as number) : 'the limit';
-  const lower = 'or lower `grant.spend.usd_per_goal`';
-  switch (code) {
-    case 'total_cap':
+    case 'ci_repair_exhausted': {
+      // `detail` is `<goal id>\n<command>\n<reason>` (`BlockedTracker`, `repairCiRed`).
+      const [goal = '<goal id>', command = 'the repository checks', reason = 'see its output'] = (
+        detail ?? ''
+      ).split('\n');
       return {
-        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of the mission's ${capped} total is left.`,
-        fix: `Raise \`grant.spend.usd_total\`, ${lower}, in the mission file (owner only).`,
-      };
-    case 'one_off_cap':
-      return {
-        sentence: `No goal can start: each goal sets aside ${hold}, which is over the ${capped} limit for one spend.`,
-        fix: `Raise \`grant.spend.one_off_max_usd\`, ${lower}, in the mission file (owner only).`,
-      };
-    case 'global_day_cap':
-      return {
-        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of the ${capped} all missions may spend today on this machine is left.`,
-        fix: `Raise the machine limit with ${MACHINE_LIMIT} (owner only), or lower \`grant.spend.usd_per_goal\` in the mission file.`,
-      };
-    case 'no_global_ceiling':
-      return {
-        sentence: 'No goal can start: this machine has no daily spending limit for missions set.',
-        fix: `Set one with ${MACHINE_LIMIT} (owner only).`,
-      };
-    default: {
-      // The machine limit (or this mission's share of it) is the binding one when it sits under the file's.
-      const machine = known && perDay !== undefined && Number.isFinite(perDay) && cap! < perDay;
-      return {
-        sentence: `No goal can start: each goal sets aside ${hold}, and only ${left} of today's ${capped} is left.`,
-        fix: `Raise \`grant.spend.usd_per_day\`, ${lower}, in the mission file (owner only).${
-          machine
-            ? ` The machine limit also caps it: raise it with ${MACHINE_LIMIT} (owner only).`
-            : ''
-        }`,
+        sentence: `The repository checks still fail on the work of goal ${goal} after ${CI_FIX_ROUNDS} rounds of fixes by the mission, so nothing more is merged and the items after it wait. Failing: ${command}. Cause: ${reason}.`,
+        fix: `Read the output with \`git notes --ref=ci-log show mission/${goal}\` in the repository, fix it on the branch \`mission/${goal}\`, then run \`ethos missions show ${id}\` to watch the merge.`,
       };
     }
   }
@@ -494,7 +455,12 @@ export interface BlockedFacts {
    * Whether the merge asked CI and CI was not green, and `blocked`: a done item that only a person can land
    * (`land_blocked`; `MissionLander`'s `LAND_STALLS`).
    */
-  land?: { ciNotGreen: boolean; blocked?: { goalId: string; code: LandStall } };
+  land?: {
+    ciNotGreen: boolean;
+    blocked?: { goalId: string; code: LandStall };
+    /** YOLO spent its CI fix rounds (`ci_repair_exhausted`): the goal, the failing command and the cause. */
+    ciRepairExhausted?: { goalId: string; command: string; reason: string };
+  };
   /** The item the goal starts did not start, and why (`seed_waiting`, `waiting_earlier_item`); absent: none waited. */
   start?: ActBridgeResult['startBlocked'] | undefined;
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
@@ -602,7 +568,20 @@ export class BlockedTracker {
     if (facts.land !== undefined) {
       checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
       checks.push(['land_blocked', facts.land.blocked !== undefined]);
+      checks.push(['ci_repair_exhausted', facts.land.ciRepairExhausted !== undefined]);
     }
+    const ciExhausted = facts.land?.ciRepairExhausted;
+    // The rest of the codes' `detail`, by code (`blockedCopy` reads each one's lines).
+    const detailOf: Partial<Record<BlockedCode, string | undefined>> = {
+      plan_pending: planning,
+      ...(ciExhausted === undefined
+        ? {}
+        : {
+            ci_repair_exhausted: [ciExhausted.goalId, ciExhausted.command, ciExhausted.reason]
+              .map((s) => s.replace(/\n/g, ' '))
+              .join('\n'),
+          }),
+    };
     // `start` is set by every run that reached the goal starts (`undefined` then means nothing waited), so
     // the key's presence says whether to end the reasons; `facts.budget` is set on the same runs.
     if (facts.budget !== undefined || 'start' in facts) {
@@ -648,9 +627,7 @@ export class BlockedTracker {
                           ? diag.blocked
                           : code === 'version_verify_failed'
                             ? verifyFailed
-                            : code === 'plan_pending'
-                              ? planning
-                              : undefined,
+                            : detailOf[code],
         );
       } else clearBlocked(this.#deps, mission, code);
     }

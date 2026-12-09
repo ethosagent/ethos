@@ -101,7 +101,13 @@ function remoteAllowed(a: readonly string[], missionDir: string): boolean {
       );
     }
     case 'notes':
-      return r.length === 3 && r[0] === '--ref=ci' && r[1] === 'show' && isSha(r[2]);
+      // `ci` is the verdict `git_merge` reads; `ci-log` the output a YOLO CI fix item quotes (`ciLogOf`).
+      return (
+        r.length === 3 &&
+        (r[0] === '--ref=ci' || r[0] === '--ref=ci-log') &&
+        r[1] === 'show' &&
+        isSha(r[2])
+      );
     case 'bundle':
       return (
         r.length === 3 &&

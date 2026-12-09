@@ -8,6 +8,7 @@ import type {
 import type { MissionAudit } from '../tell/audit';
 import { landStallFix } from '../tell/blocked';
 import type { AskInput, AskResult } from '../tell/questions';
+import { type CiRepairDeps, ciFailureOf, repairCiRed } from './ci-repair';
 
 /** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
 const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
@@ -28,6 +29,11 @@ export interface LandPort {
    * Absent, the lander cannot tell and never says `yolo_off`.
    */
   yoloOf?(missionId: string): Promise<boolean>;
+  /**
+   * The CI output the repo's hook attached to a red commit (`refs/notes/ci-log`, see `ciFailureOf`), raw; '' when
+   * there is none. Absent, a CI repair's brief says the output was not attached.
+   */
+  ciLogOf?(missionId: string, remote: string, sha: string): Promise<string>;
   /**
    * Runs `git_push` or `git_merge` for the goal's session through the grant gate and the tool
    * itself. A refusal or a failure is `{ ok: false, code }`; nothing here retries. For `ci_not_green`
@@ -59,6 +65,8 @@ export type LandStall = (typeof LAND_STALLS)[number];
 export interface LandResult {
   ciNotGreen: boolean;
   blocked?: { goalId: string; code: LandStall };
+  /** YOLO spent its CI fix rounds on this goal's lineage (`repairCiRed`): `ci_repair_exhausted`, a stop. */
+  ciRepairExhausted?: { goalId: string; command: string; reason: string };
 }
 
 /**
@@ -92,6 +100,8 @@ export interface MissionLanderDeps {
   port: LandPort;
   /** Absent: a `yolo_off` stall only shows the blocked reason, as before. */
   yoloAccepted?: LandYoloAcceptedPort;
+  /** Absent: a red CI is always the owner's `ci_red`, YOLO or not. Present: YOLO repairs it (`repairCiRed`). */
+  ciRepair?: CiRepairDeps;
 }
 
 /**
@@ -107,7 +117,8 @@ export interface MissionLanderDeps {
  * A refusal other than a waiting `ci_not_green` writes ONE `fyi` per goal and code (`hasEvent` on the
  * refId), so a stuck merge is visible without a card every tick. `ci_not_green` while CI is pending
  * or absent writes nothing: it is the normal wait, and the next tick asks again. While CI is red it
- * writes the `fyi` (code `ci_red`) and `ciNotGreen` is true, which `BlockedTracker` counts.
+ * writes the `fyi` (code `ci_red`) and `ciNotGreen` is true, which `BlockedTracker` counts. Under YOLO, with
+ * `ciRepair` wired, a red CI is the mission's to repair instead (`#repairCi`, `repairCiRed`): a fix item, no `ci_red`.
  * A done item whose goal has no landable commit (not `verified`, or `human` without a sha, or no sha) writes
  * ONE `fyi` (code `no_checked_commit`, with a plain `reason` and the fix) and still stops the lane, so the stall
  * is visible; pinned by `mission-land.test.ts` ("cannot land ... writes ONE fyi").
@@ -225,10 +236,40 @@ export class MissionLander {
       // Pending or no CI yet is the normal wait: quiet, asked again next tick. Red is a failure the
       // owner can act on: one `fyi`, and it counts toward `ci_not_green_repeated`.
       if (merged.detail !== 'red') return false;
+      // YOLO repairs a red CI itself: a fix item built on this commit, then the fix lands and this commit with it.
+      const repair = await this.#repairCi(mission.id, item, goalId, goal.verifiedSha, remote, out);
+      if (repair === 'next') continue;
+      if (repair === 'wait') return false;
       this.#block(mission.id, item, goalId, 'ci_red', out);
       return true;
     }
     return false;
+  }
+
+  /**
+   * YOLO's answer to a red CI on `item`'s checked commit (`repairCiRed`): `next` when its fix item is done (the
+   * loop lands the fix, which carries this commit), `wait` while the fix runs or after the rounds are spent
+   * (`out.ciRepairExhausted`), `undefined` when YOLO is off or no repair is wired (the owner's `ci_red`, as before).
+   * No owner question either way. Pinned by `ci-repair.test.ts`.
+   */
+  async #repairCi(
+    missionId: string,
+    item: BacklogItem,
+    goalId: string,
+    sha: string,
+    remote: string,
+    out: LandResult,
+  ): Promise<'next' | 'wait' | undefined> {
+    const { ciRepair, port } = this.#deps;
+    if (ciRepair === undefined || port.yoloOf === undefined) return undefined;
+    if (!(await port.yoloOf(missionId))) return undefined;
+    const raw = (await port.ciLogOf?.(missionId, remote, sha)) ?? '';
+    const r = repairCiRed(ciRepair, { id: missionId }, item, goalId, sha, ciFailureOf(raw));
+    if (r.kind === 'exhausted') {
+      out.ciRepairExhausted = { goalId, command: r.command, reason: r.reason };
+      return 'wait';
+    }
+    return r.done ? 'next' : 'wait';
   }
 
   /**

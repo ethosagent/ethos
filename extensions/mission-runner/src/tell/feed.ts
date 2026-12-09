@@ -237,7 +237,12 @@ function fyiRow(p: Record<string, unknown>, items: FeedInput['items']): Row | nu
   if (code.startsWith('land_') || code.startsWith('canary_') || code.startsWith('rollback')) {
     return {
       category: 'landing',
-      tone: code === 'canary_healthy' ? 'success' : 'warning',
+      tone:
+        code === 'canary_healthy'
+          ? 'success'
+          : code === 'land_ci_repair_exhausted'
+            ? 'error'
+            : 'warning',
       sentence: clip(`${title}.`),
     };
   }

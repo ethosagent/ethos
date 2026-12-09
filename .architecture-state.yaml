@@ -313,10 +313,10 @@ register_anchors:
     - { path: packages/wiring/src/mission-git-transfer.ts, line: 91, contains: "const DEFAULT_EXCLUDES" }
 
   G-MSN-GITHOST:
-    - { path: packages/wiring/src/mission-host-git.ts, line: 238, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 244, contains: "export function createHostGitExec" }
     - { path: packages/wiring/src/mission-host-git.ts, line: 77, contains: "function remoteAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 142, contains: "function stagingAllowed" }
-    - { path: packages/wiring/src/mission-host-git.ts, line: 207, contains: "function verifyAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 148, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 213, contains: "function verifyAllowed" }
 
   G-MSN-CI:
     - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
@@ -344,12 +344,12 @@ register_anchors:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
     - { path: extensions/mission-runner/src/think/version-plan.ts, line: 77, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
-    - { path: extensions/mission-runner/src/act/land.ts, line: 118, contains: "export class MissionLander" }
-    - { path: extensions/mission-runner/src/act/land.ts, line: 170, contains: "const names = [base" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 129, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 181, contains: "const names = [base" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 286, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 413, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 374, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 252, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }

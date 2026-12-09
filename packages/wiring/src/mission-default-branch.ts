@@ -50,6 +50,31 @@ export async function isAncestorOf(
   return r.code === 0;
 }
 
+/** The most bytes of a `refs/notes/ci-log` note read; `ciFailureOf` cuts it further. */
+const CI_LOG_READ_MAX = 64 * 1024;
+
+/**
+ * The CI output the repo's hook attached to commit `sha` of the granted bare repo `remote`: the note under
+ * `refs/notes/ci-log` (one allow-listed `notes --ref=ci-log show <sha>`, `remoteAllowed` in mission-host-git.ts),
+ * at most `CI_LOG_READ_MAX` characters; '' when there is none, the read is refused or `sha` is malformed.
+ * `LandPort.ciLogOf`: the brief of a YOLO CI fix item (`repairCiRed`). Pinned by `mission-ci-log.test.ts`.
+ */
+export async function ciLogOf(
+  exec: GitExec,
+  missionId: string,
+  remote: string,
+  sha: string,
+): Promise<string> {
+  if (!SHA.test(sha)) return '';
+  const where = { cwd: remote, missionId, where: 'remote' } as const;
+  try {
+    const r = await exec(['--git-dir', remote, 'notes', '--ref=ci-log', 'show', sha], where);
+    return r.code === 0 ? r.stdout.slice(0, CI_LOG_READ_MAX) : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * The commit `branch` points at on the granted bare repo `remote`, or '' when it is absent, unreadable or not a
  * plain branch name (one allow-listed `rev-parse --verify refs/heads/<branch>^{commit}`). `LandPort.branchTip`:

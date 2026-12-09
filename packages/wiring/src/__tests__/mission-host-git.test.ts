@@ -71,6 +71,7 @@ describe('createHostGitExec', () => {
       ['--git-dir', REMOTE, 'merge-base', '--is-ancestor', SHA, SHA],
       ['--git-dir', REMOTE, 'for-each-ref', '--format=%(objectname)', 'refs/heads/feat/x'],
       ['--git-dir', REMOTE, 'notes', '--ref=ci', 'show', SHA],
+      ['--git-dir', REMOTE, 'notes', '--ref=ci-log', 'show', SHA],
       ['--git-dir', REMOTE, 'update-ref', 'refs/heads/main', SHA, SHA],
       ['--git-dir', REMOTE, 'update-ref', '-d', 'refs/heads/feat/x', SHA],
       [
@@ -142,6 +143,8 @@ describe('createHostGitExec', () => {
       ['--git-dir', REMOTE, 'hook', 'run', 'post-receive'],
       ['--git-dir', REMOTE, 'notes', '--ref=ci', 'add', '-m', 'green', SHA],
       ['--git-dir', REMOTE, 'notes', '--ref=other', 'show', SHA],
+      ['--git-dir', REMOTE, 'notes', '--ref=ci-log', 'add', '-m', 'x', SHA],
+      ['--git-dir', REMOTE, 'notes', '--ref=ci-log', 'show', 'HEAD'],
       ['--git-dir', REMOTE, '-c', 'core.hooksPath=/tmp/evil', 'rev-parse', '--verify', 'HEAD'],
       ['-c', 'core.hooksPath=/tmp/evil', '--git-dir', REMOTE, 'rev-parse', '--verify', 'HEAD'],
       ['--git-dir', REMOTE, 'update-ref', 'refs/notes/ci', SHA],

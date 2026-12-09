@@ -14,7 +14,7 @@ import type { MissionStoreNoUpdate } from '@ethosagent/types';
 import type { ActParts } from './compose-missions-act';
 import type { QuestionPartsDeps } from './compose-missions-questions';
 import type { ComposeMissionsDeps } from './compose-missions-types';
-import { branchTipOf, onDefaultBranch } from './mission-default-branch';
+import { branchTipOf, ciLogOf, onDefaultBranch } from './mission-default-branch';
 import { diagnosePrompt, planPrompt, premortemPrompt } from './mission-think-prompts';
 import { createMissionDiagnoseTurn, createMissionThinkTurn } from './mission-think-turn';
 import { tickLockState } from './mission-tick-lock';
@@ -134,7 +134,10 @@ export function buildThinkParts(d: ThinkPartsDeps): ThinkParts {
               branchTipOf(gitExec, missionId, remote, branch),
             call: landTool,
             yoloOf,
+            ciLogOf: (missionId, remote, sha) => ciLogOf(gitExec, missionId, remote, sha),
           },
+          // YOLO repairs a red CI with a fix item instead of telling the owner (`repairCiRed`).
+          ciRepair: { store: view, audit: d.audit },
           ...(recordReview !== undefined && d.questions !== undefined
             ? {
                 yoloAccepted: createLandYoloAcceptedPort(deps.goalStore, recordReview, d.questions),
