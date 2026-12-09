@@ -450,15 +450,19 @@ function widerHardline(before: Widenable['grant'], after: Widenable['grant']): b
 export const DEFAULT_GOAL_USD = 3;
 
 /**
- * The cap one goal runs under (its `maxCostUsd`): `usd_per_goal`, else `DEFAULT_GOAL_USD` clamped
- * to `usd_per_day` and `one_off_max_usd`. No spend block keeps the default, so the budget check
+ * The most one goal runs under: `usd_per_goal` clamped to `one_off_max_usd`, else `DEFAULT_GOAL_USD` clamped
+ * to `usd_per_day` and `one_off_max_usd`; the bridge may start it with less (`sizeGoalHold`, the budget left).
+ * No spend block keeps the default, so the budget check
  * still refuses the goal (a cap of 0 would pass it). Pinned by `charter-goal-cap.test.ts`.
  */
 export function goalCapUsd(grant: { spend?: MissionGrantSpend | undefined } | undefined): number {
   const s = grant?.spend;
   if (s === undefined) return DEFAULT_GOAL_USD;
-  if (s.usd_per_goal !== undefined) return s.usd_per_goal;
-  return Math.min(DEFAULT_GOAL_USD, s.usd_per_day, s.one_off_max_usd ?? Number.POSITIVE_INFINITY);
+  const oneOff = s.one_off_max_usd ?? Number.POSITIVE_INFINITY;
+  // Clamped, not refused (finding 2): a live charter with usd_per_goal over one_off_max_usd keeps loading,
+  // and its goals hold what one spend may take instead of being refused `one_off_cap` forever.
+  if (s.usd_per_goal !== undefined) return Math.min(s.usd_per_goal, oneOff);
+  return Math.min(DEFAULT_GOAL_USD, s.usd_per_day, oneOff);
 }
 
 /**

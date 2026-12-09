@@ -65,7 +65,7 @@ describe('the bridge reserves a goal estimate before the goal exists', () => {
   });
 
   it('stops at the first cap refusal: one refusal event pair per tick, and the run reports it', async () => {
-    // Day cap 1.5, $1 per goal: o1 starts, o2 is refused, o3 is not even tried (same estimate).
+    // Day cap 1.5, $1 per goal: o1 starts, o2 is refused, o3 is not even tried (the same $1 hold).
     const { h } = hostWith(3, { caps: async () => ({ dayUsd: 1.5, globalDayUsd: 100 }) });
     const out = await run(h);
     expect(out.goals).toHaveLength(1);
@@ -157,6 +157,39 @@ describe('the goal end settles its hold', () => {
     expect(() =>
       ended(h)({ id: 'g-web', origin: 'web', costUsd: 5 }, 'completed', null),
     ).not.toThrow();
+  });
+});
+
+describe('sizes the hold to what the budget has left (audit finding 2)', () => {
+  const capsOf = (dayUsd: number, more: Record<string, number> = {}) => ({
+    caps: async () => ({ dayUsd, globalDayUsd: 100, ...more }),
+    estimateUsd: (item: { id: string }) => (item.id === 'o3' ? 0.5 : 3),
+  });
+
+  it('a $3 cap with $4 left today: the first goal holds $3, the next starts with the $1 left', async () => {
+    const { h, goals } = hostWith(2, capsOf(4));
+    const out = await run(h);
+    expect(out.goals).toHaveLength(2);
+    expect(goals.calls.map((c) => c.maxCostUsd)).toEqual([3, 1]);
+    expect(holds(h).map((r) => r.reservedUsd)).toEqual([3, 1]);
+    expect(out.budgetRefused).toBeUndefined();
+  });
+
+  it('the hold never passes the one-off cap', async () => {
+    const { h, goals } = hostWith(1, capsOf(10, { oneOffMaxUsd: 2 }));
+    await run(h);
+    expect(goals.calls[0]?.maxCostUsd).toBe(2);
+  });
+
+  it('under the floor the floor is asked for and refused; a smaller hold after it is still tried', async () => {
+    // $3.6 a day: o1 holds $3; o2 would get $0.6, under the $1 floor, so it asks $1 and is refused;
+    // o3 (a $0.5 cap, under the refused $1) still fits and starts.
+    const { h, goals } = hostWith(3, capsOf(3.6));
+    const out = await run(h);
+    expect(out.budgetRefused).toMatchObject({ code: 'day_cap', usd: 1 });
+    expect(goals.calls.map((c) => c.maxCostUsd)).toEqual([3, 0.5]);
+    const states = Object.fromEntries(h.store.listBacklog('m1').map((i) => [i.id, i.state]));
+    expect(states).toEqual({ o1: 'in_goal', o2: 'adopted', o3: 'in_goal' });
   });
 });
 

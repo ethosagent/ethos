@@ -87,6 +87,33 @@ describe('plan_pending', () => {
     expect(r.events().at(-1)).toMatchObject({ code: 'plan_pending', cleared: true });
   });
 
+  it.each([
+    ['day_cap', /waiting for today's spending limit/, /^Nothing to do/],
+    ['global_day_cap', /waiting for today's spending limit/, /^Nothing to do/],
+    ['total_cap', /total budget is used up/, /^This is a stop/],
+  ])(
+    'a refused planning hold (%s) reads as a budget wait, not a rejected attempt (finding 4)',
+    (refusal, sentence, fix) => {
+      const r = planningRig();
+      r.attempt('items.0.check: too big');
+      r.h.audit.append({
+        missionId: 'm1',
+        kind: 'fyi',
+        actor: 'system',
+        refStore: 'missions',
+        refId: `plan_budget:sha-1:${refusal}`,
+        payload: { code: 'plan_budget_wait', version_id: 'v0', plan_budget_wait: 'sha-1', refusal },
+      });
+      r.observe();
+      r.observe();
+      const open = r.opened().at(-1);
+      expect(open?.code).toBe('plan_pending');
+      expect(open?.sentence).toMatch(sentence);
+      expect(open?.sentence).not.toContain('rejected');
+      expect(open?.fix).toMatch(fix);
+    },
+  );
+
   it('an unlocked version with an empty backlog is still no_item_source, not plan_pending', () => {
     const r = planningRig('scoped');
     r.observe();

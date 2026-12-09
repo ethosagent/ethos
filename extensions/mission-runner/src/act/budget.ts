@@ -188,24 +188,57 @@ export class MissionBudget {
     return freed;
   }
 
-  async reserve(input: ReserveInput): Promise<ReserveOutcome> {
-    let caps = await this.#deps.caps(input.missionId);
-    const { store, audit } = this.#deps;
+  /** The mission's caps with the market share applied to its day cap (what `reserve` checks against). */
+  async #capsNow(missionId: string): Promise<MissionBudgetCaps> {
+    const caps = await this.#deps.caps(missionId);
     if (
-      this.#deps.market &&
-      caps.globalDayUsd !== undefined &&
-      Number.isFinite(caps.globalDayUsd)
+      !this.#deps.market ||
+      caps.globalDayUsd === undefined ||
+      !Number.isFinite(caps.globalDayUsd)
     ) {
-      // Fails closed: a mission the provider does not list gets the floor share, not its full grant.
-      // Shares are read outside the store transaction: a stale list drifts fair share only; the
-      // global cap stays atomic in `reserveBudgetRow` (BEGIN IMMEDIATE, `reservations.test.ts`).
-      // An absent mission gets the floor it would have as the n+1th (`budget-market.test.ts`, "a
-      // mission absent from a crowded list ..."), so the listed shares plus its own stay within 1.
-      const listed = progressShares(await this.#deps.market.progress());
-      const share =
-        listed.get(input.missionId) ?? Math.min(MARKET_FLOOR, 1 / (2 * (listed.size + 1)));
-      caps = { ...caps, dayUsd: Math.min(caps.dayUsd, share * caps.globalDayUsd) };
+      return caps;
     }
+    // Fails closed: a mission the provider does not list gets the floor share, not its full grant.
+    // Shares are read outside the store transaction: a stale list drifts fair share only; the
+    // global cap stays atomic in `reserveBudgetRow` (BEGIN IMMEDIATE, `reservations.test.ts`).
+    // An absent mission gets the floor it would have as the n+1th (`budget-market.test.ts`, "a
+    // mission absent from a crowded list ..."), so the listed shares plus its own stay within 1.
+    const listed = progressShares(await this.#deps.market.progress());
+    const share = listed.get(missionId) ?? Math.min(MARKET_FLOOR, 1 / (2 * (listed.size + 1)));
+    return { ...caps, dayUsd: Math.min(caps.dayUsd, share * caps.globalDayUsd) };
+  }
+
+  /**
+   * The most one new hold of `missionId` could take now: the least of its day left (market share applied),
+   * its total left, its one-off cap and the all-missions day left; never below 0, `Infinity` with no cap.
+   * ADVISORY (it sizes a goal's hold, `sizeGoalHold`): `reserve` stays the race-free check. Pinned by
+   * `bridge-budget.test.ts` ("sizes the hold").
+   */
+  async room(missionId: string): Promise<number> {
+    const caps = await this.#capsNow(missionId);
+    const { store } = this.#deps;
+    const nowMs = (this.#deps.now ?? Date.now)();
+    const day = new Date(nowMs).toISOString().slice(0, 10);
+    const used = (d: { spentUsd: number; heldUsd: number }) => d.spentUsd + d.heldUsd;
+    let room = caps.dayUsd - used(store.spentToday(day, missionId));
+    if (caps.oneOffMaxUsd !== undefined) room = Math.min(room, caps.oneOffMaxUsd);
+    if (caps.totalUsd !== undefined) {
+      let total = 0;
+      for (const r of store.listReservations(missionId)) {
+        if (r.state === 'spent') total += r.spentUsd ?? r.reservedUsd;
+        else if (r.state === 'held' && Date.parse(r.expiresAt) > nowMs) total += r.reservedUsd;
+      }
+      room = Math.min(room, caps.totalUsd - total);
+    }
+    if (caps.globalDayUsd !== undefined) {
+      room = Math.min(room, caps.globalDayUsd - used(store.spentToday(day)));
+    }
+    return Math.max(0, room);
+  }
+
+  async reserve(input: ReserveInput): Promise<ReserveOutcome> {
+    const caps = await this.#capsNow(input.missionId);
+    const { store, audit } = this.#deps;
     const now = this.#deps.now ?? Date.now;
     return store.atomic(() => {
       const r = store.reserveBudget({

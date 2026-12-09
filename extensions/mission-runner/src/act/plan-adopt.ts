@@ -17,6 +17,7 @@ import {
   repairItemIds,
   scopeOpen,
 } from './adopt-conditions';
+import { goalHoldFloor } from './goal-hold';
 import { clipText } from './text-limits';
 
 export interface PlanAdoptDeps {
@@ -97,7 +98,8 @@ async function verdictOf(
   const repairIds = repairItemIds(deps.store.listEvents(mission.id));
   const grant = inGrant(mission, charter, grantTextOf(item, repairIds));
   if (!grant.ok) return grant;
-  const budget = await fitsBudget(mission, deps.estimateUsd(item), {
+  // The least its goal could start with (`goalHoldFloor`): the start sizes the hold to the budget left.
+  const budget = await fitsBudget(mission, goalHoldFloor(deps.estimateUsd(item)), {
     store: deps.store,
     caps: deps.caps,
     nowMs: (deps.now ?? Date.now)(),

@@ -14,7 +14,7 @@ import {
 } from '../tell/blocked';
 import { briefPort, CHARTER, goalPort, hostSetup } from './bridge-fixtures';
 
-function rig(over: { spent?: number; v0State?: string } = {}) {
+function rig(over: { spent?: number; held?: number; v0State?: string } = {}) {
   const h = hostSetup({
     level: 1,
     mode: 'yolo',
@@ -24,7 +24,7 @@ function rig(over: { spent?: number; v0State?: string } = {}) {
   const store = {
     ...h.view,
     ...(over.spent !== undefined
-      ? { spentToday: () => ({ spentUsd: over.spent as number, heldUsd: 0 }) }
+      ? { spentToday: () => ({ spentUsd: over.spent as number, heldUsd: over.held ?? 0 }) }
       : {}),
     ...(over.v0State !== undefined
       ? {
@@ -265,22 +265,35 @@ describe('blocked events: one case per code', () => {
     expect(r.opened().map((x) => x.p.code)).toEqual(['budget_exhausted']);
   });
 
+  it.each([
+    [2, 8, false],
+    [9.5, 0, true],
+  ])(
+    'budget_exhausted counts spend, not a running goal hold: $%s spent, $%s held -> %s (finding 5)',
+    (spent, held, open) => {
+      const r = rig({ spent, held });
+      withItem(r);
+      r.observe();
+      expect(r.opened().some((x) => x.p.code === 'budget_exhausted')).toBe(open);
+    },
+  );
+
   it('goal_budget_refused: a day-cap refusal opens at once with the numbers and the fix, a started goal clears it', () => {
     const r = rig();
     withItem(r);
-    r.observe({ budget: { refused: { code: 'day_cap', usd: 10, capUsd: 10, usedUsd: 4.04 } } });
+    r.observe({ budget: { refused: { code: 'day_cap', usd: 1, capUsd: 10, usedUsd: 9.4 } } });
     const open = r.opened();
     expect(open.map((x) => x.p.code)).toEqual(['goal_budget_refused']);
     expect(open[0]?.p.sentence).toBe(
-      "No goal can start: each goal sets aside $10, and only $5.96 of today's $10 is left.",
+      "No goal can start today: the next goal needs at least $1, and only $0.6 of today's $10 is left.",
     );
     expect(open[0]?.p.fix).toBe(
-      'Raise `grant.spend.usd_per_day`, or lower `grant.spend.usd_per_goal`, in the mission file (owner only).',
+      'Nothing to do: goals start again on their own when the day limit resets (00:00 UTC). To start sooner, raise `grant.spend.usd_per_day` in the mission file (owner only).',
     );
     const status = openBlockedOf(r.h.store.listEvents('m1'));
     expect(status?.code).toBe('goal_budget_refused');
     // The same refusal on the next tick is the same row.
-    r.observe({ budget: { refused: { code: 'day_cap', usd: 10, capUsd: 10, usedUsd: 4.04 } } });
+    r.observe({ budget: { refused: { code: 'day_cap', usd: 1, capUsd: 10, usedUsd: 9.4 } } });
     expect(r.events()).toHaveLength(1);
     // A tick that started a goal ends it.
     r.observe({ budget: {} });

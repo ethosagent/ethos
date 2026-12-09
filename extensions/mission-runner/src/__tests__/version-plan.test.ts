@@ -201,6 +201,22 @@ describe('MissionPlanner.ensure', () => {
     expect(fyis('plan_fallback')).toHaveLength(1);
   });
 
+  it('a refused planning hold is a budget wait, never a plan attempt (finding 4)', async () => {
+    const refused = new Error('think_budget_day_cap');
+    const llm = scripted([refused, refused, refused, refused, { items: [item('first')] }]);
+    const { w, p, lockV0, planItems, fyis } = planner(llm.port);
+    await lockV0();
+    for (let n = 0; n <= MAX_PLAN_ATTEMPTS; n++) {
+      expect(await p.ensure(w.h.mission())).toBe('budget_wait');
+    }
+    // No attempt is spent, so no fallback is written; the wait is noted once per refusal kind and day.
+    expect(fyis('plan_attempt')).toEqual([]);
+    expect(fyis('plan_fallback')).toEqual([]);
+    expect(fyis('plan_budget_wait')).toHaveLength(1);
+    expect(await p.ensure(w.h.mission())).toBe('planned');
+    expect(planItems().length).toBeGreaterThan(1);
+  });
+
   it('records why a plan was rejected and hands that reason to the next attempt', async () => {
     const tooLong = { items: [item('first', { check: 'y'.repeat(1001) })] };
     const llm = scripted([tooLong, { items: [item('first')] }]);

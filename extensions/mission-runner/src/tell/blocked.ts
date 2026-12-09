@@ -14,6 +14,7 @@ import {
   ethosBugSentence,
 } from '../act/diagnose';
 import { SEED_BLOCK } from '../act/goal-ended';
+import { goalHoldFloor } from '../act/goal-hold';
 import type { LandStall } from '../act/land';
 import { VERSION_FIX_ROUNDS, verifyFailedRef } from '../act/version-fix';
 import { currentVersion } from '../current-version';
@@ -469,7 +470,23 @@ export class BlockedTracker {
     const planning = planningDetail(store, mission.id);
     const checks: Array<[BlockedCode, boolean]> = [
       ['posture_unknown', false],
-      ['budget_exhausted', perDay !== undefined && spent.spentUsd + spent.heldUsd >= perDay],
+      // Finding 5: committed spend only (a running goal's hold is not "used up"), against the least a goal
+      // can start with (`goalHoldFloor` of the goal cap; `goalCapUsd` in charter.ts would be an import cycle,
+      // and its default of $3 is above the floor, so the cap's other clamps give the same floor).
+      [
+        'budget_exhausted',
+        perDay !== undefined &&
+          (perDay <= 0 ||
+            perDay - spent.spentUsd <
+              goalHoldFloor(
+                Math.min(
+                  charter.grant.spend?.usd_per_goal ?? perDay,
+                  charter.grant.spend?.one_off_max_usd ?? perDay,
+                  perDay,
+                ),
+              ) -
+                1e-9),
+      ],
       ['v0_unlocked', first !== undefined && !VERSION_LIVE.has(first.state)],
       ['plan_pending', planning !== undefined],
       ['no_item_source', planning === undefined && store.listBacklog(mission.id).length === 0],

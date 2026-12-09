@@ -214,7 +214,12 @@ export type PlanOutcome =
   | 'fallback'
   | 'not_ready'
   /** The model answered after the mission left `active` or the version's spec changed: nothing is written. */
-  | 'discarded';
+  | 'discarded'
+  /** The planning turn's budget hold was refused (`think_budget_<code>`): no attempt counted, a `plan_budget_wait` fyi. */
+  | 'budget_wait';
+
+/** The refusal code in a planning turn's `think_budget_<code>` throw (wiring `createMissionThinkTurn`), or undefined. */
+const THINK_BUDGET = /^think_budget_(\w+)/;
 
 /**
  * Turns a locked version's done-when into backlog items (the Think half of Think to Act).
@@ -223,7 +228,9 @@ export type PlanOutcome =
  * tick: a valid answer is written as `proposed` items (`sourceKind: 'plan'`, `versionId` set, rank in
  * order, one `backlog_item` event each, in one transaction). A throw or an unparseable answer writes an
  * `fyi` marker `{plan_attempt: <spec sha>, outcome, reason}`; markers are the attempt count, so the cap
- * `MAX_PLAN_ATTEMPTS` holds across ticks and restarts (limitation: no back-off between attempts). With
+ * `MAX_PLAN_ATTEMPTS` holds across ticks and restarts (limitation: no back-off between attempts). A refused
+ * planning hold (`think_budget_<code>`) made no model call, so it is no attempt: `budget_wait` and one
+ * `plan_budget_wait` fyi per refusal and UTC day (`planningDetail` shows it as a budget wait). With
  * no port or the cap reached it writes ONE item whose body is the version's done-when plus an `fyi`
  * `plan_fallback`. Every written plan, the fallback too, ends with the version's verify item (plan C1:
  * `versionVerifyItemId`, title "Verify <v> on main", body `versionVerifyBody`, `backlog_item` role
@@ -293,6 +300,7 @@ export class MissionPlanner {
     const stateBefore = store.getMission(mission.id)?.state;
     let raw: unknown;
     let threw = false;
+    let refusal: string | undefined;
     try {
       raw = await this.#deps.llm.draft({
         missionId: mission.id,
@@ -301,13 +309,35 @@ export class MissionPlanner {
         ...(checks.length > 0 ? { premortemChecks: checks } : {}),
         ...(previousRejection === undefined ? {} : { previousRejection }),
       });
-    } catch {
+    } catch (err) {
       threw = true;
+      refusal = THINK_BUDGET.exec(err instanceof Error ? err.message : '')?.[1];
     }
     // The draft may have run with the caller's write lock given back (`outsideTickLock`): the owner
     // can have paused or stopped the mission, or changed the spec, meanwhile. Pinned by `think-stale.test.ts`.
     if (!this.#stillCurrent(mission.id, stateBefore, version.versionId, specSha256)) {
       return 'discarded';
+    }
+    if (threw && refusal !== undefined) {
+      // Finding 4: no model call was made, so this is no attempt: a budget wait, noted once per refusal and UTC day.
+      const refId = `plan_budget:${specSha256}:${refusal}:${new Date().toISOString().slice(0, 10)}`;
+      if (!store.hasEvent(mission.id, 'fyi', refId)) {
+        this.#deps.audit.append({
+          missionId: mission.id,
+          kind: 'fyi',
+          actor: 'system',
+          refStore: 'missions',
+          refId,
+          payload: {
+            code: 'plan_budget_wait',
+            title: `plan_budget_wait: ${version.versionId} (${refusal})`,
+            version_id: version.versionId,
+            plan_budget_wait: specSha256,
+            refusal,
+          },
+        });
+      }
+      return 'budget_wait';
     }
     if (threw) {
       return this.#failed(mission, version, specSha256, 'error', 'the planning turn failed');

@@ -99,6 +99,11 @@ describe('goalCapUsd: what one goal may spend', () => {
   it('the charter value is used, as written', () => {
     expect(goalCapUsd({ spend: { usd_per_day: 10, usd_per_goal: 7 } })).toBe(7);
   });
+  it('a charter value over one_off_max_usd is clamped to it, so no goal hold is refused as one_off_cap (finding 2)', () => {
+    expect(goalCapUsd({ spend: { usd_per_day: 10, usd_per_goal: 7, one_off_max_usd: 4 } })).toBe(4);
+    // The clamp is no widening: dropping the one-off cap later is.
+    expect(parseCharter(y({ usd_per_day: 10, usd_per_goal: 7, one_off_max_usd: 4 })).ok).toBe(true);
+  });
   it('no spend grant keeps the default, so the budget check still refuses it', () => {
     expect(goalCapUsd({})).toBe(3);
     expect(goalCapUsd(undefined)).toBe(3);

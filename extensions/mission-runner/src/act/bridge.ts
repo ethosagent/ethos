@@ -29,7 +29,13 @@ import { reissuedFixes } from './ci-repair';
 import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
 import { releaseEndedLinks, seedRequeues } from './goal-ended';
-import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
+import {
+  findGoalHold,
+  GOAL_HOLD_TTL_MS,
+  goalHoldFloor,
+  newGoalHoldId,
+  sizeGoalHold,
+} from './goal-hold';
 import { adoptPlanItems } from './plan-adopt';
 import {
   BUILTIN_CODING_AGENT,
@@ -208,8 +214,11 @@ export interface ActBridgeDeps {
   goals: MissionGoalPort;
   /** What a failed item's diagnosis reads and alerts through (plan D1, `retryFailedItems`). */
   diagnose: DiagnoseDeps;
-  /** Holds a goal's estimate before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`). */
-  budget: Pick<MissionBudget, 'reserve' | 'release'>;
+  /**
+   * Holds a goal's cap before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`).
+   * `room` sizes the hold to what the budget has left (`sizeGoalHold`); absent, the whole cap is asked for.
+   */
+  budget: Pick<MissionBudget, 'reserve' | 'release'> & Partial<Pick<MissionBudget, 'room'>>;
   /** Read per run, so turning `missions.allowYolo` off takes effect on the next one. */
   constitution: () => Promise<Constitution>;
   /** The mission's caps now (the same function `MissionBudget` takes). */
@@ -253,8 +262,8 @@ export interface ActBridgeResult {
   waiting: string[];
   goals: Array<{ itemId: string; goalId: string }>;
   /**
-   * The budget refused the goal hold this run: the run stops at the first refusal (every goal
-   * holds the same estimate, so the rest would be refused the same way). `BlockedTracker` shows it
+   * The budget refused a goal hold this run (the first refusal; `usd` is the hold asked for): later items
+   * whose hold is at least `usd` are not tried this run, smaller holds still are. `BlockedTracker` shows it
    * as `goal_budget_refused`; pinned by `bridge-budget.test.ts`.
    */
   budgetRefused?: { code: MissionBudgetRefusalCode; usd: number; capUsd: number; usedUsd: number };
@@ -469,11 +478,16 @@ export class ActBridge {
     const { store } = this.#deps;
     const grant = inGrant(mission, charter, option);
     if (!grant.ok) return grant;
-    const budget = await fitsBudget(mission, this.#deps.estimateUsd(draft, charter), {
-      store,
-      caps: this.#deps.caps,
-      nowMs: (this.#deps.now ?? Date.now)(),
-    });
+    // The least its goal could start with (`goalHoldFloor`): the start sizes the hold to the budget left.
+    const budget = await fitsBudget(
+      mission,
+      goalHoldFloor(this.#deps.estimateUsd(draft, charter)),
+      {
+        store,
+        caps: this.#deps.caps,
+        nowMs: (this.#deps.now ?? Date.now)(),
+      },
+    );
     if (!budget.ok) return budget;
     return scopeOpen(mission, draft, store.listVersions(mission.id), this.#deps.isBug);
   }
@@ -581,16 +595,28 @@ export class ActBridge {
         }
         if (agent.name !== BUILTIN_CODING_AGENT) runner = { kind: 'acp', agent: agent.name };
       }
-      // The estimate is held BEFORE the goal exists (a claim retried after a crash reuses its hold);
+      // The hold is taken BEFORE the goal exists (a claim retried after a crash reuses its hold);
       // a refused hold means no goal: the item goes back to `adopted` for a later tick.
       const estimate = this.#deps.estimateUsd(item, charter);
-      const maxCostUsd = verifyOnly ? Math.min(VERIFY_GOAL_USD, estimate) : estimate;
-      let holdId = findGoalHold(store, mission.id, item.id)?.id;
+      const want = verifyOnly ? Math.min(VERIFY_GOAL_USD, estimate) : estimate;
+      const existing = findGoalHold(store, mission.id, item.id);
+      let holdId = existing?.id;
+      // Finding 2: the cap cut to what the budget has left, never under the floor (`sizeGoalHold`); a retried
+      // claim keeps the hold it already took, so its goal runs under that same amount.
+      const maxCostUsd =
+        existing !== null
+          ? Math.min(want, existing.reservedUsd)
+          : sizeGoalHold(want, (await budget.room?.(mission.id)) ?? Number.POSITIVE_INFINITY);
       if (holdId === undefined) {
-        // Every goal holds the same estimate: once one is refused, the rest would be refused the
-        // same way, so they wait for the next tick without a refusal event each. An item that
-        // already has a hold (a retried claim) is not affected.
-        if (out.budgetRefused !== undefined) {
+        // Once a hold of X is refused, a hold of X or more would be refused the same way this run, so such
+        // items wait for the next tick without a refusal event each. A smaller hold (a verify item, a goal
+        // with a lower cap) is still tried, except with no machine ceiling, which refuses any amount. An item
+        // that already has a hold (a retried claim) is not affected.
+        const refused = out.budgetRefused;
+        if (
+          refused !== undefined &&
+          (refused.code === 'no_global_ceiling' || maxCostUsd >= refused.usd - 1e-9)
+        ) {
           machine.releaseBacklogClaim(mission.id, item.id);
           continue;
         }

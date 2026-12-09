@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { briefItemId } from '../act/bridge';
 import { BUILTIN_CODING_AGENT } from '../act/posture';
-import { brief, briefPort, CHARTER, goalPort, hostSetup, tmpFile } from './bridge-fixtures';
+import { brief, briefPort, CAPS, CHARTER, goalPort, hostSetup, tmpFile } from './bridge-fixtures';
 
 type Host = ReturnType<typeof hostSetup>;
 const hosts: Host[] = [];
@@ -49,13 +49,16 @@ describe('adopt only when D4 three conditions hold', () => {
     expect(g.calls).toHaveLength(0);
   });
 
-  it('condition 2: an estimate above the one-off cap, the day left or the total left waits', async () => {
-    for (const usd of [6, 11, 21]) {
+  // The check is the least a goal can start with (`goalHoldFloor`, $1 here): the start sizes the hold to
+  // what is left, so a $3 cap with $2 left is adopted (finding 2), and less than $1 left waits.
+  it('condition 2: a one-off cap, day or total left under the least start waits', async () => {
+    for (const more of [{ oneOffMaxUsd: 0.5 }, { dayUsd: 0.5 }, { totalUsd: 0.5 }]) {
       const b = briefPort([brief()]);
       const g = goalPort();
-      const h = host({ briefs: b.port, goals: g.port, over: { estimateUsd: () => usd } });
+      const caps = async () => ({ ...CAPS, globalDayUsd: 100, ...more });
+      const h = host({ briefs: b.port, goals: g.port, over: { estimateUsd: () => 3, caps } });
       const out = await run(h);
-      expect(out.waiting, `$${usd}`).toEqual(['EXP-1']);
+      expect(out.waiting, JSON.stringify(more)).toEqual(['EXP-1']);
       expect(b.decisions).toHaveLength(0);
       expect(g.calls).toHaveLength(0);
     }
@@ -68,7 +71,7 @@ describe('adopt only when D4 three conditions hold', () => {
       h.store.reserveBudget({
         id,
         missionId: 'm1',
-        reservedUsd: 4.5,
+        reservedUsd: 4.75,
         expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
         caps: { dayUsd: 10, totalUsd: 20, oneOffMaxUsd: 5, globalDayUsd: 100 },
       });
@@ -172,7 +175,8 @@ describe('decision attribution', () => {
   it('YOLO out of budget: the brief is parked as mission:auto with a logged reason, no item, no goal', async () => {
     const b = briefPort([brief()]);
     const g = goalPort();
-    const h = host({ briefs: b.port, goals: g.port, mode: 'yolo', over: { estimateUsd: () => 6 } });
+    const caps = async () => ({ ...CAPS, globalDayUsd: 100, oneOffMaxUsd: 0.5 });
+    const h = host({ briefs: b.port, goals: g.port, mode: 'yolo', over: { caps } });
     const out = await run(h);
     expect(out.rejected).toEqual([{ explorationId: 'EXP-1', code: 'budget_one_off_cap' }]);
     expect(b.decisions[0]).toMatchObject({ decidedBy: 'mission:auto', d: { verdict: 'park' } });
