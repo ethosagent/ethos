@@ -196,6 +196,30 @@ export function splitByGaps(signals: readonly EvidenceSignal[]): SplitPart[] {
   return parts;
 }
 
+/** A command check's output-expectation gap (`evaluateMatcher` in goal-verifier/matcher.ts, `subject` stdout/stderr). */
+const OUTPUT_EXPECTATION_GAP =
+  /: (?:stdout|stderr) must (?:contain|equal|match regex) .* but does not/;
+/** Real failures in a gap's output tail: a nonzero fail count (`# fail 2`, `fail 1`, `3 failed`) or a TAP `not ok`. */
+const OUTPUT_SHOWS_FAILURES =
+  /\bfail(?:ed|ures?)?\b\W{0,3}[1-9]\d*|\b[1-9]\d*\s+(?:failed|failing)\b|\bnot ok\b/i;
+
+/**
+ * True when every gap is an output expectation that failed after the exit code matched (the verifier checks the
+ * exit code first, so such a gap means the command exited as expected) and no tail shows a real failure: the
+ * locked check is wrong, not the code. Pinned by `__tests__/diagnose.test.ts` (`output_expectation_mismatch`).
+ */
+function isOutputExpectationMismatch(gaps: readonly string[]): boolean {
+  return (
+    gaps.length > 0 &&
+    gaps.every(
+      // The first line holds the locked expected text, which may itself say "fail 1": only the tail is output.
+      (g) =>
+        OUTPUT_EXPECTATION_GAP.test(g) &&
+        !OUTPUT_SHOWS_FAILURES.test(g.split('\n').slice(1).join('\n')),
+    )
+  );
+}
+
 function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
   const text = s.text;
   if (s.code === 'mission_seed_failed' || text.startsWith('mission_seed_failed')) {
@@ -286,6 +310,17 @@ function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
       'the goal hit its spending ceiling',
       'raise `grant.spend.usd_per_goal` in the mission file, then Retry',
     );
+  }
+  if (s.kind === 'rejected' && isOutputExpectationMismatch(s.gaps ?? [])) {
+    return {
+      cause: 'spec',
+      rule: 'output_expectation_mismatch',
+      summary:
+        'the command exited 0 and its tests passed, but the check expects output it never prints',
+      fix: "redraft the check's output expectation to match what the command prints (or drop it and rely on the exit code)",
+      action: 'retry',
+      ethosBug: false,
+    };
   }
   if (s.kind === 'rejected' && (s.gaps?.length ?? 0) > 0) {
     return {

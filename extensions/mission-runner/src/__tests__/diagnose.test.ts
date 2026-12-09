@@ -213,6 +213,72 @@ describe('classifyFailure: one case per rule-table row', () => {
     expect(d.fix).toBe('make the failing checks pass: streak test: expected 3, got 2');
   });
 
+  describe('output_expectation_mismatch: the command passed, the locked output expectation did not', () => {
+    const gapOf = (exit: string, tail: string): string => `build-and-tests: ${exit}\n${tail}`;
+
+    it('"# fail 0" expected but Node 24 prints "ℹ fail 0": the check is wrong, so it is the spec', () => {
+      const d = classify([
+        [
+          'complete_rejected',
+          {
+            score: 0.5,
+            gaps: [
+              gapOf(
+                'stdout must contain "# fail 0" but does not',
+                'ℹ tests 12\nℹ pass 12\nℹ fail 0',
+              ),
+            ],
+          },
+        ],
+      ]);
+      expect(pick(d)).toEqual({
+        cause: 'spec',
+        rule: 'output_expectation_mismatch',
+        action: 'retry',
+        ethosBug: false,
+      });
+    });
+
+    it('an exit-code failure stays the agent', () => {
+      const d = classify([
+        [
+          'complete_rejected',
+          { score: 0.5, gaps: [gapOf('exit code must be 0 but was 1', 'ℹ fail 0')] },
+        ],
+      ]);
+      expect(pick(d)).toMatchObject({ cause: 'agent_code', rule: 'failing_checks' });
+    });
+
+    it.each(['# fail 3', 'ℹ fail 3', 'not ok 1 - streak'])(
+      'real test failures in the output ("%s") stay the agent',
+      (tail) => {
+        const d = classify([
+          [
+            'complete_rejected',
+            { score: 0.5, gaps: [gapOf('stdout must contain "# fail 0" but does not', tail)] },
+          ],
+        ]);
+        expect(pick(d)).toMatchObject({ cause: 'agent_code', rule: 'failing_checks' });
+      },
+    );
+
+    it('one gap that is not an output expectation keeps the whole verdict with the agent', () => {
+      const d = classify([
+        [
+          'complete_rejected',
+          {
+            score: 0.5,
+            gaps: [
+              gapOf('stderr must match regex "/x/" but does not', 'ℹ fail 0'),
+              'streak test: expected 3, got 2',
+            ],
+          },
+        ],
+      ]);
+      expect(pick(d)).toMatchObject({ cause: 'agent_code', rule: 'failing_checks' });
+    });
+  });
+
   it('weak_spec is the spec: retried so the checks are drafted again', () => {
     const d = classify([['review_requested', { reason: 'weak_spec: no strong check' }]]);
     expect(pick(d)).toMatchObject({ cause: 'spec', rule: 'weak_spec', action: 'retry' });
