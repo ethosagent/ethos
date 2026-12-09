@@ -5,8 +5,8 @@ import type { AgentEvent, Goal } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoalRunner } from '../index';
 import { NO_WORK_NUDGE } from '../no-work';
-import type { GoalVerifierPort, GoalVerifyInput } from '../verifier-port';
-import { converged, PAYLOAD, waitFor } from './runner-verify-fixtures';
+import type { GoalVerifierPort, GoalVerifyInput, GoalVerifyResult } from '../verifier-port';
+import { converged, PAYLOAD, retry, waitFor } from './runner-verify-fixtures';
 
 const textOnly: AgentEvent[] = [
   { type: 'text_delta', text: 'Waiting for approval.' },
@@ -106,6 +106,49 @@ describe('GoalRunner attempt that did no work', () => {
     const first = store.getAttempts(goal.id)[0]?.verdict;
     expect(first?.perCriterion.map((c) => c.id)).toEqual(['no_work']);
     expect(first?.score).toBe(0);
+  });
+
+  // A mission version's verify goal (`GoalRunnerConfig.verifyOnly`, wiring `MissionActBinding.verifyOnly`)
+  // runs no attempt turn by design: no nudge, no `no_work`, and the verifier's verdict on the locked
+  // checks alone decides, pass or fail.
+  describe('a verifyOnly goal', () => {
+    const verifyOnlyRunner = (verdict: GoalVerifyResult) =>
+      new GoalRunner({
+        store,
+        verifier: {
+          ...port(['build prints ok']),
+          verify: async (i) => {
+            verifyCalls.push(i);
+            return verdict;
+          },
+        },
+        verifierMode: 'optional',
+        verifyOnly: (g) => g.title === 'Ship it',
+        runAttempt: async function* (sessionKey, firstMessage): AsyncGenerator<AgentEvent> {
+          calls.push({ sessionKey, firstMessage, verifyCallsSoFar: verifyCalls.length });
+          for (const e of textOnly) yield e;
+        },
+      });
+
+    it('a tool-less attempt goes straight to the verifier and completes when the checks pass', async () => {
+      const goal = lockedGoal(1);
+      await verifyOnlyRunner(converged()).startGoal(goal.id);
+      await waitFor(() => store.get(goal.id)?.status === 'completed', 'completed');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.firstMessage).not.toBe(NO_WORK_NUDGE);
+      expect(verifyCalls).toHaveLength(1);
+    });
+
+    it('fails on the checks themselves, not as no_work', async () => {
+      const goal = lockedGoal(1);
+      await verifyOnlyRunner(retry()).startGoal(goal.id);
+      await waitFor(() => store.get(goal.id)?.status === 'exhausted', 'exhausted');
+      expect(calls).toHaveLength(1);
+      expect(verifyCalls).toHaveLength(1);
+      const verdict = store.getAttempts(goal.id)[0]?.verdict;
+      expect(verdict?.perCriterion.map((c) => c.id)).toEqual(retry().perCriterion.map((c) => c.id));
+      expect(verdict?.flags).not.toContain('no_work');
+    });
   });
 
   it('a goal with no approved checks keeps today behaviour: no nudge', async () => {

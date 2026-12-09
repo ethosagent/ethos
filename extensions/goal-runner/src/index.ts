@@ -136,6 +136,7 @@ export class GoalRunner {
   private readonly ws: GoalWorkspaceHooks;
   private readonly verifierMode: GoalRunnerVerifierMode;
   private readonly verifier: GoalVerifierPort | undefined;
+  private readonly verifyOnly: GoalRunnerConfig['verifyOnly'];
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -149,6 +150,7 @@ export class GoalRunner {
     this.runPlan = config.runPlan;
     this.verifierMode = config.verifierMode ?? 'off';
     this.verifier = config.verifier;
+    this.verifyOnly = config.verifyOnly;
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
@@ -1059,7 +1061,7 @@ export class GoalRunner {
         }
 
         // Clean done, but nothing was done: one nudge on this session (./no-work).
-        if (!nudged && owesWork(this.verifier, goal, tools)) {
+        if (!nudged && owesWork(this.verifier, goal, tools, this.verifyOnly)) {
           nudged = true;
           currentMessage = NO_WORK_NUDGE;
           continue;
@@ -1160,7 +1162,7 @@ export class GoalRunner {
       }
     }
 
-    const idle = owesWork(this.verifier, goal, tools);
+    const idle = owesWork(this.verifier, goal, tools, this.verifyOnly);
     const ok = await this.judgeAttempt(goal.id, n, output, completionSummary, controller, idle);
     if (ok) {
       this.release(goal.id, controller);

@@ -12,14 +12,17 @@ export const NO_WORK_NUDGE =
 
 /**
  * Whether an attempt that ran `tools` tools owes work: its goal has approved checks (so the verifier would
- * run) and no tool ran. A goal without approved checks keeps its text-only attempts.
+ * run) and no tool ran. A goal without approved checks keeps its text-only attempts, and so does a goal
+ * `verifyOnly` names (`GoalRunnerConfig.verifyOnly`: its attempt runs no turn by design).
  */
 export function owesWork(
   verifier: GoalVerifierPort | undefined,
   goal: Goal,
   tools: number,
+  verifyOnly?: (goal: Goal) => boolean,
 ): boolean {
-  return tools === 0 && (verifier?.approvedCheckDescriptions(goal).length ?? 0) > 0;
+  if (tools !== 0 || verifyOnly?.(goal) === true) return false;
+  return (verifier?.approvedCheckDescriptions(goal).length ?? 0) > 0;
 }
 
 /** Stands in for the verifier on an attempt that did no work: a failed attempt, so retry or exhaustion follows. */

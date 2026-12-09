@@ -4,15 +4,17 @@
 // brief says verification only (`buildGoalBrief`, `VERIFY_ONLY`).
 
 import { describe, expect, it } from 'vitest';
+import { VERIFY_GOAL_USD } from '../act/bridge';
 import { VERIFY_ONLY } from '../act/goal-brief';
+import { findGoalHold } from '../act/goal-hold';
 import { type World, world } from './question-fixtures';
 import { V0 } from './version-fixtures';
 
 const VV = 'vv-v0-000000000000';
 
 /** v0 locked, two build items (`other`, so both may run at once) and the verify item last. */
-async function seeded(mode: 'standard' | 'yolo' = 'yolo'): Promise<World> {
-  const w = world(mode, { versions: [V0] });
+async function seeded(mode: 'standard' | 'yolo' = 'yolo', estimateUsd?: number): Promise<World> {
+  const w = world(mode, { versions: [V0], ...(estimateUsd !== undefined ? { estimateUsd } : {}) });
   expect(await w.versions.advance(w.h.mission(), w.c)).toEqual({ locked: 'v0' });
   const rows: Array<[string, 'code' | 'other']> = [
     ['p1', 'other'],
@@ -58,6 +60,34 @@ describe('the verify item waits for every other plan item of its version', () =>
     expect(call?.bodyMd).toContain(VERIFY_ONLY);
     // A build item's goal keeps the runner's default attempts.
     expect(w.goals.calls[0]?.maxAttempts).toBeUndefined();
+  });
+
+  // Live: the verify goal of login-demo-2 ran a full coding agent and its start was refused over the
+  // full usd_per_goal hold. It never codes (runner `verify`), so it holds only VERIFY_GOAL_USD.
+  it('runs on the verify runner (no coding agent) and holds only VERIFY_GOAL_USD', async () => {
+    const w = await seeded('yolo', 4);
+    await w.h.bridge.run(w.h.mission(), w.c);
+    w.h.store.setBacklogState('p1', 'done');
+    w.h.store.setBacklogState('p2', 'done');
+    await w.h.bridge.run(w.h.mission(), w.c);
+    const vv = w.goals.calls.at(-1);
+    const build = w.goals.calls[0];
+    expect(vv?.backlogItemId).toBe(VV);
+    expect(vv?.runner).toEqual({ kind: 'verify' });
+    expect(build?.runner).toEqual({ kind: 'native' });
+    expect(build?.maxCostUsd).toBe(4);
+    expect(vv?.maxCostUsd).toBe(VERIFY_GOAL_USD);
+    // The hold the budget took for it is the same small amount.
+    expect(findGoalHold(w.h.store, 'm1', VV)?.reservedUsd).toBe(VERIFY_GOAL_USD);
+  });
+
+  it('a charter usd_per_goal below VERIFY_GOAL_USD wins', async () => {
+    const w = await seeded('yolo', 0.25);
+    await w.h.bridge.run(w.h.mission(), w.c);
+    w.h.store.setBacklogState('p1', 'done');
+    w.h.store.setBacklogState('p2', 'done');
+    await w.h.bridge.run(w.h.mission(), w.c);
+    expect(w.goals.calls.at(-1)?.maxCostUsd).toBe(0.25);
   });
 
   it('a failed or parked build item keeps it waiting', async () => {

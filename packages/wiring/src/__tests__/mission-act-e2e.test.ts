@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import type { SandboxConfig } from '@ethosagent/config';
 import { type AgentLoop, DefaultHookRegistry } from '@ethosagent/core';
 import { SQLiteGoalStore } from '@ethosagent/goal-store';
+import { SQLiteMissionStore } from '@ethosagent/mission-store';
 import { FsStorage } from '@ethosagent/storage-fs';
 import type {
   BeforeToolCallPayload,
@@ -291,6 +292,42 @@ describe('mission Act path, end to end', () => {
       spy.mockRestore();
     }
     expect(await r.rt.act.runnerFor(goal.id)).toEqual({ kind: 'native' });
+  });
+
+  // A version's verify item never codes (mission-verify-goal.test.ts pins the attempt): runnerFor answers
+  // `verify` for it whatever coding agent the charter names, and isVerifyGoal (the goal runner's
+  // `verifyOnly`) names it and no other goal.
+  it('(a3) a version verify item runs on the verify runner; isVerifyGoal names only it', async () => {
+    const r = rig();
+    const goal = await adoptedGoal(r);
+    expect(r.rt.act.isVerifyGoal(goal.id)).toBe(false);
+    const vv = goals.create({
+      userId: 'u',
+      personalityId: 'engineer',
+      origin: 'mission:m1',
+      title: 'Verify v0 on main',
+      goalText: 'verify',
+    });
+    const raw = new SQLiteMissionStore(join(dataDir, 'missions.db'));
+    try {
+      raw.insertBacklogItem({
+        id: 'vv-v0-000000000000',
+        missionId: 'm1',
+        versionId: 'v0',
+        sourceKind: 'plan',
+        title: 'Verify v0 on main',
+        bodyMd: 'Verification only',
+        kind: 'code',
+        rank: 99,
+      });
+      raw.setBacklogState('vv-v0-000000000000', 'in_goal', undefined, vv.id);
+    } finally {
+      raw.close();
+    }
+    expect(await r.rt.act.runnerFor(vv.id)).toEqual({ kind: 'verify' });
+    expect(r.rt.act.isVerifyGoal(vv.id)).toBe(true);
+    expect(r.binding.verifyOnly(vv)).toBe(true);
+    expect(r.binding.verifyOnly(goal)).toBe(false);
   });
 
   it('(b) a goal turn calling terminal `git push <url>` is refused use_mission_tool, one tool_blocked', async () => {

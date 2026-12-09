@@ -10,6 +10,7 @@ import {
   type DiagnoseModel,
   type DiagnosePort,
   isClassPaused,
+  isVersionVerifyItem,
   MissionActGuard,
   MissionActionLedger,
   type MissionAudit,
@@ -426,6 +427,8 @@ export interface MissionActRuntime {
    * resolves, or the goal's own origin is not `mission:<that item's mission>`.
    */
   runnerFor(goalId: string): Promise<MissionGoalRunner | null>;
+  /** Sync: the goal is a version's verify goal of its own mission (`runnerFor` answers `verify`). */
+  isVerifyGoal(goalId: string): boolean;
   /**
    * The latest earlier-rank done code item's goal and checked commit (`verifiedSha`), for the seed's
    * "build on earlier unlanded work" base (`seedGoalWorkspace`); `undefined` when there is none.
@@ -624,6 +627,8 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       // The goal's own origin must name the item's mission (as `missionOfGoalKey` does): a goal linked
       // to a backlog item of another mission, or a plain goal, is no mission goal.
       if (d.goalStore.get(goalId)?.origin !== `mission:${item.missionId}`) return null;
+      // A version's verify goal never codes, whatever coding agent the charter names (bridge.ts).
+      if (isVersionVerifyItem(item)) return { kind: 'verify' };
       if (item.kind !== 'code') return { kind: 'native' };
       const charter = await charters.load(item.missionId);
       const agent = charter === null ? null : resolveMissionCodingAgent(charter, codingAgents);
@@ -631,6 +636,14 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
       return agent.name === BUILTIN_CODING_AGENT
         ? { kind: 'native' }
         : { kind: 'acp', agent: agent.name };
+    },
+    isVerifyGoal: (goalId) => {
+      const item = d.built().view.findBacklogByGoalId(goalId);
+      return (
+        item !== null &&
+        isVersionVerifyItem(item) &&
+        d.goalStore.get(goalId)?.origin === `mission:${item.missionId}`
+      );
     },
     noteFyi: (missionId, payload) => {
       d.built().audit.append({ missionId, kind: 'fyi', actor: 'system', payload });

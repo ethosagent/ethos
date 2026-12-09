@@ -79,6 +79,8 @@ export interface WorldOptions {
   diagnoseReads?: DiagnoseReads;
   /** The diagnosis model fallback (plan D2; needs `diagnoseReads`); `budget` defaults to the world's own budget. */
   diagnoseModel?: { port: DiagnosePort; budget?: DiagnoseModel['budget'] };
+  /** The bridge's per-goal estimate (its hold and `maxCostUsd`); default $1. */
+  estimateUsd?: number;
 }
 
 const MAPPED_PREMORTEM: PremortemPort = {
@@ -99,6 +101,7 @@ export function world(mode: 'yolo' | 'standard', o: WorldOptions = {}) {
     briefs: briefs.port,
     goals: goals.port,
     ...(o.activator ? { activator: o.activator } : {}),
+    ...(o.estimateUsd !== undefined ? { over: { estimateUsd: () => o.estimateUsd ?? 1 } } : {}),
     ...(o.diagnoseReads
       ? {
           over: {

@@ -38,8 +38,22 @@ import {
 import { retryFailedItems } from './retry-failed';
 import { clipText } from './text-limits';
 
-/** Which engine runs a mission goal: the ACP coding agent for `code` items, the native loop for the rest. */
-export type MissionGoalRunner = { kind: 'acp'; agent: string } | { kind: 'native' };
+/**
+ * Which engine runs a mission goal: the ACP coding agent for `code` items, the native loop for the rest, and
+ * `verify` for a version's verify item (`isVersionVerifyItem`): it plans (drafts its checks) on the native loop
+ * like any goal, but its attempt runs no coding turn; the verifier runs the locked checks on the seeded
+ * default branch (`MissionActBinding.wrapAttempt`, wiring).
+ */
+export type MissionGoalRunner =
+  | { kind: 'acp'; agent: string }
+  | { kind: 'native' }
+  | { kind: 'verify' };
+
+/**
+ * A version's verify goal's cost ceiling and budget hold: it never codes, so only its planning turn
+ * (drafting the checks) spends. The charter's `usd_per_goal` when that is lower.
+ */
+export const VERIFY_GOAL_USD = 1;
 
 /**
  * Write side of the Act link: turns an adopted item into a goal. Satisfied by the goal runner's
@@ -611,8 +625,9 @@ export class ActBridge {
           refId: item.id,
           payload: { code, title: clipText(`${code}: ${detail}`, DETAIL_MAX), item_id: item.id },
         });
-      let runner: MissionGoalRunner = { kind: 'native' };
-      if (item.kind === 'code') {
+      const verifyOnly = isVersionVerifyItem(item);
+      let runner: MissionGoalRunner = verifyOnly ? { kind: 'verify' } : { kind: 'native' };
+      if (item.kind === 'code' && !verifyOnly) {
         const agent = resolveMissionCodingAgent(charter, codingAgents);
         if (!agent.ok) {
           machine.releaseBacklogClaim(mission.id, item.id);
@@ -623,7 +638,8 @@ export class ActBridge {
       }
       // The estimate is held BEFORE the goal exists (a claim retried after a crash reuses its hold);
       // a refused hold means no goal: the item goes back to `adopted` for a later tick.
-      const maxCostUsd = this.#deps.estimateUsd(item, charter);
+      const estimate = this.#deps.estimateUsd(item, charter);
+      const maxCostUsd = verifyOnly ? Math.min(VERIFY_GOAL_USD, estimate) : estimate;
       let holdId = findGoalHold(store, mission.id, item.id)?.id;
       if (holdId === undefined) {
         // Every goal holds the same estimate: once one is refused, the rest would be refused the
@@ -676,7 +692,7 @@ export class ActBridge {
           workspaceKey: actor,
           runner,
           maxCostUsd,
-          ...(isVersionVerifyItem(item) ? { maxAttempts: 1 } : {}),
+          ...(verifyOnly ? { maxAttempts: 1 } : {}),
         });
       } catch (err) {
         budget.release(holdId, actor);

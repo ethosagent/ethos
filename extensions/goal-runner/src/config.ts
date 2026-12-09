@@ -3,6 +3,7 @@
 // Split out of index.ts to hold the source-size gate; index.ts re-exports the public types.
 import type {
   AgentEvent,
+  Goal,
   GoalCheckLock,
   GoalOrigin,
   GoalReviewRecord,
@@ -124,6 +125,10 @@ export interface GoalRunnerConfig {
       containedExec?: true;
     },
   ) => AsyncGenerator<AgentEvent>;
+  /** True for a goal whose attempt runs no turn by design (a mission version's verify goal: wiring's
+   *  `MissionActBinding.verifyOnly`): its tool-less attempt is judged by the verifier as is, never
+   *  nudged or failed as `no_work` (./no-work.ts). Absent: false for every goal. */
+  verifyOnly?: (goal: Goal) => boolean;
   /** Read-only planning turn. When wired, every goal runs a planning phase
    *  BEFORE its first attempt: the plan is produced, persisted, and injected
    *  into execution — no plan, no execution. When ABSENT (store-only and most

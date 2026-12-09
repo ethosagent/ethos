@@ -51,6 +51,16 @@ const COMMIT_NOTE =
   'Before you finish, commit everything on the current branch: `git add -A && git commit -m "<what you did>"`. ' +
   'Verification checks only a clean, committed HEAD, so uncommitted files fail the attempt.';
 
+/** What a version's verify goal's attempt answers instead of a model turn (`attempt`, runner `verify`). */
+export const VERIFY_ONLY_ATTEMPT_TEXT =
+  "Verification only: no coding turn ran and nothing was changed or committed. The runner runs this goal's locked checks on the default branch as seeded.";
+
+/** The verify goal's attempt: no model, no tool, no usage. */
+async function* verifyOnlyTurn(): AsyncGenerator<AgentEvent> {
+  yield { type: 'text_delta', text: VERIFY_ONLY_ATTEMPT_TEXT };
+  yield { type: 'done', text: VERIFY_ONLY_ATTEMPT_TEXT, turnCount: 0 };
+}
+
 /**
  * What the loop host needs from the mission Act path BEFORE the missions runtime exists: the ACP
  * runners and the goal runner are built first, the runtime last (`createAgentLoop`). The binding is
@@ -81,6 +91,12 @@ export interface MissionActBinding {
    * (ADR 0015, `containedExec`) so it can read the repo with the shell; every other goal plans as before.
    */
   wrapPlan(native: RunPlan): RunPlan;
+  /**
+   * `GoalRunnerConfig.verifyOnly`: true for a version's verify goal (`MissionActRuntime.isVerifyGoal`), whose
+   * attempt runs no turn (`wrapAttempt`), so its tool-less attempt is not a `no_work` failure. False for every
+   * other goal and before `bind`.
+   */
+  verifyOnly(goal: Pick<Goal, 'id' | 'origin'>): boolean;
   /** The mission box seams `composeLoopMissions` binds into the tools and the undo ports. */
   readonly boxes: MissionBoxes;
   readonly gitExec: GitExec;
@@ -282,7 +298,7 @@ export function createMissionActBinding(deps: {
     // here first (idempotent, a no-op for a mission with no box) or a fresh box has no repo/HEAD yet.
     // Only a native goal works in the box repo (`attempt` seeds the same ones); an ACP goal is never seeded here.
     const runner = await act?.runnerFor(goal.id);
-    if (runner?.kind === 'native') {
+    if (runner?.kind === 'native' || runner?.kind === 'verify') {
       const seeded = await seedGoalWorkspace(
         { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
@@ -408,8 +424,9 @@ export function createMissionActBinding(deps: {
       yield runner;
       return;
     }
-    // An ACP goal still plans on the native loop, untouched: its attempt runs elsewhere.
-    if (runner.kind !== 'native') {
+    // An ACP goal still plans on the native loop, untouched: its attempt runs elsewhere. A verify goal
+    // plans (drafts its checks) in the box like a native one.
+    if (runner.kind === 'acp') {
       yield* native(...args);
       return;
     }
@@ -433,6 +450,12 @@ export function createMissionActBinding(deps: {
     }
     if (runner.kind === 'native') {
       yield* nativeTurn(act, native, goalId, args);
+      return;
+    }
+    // A version's verify goal: the box is seeded as for any native turn, then NO model turn runs, so
+    // nothing codes or commits; the verifier runs the locked checks on the seeded head.
+    if (runner.kind === 'verify') {
+      yield* nativeTurn(act, verifyOnlyTurn, goalId, args);
       return;
     }
     if (jobs === undefined) {
@@ -472,6 +495,15 @@ export function createMissionActBinding(deps: {
       (native) =>
       (...args) =>
         isMissionOrigin(args[2].origin) ? plan(native, args) : native(...args),
+    verifyOnly: (goal) => {
+      if (act === undefined || !isMissionOrigin(goal.origin)) return false;
+      try {
+        return act.isVerifyGoal(goal.id);
+      } catch {
+        // An unreadable ledger proves nothing: the goal keeps the normal no-work rule.
+        return false;
+      }
+    },
     boxes,
     gitExec,
     bundleOf,

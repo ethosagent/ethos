@@ -1704,6 +1704,8 @@ export async function buildAgentLoop(
       workingDir,
     }),
     onGoalEnded: infra.missionAct.onGoalEnded,
+    // A version's verify goal runs no attempt turn (`wrapAttempt`): not a `no_work` failure.
+    verifyOnly: infra.missionAct.verifyOnly,
     runAttempt: infra.missionAct.wrapAttempt(
       createGoalAttempt({
         loop,
