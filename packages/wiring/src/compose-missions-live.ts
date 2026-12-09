@@ -42,6 +42,18 @@ async function capsOrNone(
   }
 }
 
+/** True when the mission's charter grants a git remote; an unreadable charter grants none here (no `landing` rows). */
+async function grantsRemote(
+  charters: Pick<MissionCharterService, 'load'>,
+  missionId: string,
+): Promise<boolean> {
+  try {
+    return ((await charters.load(missionId))?.grant.git?.remote ?? '') !== '';
+  } catch {
+    return false;
+  }
+}
+
 export function liveOfRuntime(
   guarded: <T>(fn: () => Promise<T>) => Promise<T>,
   inert: () => Promise<boolean>,
@@ -58,7 +70,10 @@ export function liveOfRuntime(
       const audit = deps.goalAudit === undefined ? undefined : await deps.goalAudit();
       const reads: GoalReads = audit ?? deps.goalStore;
       const caps = await capsOrNone(charters, constitution, missionId);
+      // Work lands only at level 2+ with a granted remote (`MissionLander`); only then is a done item `landing`.
+      const lands = mission.level >= 2 && (await grantsRemote(charters, missionId));
       return missionLiveOf({
+        lands,
         mission,
         backlog: view.listBacklog(missionId),
         events: view.listEvents(missionId),

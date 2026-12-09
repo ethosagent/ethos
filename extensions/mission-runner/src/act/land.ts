@@ -9,6 +9,7 @@ import type { MissionAudit } from '../tell/audit';
 import { landStallFix } from '../tell/blocked';
 import type { AskInput, AskResult } from '../tell/questions';
 import { type CiRepairDeps, ciFailureOf, repairCiRed } from './ci-repair';
+import { COMMIT_LANDED, landedRef } from './landed';
 
 /** Refusal codes that mean the work landed, or is landing, elsewhere (`merge.ts`: `nothing_to_merge`, the ledger's `in_flight`). */
 const IN_PROGRESS = new Set(['nothing_to_merge', 'ledger_in_flight']);
@@ -175,7 +176,11 @@ export class MissionLander {
         this.#block(mission.id, item, goalId, 'no_git_grant', out);
         return false;
       }
-      if (await port.onDefault(mission.id, remote, goal.verifiedSha)) continue;
+      if (await port.onDefault(mission.id, remote, goal.verifiedSha)) {
+        // Landed (by this lander, a fix item that carried it, or by hand): the bridge's `landing` wait reads this.
+        this.#landed(mission.id, item, goalId, goal.verifiedSha);
+        continue;
+      }
       // The goal's branch is `mission/<goalId>` (the seed's `onGoalBranch`); the commit is the checked
       // one. Neither is read from the box, so a goal whose box is gone still lands. The coder may have pushed
       // that name itself at another commit: then the checked commit goes to `mission/<goalId>-<12 of sha>`
@@ -214,7 +219,10 @@ export class MissionLander {
         }
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
-      if (merged.ok) return false;
+      if (merged.ok) {
+        this.#landed(mission.id, item, goalId, goal.verifiedSha);
+        return false;
+      }
       // Another process's tick landed it (or is landing it) between our check and the call: not a block.
       if (IN_PROGRESS.has(merged.code)) return false;
       if (merged.code !== 'ci_not_green') {
@@ -312,6 +320,26 @@ export class MissionLander {
     if (answer.option !== 0) return false;
     q.acceptAsPerson(goalId, attemptN, answer.actor);
     return true;
+  }
+
+  /** The `commit_landed` marker (`landedRef`), once per goal: the commit is on the default branch. */
+  #landed(missionId: string, item: BacklogItem, goalId: string, sha: string): void {
+    const refId = landedRef(goalId);
+    if (this.#deps.view.hasEvent(missionId, 'fyi', refId)) return;
+    this.#deps.audit.append({
+      missionId,
+      kind: 'fyi',
+      actor: 'system',
+      refStore: 'missions',
+      refId,
+      payload: {
+        code: COMMIT_LANDED,
+        title: `${item.title} is merged into the main branch`,
+        goal_id: goalId,
+        backlog_item_id: item.id,
+        sha,
+      },
+    });
   }
 
   /** One `fyi` per goal and reason code: the refId carries both, `hasEvent` is the dedupe. */

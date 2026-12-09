@@ -1,5 +1,6 @@
 import type { BacklogItem, Goal, GoalEvent, GoalEventType, MissionEvent } from '@ethosagent/types';
 import { diagnosesOf } from '../act/diagnose';
+import { ciFixInFlight, landableCommit } from '../act/landed';
 import { clipLine, payloadOf, str } from '../event-payload';
 import { ETHOS_BUG_PARK, retryCounts, skippedByMission } from '../retry-item';
 import { isVersionVerifyItem } from '../think/version-plan';
@@ -84,7 +85,18 @@ export interface ItemPhase {
 }
 
 export type PhaseItem = Pick<BacklogItem, 'id' | 'state' | 'goalId' | 'sourceKind'>;
-export type PhaseGoal = Pick<Goal, 'status'> & Partial<Pick<Goal, 'errorText'>>;
+export type PhaseGoal = Pick<Goal, 'status'> &
+  Partial<Pick<Goal, 'errorText' | 'verificationLevel' | 'verifiedSha'>>;
+
+/**
+ * What a done item's `landing` phase reads: whether the mission lands work at all (level 2+ with a git grant),
+ * the goals whose commit the lander saw on the default branch (`landedGoals`) and the backlog (a CI fix in flight).
+ */
+export interface PhaseLanding {
+  lands: boolean;
+  landed: ReadonlySet<string>;
+  backlog: readonly Pick<BacklogItem, 'id' | 'state'>[];
+}
 export type PhaseGoalEvent = Pick<GoalEvent, 'eventType' | 'payload'>;
 
 const REASON_MAX = 160;
@@ -174,17 +186,34 @@ function runningPhase(goal: PhaseGoal, last: PhaseGoalEvent | null): ItemPhase {
  * The phase of one backlog item, from the item's state, its goal row (`null` when there is none or it
  * cannot be read), the goal's newest structural event and the mission's events. A failed item whose
  * current goal has no `item_diagnosed` yet reads `diagnosing`; an item the mission parked as an Ethos bug
- * reads `blocked` with `ethosBug`; an item the mission skipped (`skippedByMission`) reads `skipped`.
+ * reads `blocked` with `ethosBug`; an item the mission skipped (`skippedByMission`) reads `skipped`. A done plan
+ * item whose checked commit the lander has not put on the default branch (`landing`, no `commit_landed` marker)
+ * reads `landing`, "CI failed, fixing" while a CI fix item for it runs.
  */
 export function goalPhaseOf(
   item: PhaseItem,
   goal: PhaseGoal | null,
   last: PhaseGoalEvent | null,
   events: readonly MissionEvent[],
+  landing?: PhaseLanding,
 ): ItemPhase {
   switch (item.state) {
-    case 'done':
-      return { phase: 'done' };
+    case 'done': {
+      // A done plan item whose checked commit is not on the default branch yet is still landing, not done.
+      const unlanded =
+        landing?.lands === true &&
+        item.sourceKind === 'plan' &&
+        item.goalId !== null &&
+        landableCommit(goal?.verificationLevel, goal?.verifiedSha) &&
+        !landing.landed.has(item.goalId);
+      if (!unlanded) return { phase: 'done' };
+      return withReason(
+        { phase: 'landing' },
+        ciFixInFlight(events, landing.backlog, item.id)
+          ? 'CI failed, fixing'
+          : 'waiting to be merged into the main branch',
+      );
+    }
     case 'rejected':
       return withReason(
         { phase: 'skipped' },

@@ -22,6 +22,7 @@ import type { MissionAudit } from './audit';
 import { budgetRefusedCopy } from './budget-copy';
 import { planningDetail, planPendingCopy } from './plan-pending';
 import { ciRepairExhaustedCopy, versionStopCopy, versionStopDetail } from './stop-copy';
+import { goalChecksCopy, seedParkedCopy, seedWaitingCopy, waitingEarlierCopy } from './wait-copy';
 
 /**
  * The live "blocked" reason (P7): a condition that stops a mission, shown while it runs with what to
@@ -100,6 +101,8 @@ export function blockedCopy(
   id: string,
   item?: FailedItem,
   detail?: string,
+  /** YOLO is active: the mission settles waits itself, so their copy asks the owner for nothing (`wait-copy.ts`). */
+  yolo = false,
 ): { sentence: string; fix: string } {
   switch (code) {
     case 'tick_failed':
@@ -170,82 +173,21 @@ export function blockedCopy(
       const fix = landStallFix(known, goal);
       return { sentence, fix: `${fix.charAt(0).toUpperCase()}${fix.slice(1)}` };
     }
-    case 'seed_waiting': {
-      // `detail` is `<title>\n<folder>\n<remote>\n<paths>` (`ActBridge`); no paths means the box was unreachable.
-      const [title = 'An item', folder = '', remote = '', paths = ''] = (detail ?? '').split('\n');
-      if (paths === '') {
-        return {
-          sentence: `${title} is waiting: its goal box could not be reached.`,
-          fix: `It starts again on its own within 10 minutes; if it keeps happening run \`ethos missions preflight ${id}\`.`,
-        };
-      }
-      const main = remote === '' ? 'the remote' : `${remote} main`;
-      return {
-        sentence: `${title} is waiting: the workspace folder ${folder} has changes that are not on ${main} or in an earlier goal's work (${paths}).`,
-        fix: `Move those files out of the folder, or commit them to ${main} yourself; the item starts again on its own within 10 minutes.`,
-      };
-    }
-    case 'seed_parked': {
-      // A failed item whose goal kept hitting a seed block (`SEED_REQUEUE_CAP`): `item.error` is the goal's text.
-      const ref = item?.id ?? '<item id>';
-      const title = item?.title ?? 'An item';
-      const paths = /seed_folder_diverged: (.*)$/.exec(item?.error ?? '')?.[1] ?? '';
-      const retry = `run \`ethos missions idea ${id} ${ref} retry\``;
-      if (paths === '') {
-        return {
-          sentence: `${title} stopped starting: its goal box could not be reached after several tries.`,
-          fix: `Run \`ethos missions preflight ${id}\`, follow its Fix lines, then ${retry}.`,
-        };
-      }
-      return {
-        sentence: `${title} stopped starting: its workspace folder still holds changes the goal cannot start from (${paths}).`,
-        fix: `Clear the listed files from the workspace folder (move them out, or commit them to the remote yourself), then ${retry}.`,
-      };
-    }
-    case 'waiting_earlier_item': {
-      const [title = 'An item', earlier = 'an earlier item', why = 'review'] = (detail ?? '').split(
-        '\n',
-      );
-      // Each wait has the fix that works for ITS state (`ActBridge.#startWait`, pinned by seed-requeue.test.ts).
-      if (why === 'approval') {
-        return {
-          sentence: `${title} waits for ${earlier}, whose checks have not been approved yet.`,
-          fix: `Approve ${earlier}'s checks on the Goals page.`,
-        };
-      }
-      if (why === 'recording') {
-        return {
-          sentence: `${title} waits for ${earlier}, whose finished work is still being saved.`,
-          fix: `This clears on its own; if it does not, retry ${earlier}'s goal on the Goals page.`,
-        };
-      }
-      return {
-        sentence: `${title} waits for ${earlier}, whose work has not been accepted yet.`,
-        fix: `Accept or retry ${earlier}'s goal on the Goals page.`,
-      };
-    }
+    case 'seed_waiting':
+      return seedWaitingCopy(id, detail, yolo);
+    case 'seed_parked':
+      return seedParkedCopy(id, item, yolo);
+    case 'waiting_earlier_item':
+      return waitingEarlierCopy(detail, yolo);
     case 'verifier_unverifiable':
       return {
         sentence: 'The finished version cannot be proven to work.',
         fix: 'Set `goals.verifier.mode: required` in config.yaml, then run `ethos missions preflight` to confirm.',
       };
     case 'goal_awaiting_approval':
-      return {
-        sentence: 'A goal is waiting for its checks to be approved by a person.',
-        fix: 'Read the checks with `ethos goals checks <goal id>` (it prints the exact approve command), then approve them with `ethos goals approve <goal id> --rev <n> --sha <prefix>`.',
-      };
     case 'goal_no_checks':
-      return {
-        sentence:
-          'A goal finished planning with no checks drafted, so there is nothing to approve.',
-        fix: 'Draft the checks yourself with `ethos goals checks draft <goal id>`, read them with `ethos goals checks <goal id>`, then approve them with `ethos goals approve <goal id> --rev <n> --sha <prefix>`.',
-      };
     case 'goal_checks_unlockable':
-      return {
-        sentence:
-          'A goal drafted checks that cannot be locked, because a file they lock does not exist in the workspace.',
-        fix: 'Reject the checks with `ethos goals reject <goal id> --reason "do not lock files the goal will create"`, so the goal drafts them again without that file. Approving them cannot work.',
-      };
+      return goalChecksCopy(code, yolo);
     case 'goal_needs_review': {
       // `detail` is `<goal id>\n<reason>` (`BlockedTracker`).
       const [goal = '<goal id>', ...rest] = (detail ?? '').split('\n');
@@ -368,8 +310,9 @@ export function noteBlocked(
   detail?: string,
   // An open reason whose words changed (`plan_pending`: the attempt count) is replaced by a newer open event.
   refresh = code === 'plan_pending',
+  yolo = false,
 ): boolean {
-  const copy = blockedCopy(code, mission.id, item, detail);
+  const copy = blockedCopy(code, mission.id, item, detail, yolo);
   const open = openBlockedAll(deps.store.listEvents(mission.id)).find((r) => r.code === code);
   if (open !== undefined && (!refresh || open.sentence === copy.sentence)) return false;
   deps.audit.append({
@@ -457,6 +400,8 @@ export interface BlockedFacts {
   start?: ActBridgeResult['startBlocked'] | undefined;
   /** The message of a step that threw this tick (`tick_failed`, after two in a row); absent: a clean tick. */
   failed?: string;
+  /** YOLO is active this tick (`yoloActive`: mode AND `missions.allowYolo`); absent: the mission's mode decides. */
+  yolo?: boolean;
 }
 
 /** What `tick_failed` shows of a thrown value: its first line, at most 200 characters. */
@@ -514,6 +459,7 @@ export class BlockedTracker {
   observe(mission: Mission, charter: MissionCharter, facts: BlockedFacts): void {
     if (mission.level < 1) return;
     const { store } = this.#deps;
+    const yolo = facts.yolo ?? mission.mode === 'yolo';
     const day = (this.#deps.now?.() ?? new Date()).toISOString().slice(0, 10);
     const spent = store.spentToday?.(day, mission.id) ?? { spentUsd: 0, heldUsd: 0 };
     const perDay = charter.grant.spend?.usd_per_day;
@@ -628,6 +574,9 @@ export class BlockedTracker {
                           : code === 'version_verify_failed'
                             ? verifyFailed
                             : detailOf[code],
+          // A wait whose cause moved (landing, then CI fixing) shows its new words, as `plan_pending` does.
+          code === 'plan_pending' || code === 'waiting_earlier_item',
+          yolo,
         );
       } else clearBlocked(this.#deps, mission, code);
     }

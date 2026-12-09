@@ -23,6 +23,7 @@ import type { MissionReportCharter, MissionReporter, ReportJob, ReportLock } fro
 import { briefIntake, type MissionBriefPort } from './think/brief-intake';
 import { featureDiscovery, type MissionIdeaPort } from './think/feature-discovery';
 import type { MissionPlanner } from './think/version-plan';
+import { yoloActive } from './yolo-active';
 
 type RunnerStore = Pick<
   MissionStoreNoUpdate,
@@ -520,7 +521,7 @@ export class MissionRunner {
     await this.#think(current);
     if (signal.aborted) return null;
     let outcome: TickOutcome = 'idle';
-    const facts: BlockedFacts = {};
+    const facts: BlockedFacts = { yolo: yoloActive(current.mode, constitution) };
     if (current.level === 0) {
       this.#shadow.run(current, checked.charter);
       outcome = 'shadow';

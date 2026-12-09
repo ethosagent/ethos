@@ -112,11 +112,27 @@ describe('blocked events: one case per code', () => {
   it('goal_awaiting_approval: a goal check waits for a person', () => {
     const r = rig();
     withItem(r);
-    r.observe({ goal: { awaiting: true } });
+    r.observe({ goal: { awaiting: true }, yolo: false });
     expect(r.opened().map((x) => x.p.code)).toEqual(['goal_awaiting_approval']);
     expect(r.opened()[0]?.p.fix).toContain(
       'ethos goals approve <goal id> --rev <n> --sha <prefix>',
     );
+  });
+
+  // Audit finding 10: under YOLO the approver locks or redrafts the checks itself (`checks_redraft`), so the
+  // reason says what the mission does and asks the owner for nothing.
+  it.each([
+    [{ awaiting: true }, 'goal_awaiting_approval'],
+    [{ awaiting: true, noChecks: true }, 'goal_no_checks'],
+    [{ awaiting: true, unlockable: true }, 'goal_checks_unlockable'],
+  ])('under YOLO %s opens %s with no owner command', (goal, code) => {
+    const r = rig();
+    withItem(r);
+    r.observe({ goal, yolo: true });
+    const open = r.opened();
+    expect(open.map((x) => x.p.code)).toEqual([code]);
+    expect(open[0]?.p.fix).toMatch(/^Nothing to do/);
+    expect(open[0]?.p.fix).not.toMatch(/approve|reject|draft/);
   });
 
   it('a goal with no checks and another awaiting for another reason opens both codes', () => {
@@ -129,7 +145,7 @@ describe('blocked events: one case per code', () => {
   it('goal_no_checks: a goal parked with nothing drafted names the command that drafts them', () => {
     const r = rig();
     withItem(r);
-    r.observe({ goal: { awaiting: true, noChecks: true } });
+    r.observe({ goal: { awaiting: true, noChecks: true }, yolo: false });
     const open = r.opened();
     expect(open.map((x) => x.p.code)).toEqual(['goal_no_checks']);
     expect(open[0]?.p.sentence).toMatch(/no checks/i);
@@ -146,7 +162,7 @@ describe('blocked events: one case per code', () => {
   it('goal_checks_unlockable: replaces the approve-them reason and says to reject the checks so the goal drafts them again', () => {
     const r = rig();
     withItem(r);
-    r.observe({ goal: { awaiting: true, unlockable: true } });
+    r.observe({ goal: { awaiting: true, unlockable: true }, yolo: false });
     const open = r.opened();
     expect(open.map((x) => x.p.code)).toEqual(['goal_checks_unlockable']);
     expect(open[0]?.p.sentence).toMatch(/cannot be locked/i);

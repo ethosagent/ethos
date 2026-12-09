@@ -5,6 +5,7 @@ import type {
   MissionEvent,
   MissionState,
 } from '@ethosagent/types';
+import { landedGoals } from '../act/landed';
 import { skippedByMission } from '../retry-item';
 import { sha256 } from '../sha256';
 import { type FeedCaps, type MissionFeedRow, missionFeedOf, type NowLine, nowLineOf } from './feed';
@@ -63,6 +64,8 @@ export interface MissionLiveInput {
   caps?: FeedCaps;
   /** The goal row and its newest structural event (`STRUCTURAL_GOAL_EVENTS`); nulls when unreadable. */
   goalOf: (goalId: string) => { goal: PhaseGoal | null; last: PhaseGoalEvent | null };
+  /** True when the mission lands work (level 2+ with a git grant): a done item not yet merged reads `landing`. */
+  lands?: boolean;
 }
 
 const WORK_STATES: ReadonlySet<BacklogState> = new Set([
@@ -82,9 +85,14 @@ function isWork(item: BacklogItem, events: readonly MissionEvent[]): boolean {
 export function missionLiveOf(input: MissionLiveInput): MissionLive {
   const { mission, events } = input;
   const work = input.backlog.filter((i) => isWork(i, events)).slice(0, LIVE_ITEMS_LIMIT);
+  const landing = {
+    lands: input.lands === true,
+    landed: input.lands === true ? landedGoals(events) : new Set<string>(),
+    backlog: input.backlog,
+  };
   const items: MissionLiveItem[] = work.map((item, i) => {
     const read = item.goalId === null ? { goal: null, last: null } : input.goalOf(item.goalId);
-    const p = goalPhaseOf(item, read.goal, read.last, events);
+    const p = goalPhaseOf(item, read.goal, read.last, events, landing);
     return {
       n: i + 1,
       id: item.id,

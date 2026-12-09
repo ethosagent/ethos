@@ -28,7 +28,7 @@ import type { MissionBudget } from './budget';
 import { reissuedFixes } from './ci-repair';
 import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
-import { releaseEndedLinks, SEED_RETRY_MS, seedRequeues } from './goal-ended';
+import { releaseEndedLinks, seedRequeues } from './goal-ended';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
 import { adoptPlanItems } from './plan-adopt';
 import {
@@ -37,6 +37,7 @@ import {
   resolveMissionCodingAgent,
 } from './posture';
 import { retryFailedItems } from './retry-failed';
+import { type EarlierWhy, startWaitOf } from './start-wait';
 import { clipText } from './text-limits';
 
 /**
@@ -224,8 +225,10 @@ export interface ActBridgeDeps {
   /**
    * What the lander and the seed need to know about a goal: its status, how it was verified and its checked
    * commit. Present together with `hasBox`: a code item does not start while an earlier done plan code item's
-   * goal is still in review, or is `verified`/`human` with no commit recorded yet (`waiting_earlier_item`).
-   * A goal that ended at `verified_host` or `unverified` never gets a commit and never waits. Absent: the rule is off.
+   * goal is still in review, is `verified`/`human` with no commit recorded yet, or (with a git remote granted) has
+   * a commit the lander has not merged yet (`waiting_earlier_item`, `startWaitOf` in start-wait.ts); cifix and
+   * vfix items are exempt. A goal that ended at `verified_host` or `unverified` never gets a commit and never
+   * waits. Absent: the rule is off.
    */
   goalWorkOf?: (goalId: string) =>
     | {
@@ -268,7 +271,7 @@ export interface ActBridgeResult {
     /** `waiting_earlier_item`: the earlier item's title. */
     earlierTitle?: string;
     /** `waiting_earlier_item`: what the earlier goal waits for, which decides the fix the owner is shown. */
-    earlierWhy?: 'review' | 'approval' | 'recording';
+    earlierWhy?: EarlierWhy;
   };
 }
 
@@ -517,76 +520,6 @@ export class ActBridge {
     return item;
   }
 
-  /**
-   * Why `item` must not start now, or undefined. `seed_waiting`: its newest `goal_ended` was a requeue after a
-   * seed block less than `SEED_RETRY_MS` ago (derived from events, so it survives a restart).
-   * `waiting_earlier_item`: only at level 2+ (nothing lands below it) and only for a boxed mission, an
-   * earlier-rank done plan code item whose goal (`deps.goalWorkOf`) is still in review (`needs_review`,
-   * `awaiting_approval`) or is `verified`/`human` with no commit recorded yet. A goal that ended done at
-   * `verified_host`/`unverified` never gets a commit, so it never waits: the next goal seeds from the remote's main.
-   * Pinned by `seed-requeue.test.ts`.
-   */
-  async #startWait(
-    mission: Pick<Mission, 'level'>,
-    charter: MissionCharter,
-    item: BacklogItem,
-    events: readonly MissionEvent[],
-  ): Promise<ActBridgeResult['startBlocked']> {
-    const { store, goalWorkOf, hasBox } = this.#deps;
-    const nowMs = (this.#deps.now ?? Date.now)();
-    for (const e of [...events].reverse()) {
-      if (e.kind !== 'goal') continue;
-      const p = payloadRecord(e.payloadJson);
-      if (p?.code !== 'goal_ended' || p.item_id !== item.id) continue;
-      if (p.requeued === true && nowMs - Date.parse(e.at) < SEED_RETRY_MS) {
-        const error = typeof p.error === 'string' ? p.error : '';
-        const paths = /seed_folder_diverged: (.*)$/.exec(error)?.[1] ?? '';
-        const detail = [
-          item.title,
-          charter.workspace?.folder ?? '',
-          charter.grant.git?.remote ?? '',
-          paths,
-        ].join('\n');
-        return { code: 'seed_waiting', itemId: item.id, title: item.title, detail };
-      }
-      break;
-    }
-    if (item.kind !== 'code' || goalWorkOf === undefined || mission.level < 2) return undefined;
-    if (hasBox !== undefined && !(await hasBox(charter))) return undefined;
-    for (const earlier of store
-      .listBacklog(item.missionId)
-      .filter(
-        (i) =>
-          i.sourceKind === 'plan' &&
-          i.kind === 'code' &&
-          i.state === 'done' &&
-          i.goalId !== null &&
-          i.rank < item.rank,
-      )
-      .sort((a, b) => a.rank - b.rank)) {
-      const work = earlier.goalId === null ? null : goalWorkOf(earlier.goalId);
-      if (work === null || work === undefined) continue;
-      const why =
-        work.status === 'needs_review'
-          ? 'review'
-          : work.status === 'awaiting_approval'
-            ? 'approval'
-            : (work.verificationLevel === 'verified' || work.verificationLevel === 'human') &&
-                !work.verifiedSha
-              ? 'recording'
-              : undefined;
-      if (why === undefined) continue;
-      return {
-        code: 'waiting_earlier_item',
-        itemId: item.id,
-        title: item.title,
-        earlierTitle: earlier.title,
-        earlierWhy: why,
-      };
-    }
-    return undefined;
-  }
-
   async #startGoals(
     mission: Mission,
     charter: MissionCharter,
@@ -611,7 +544,7 @@ export class ActBridge {
         continue;
       }
       // A requeued seed block waits 10 minutes; a code goal never builds on earlier work nobody accepted.
-      const waits = await this.#startWait(mission, charter, listed, events);
+      const waits = await startWaitOf(this.#deps, mission, charter, listed, events);
       if (waits !== undefined) {
         out.startBlocked ??= waits;
         continue;
@@ -747,17 +680,6 @@ export function othersFinished(
 /** True when the option names a repo or path (a `code` item): its effects are not just sandbox-local. */
 function optionEffectsOf(option: string): boolean {
   return optionEffects(option).some((e) => e.class !== 'workspace');
-}
-
-function payloadRecord(payloadJson: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(payloadJson);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? Object.fromEntries(Object.entries(parsed))
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 function indexOf(payloadJson: string): number {
