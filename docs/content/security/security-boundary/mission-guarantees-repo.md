@@ -1,6 +1,6 @@
 ---
 title: "What do the mission repo, git host, CI and shell rows guarantee, and where does each stop?"
-description: "The ten G-MSN rows for a mission's coding agent, repo, host git, CI note, contained shell, verified commit, version lock, planning turn, landing and goal approval: the enforcing file and symbol, what each does not cover, and the tests that pin it."
+description: "Ten G-MSN guarantees for a mission's agent, repo, git host, CI, shell, commits, landing and goal approval: what enforces each, its gaps and tests."
 kind: explanation
 audience: shared
 updated: 2026-12-07

@@ -1,6 +1,6 @@
 ---
 title: Choose a sandbox provider
-description: Pick and configure the e2b, modal, daytona, vercel, agentcore, fly-machines or docker sandbox provider, see what each refuses on egress, and run its live check.
+description: Pick and set up a sandbox provider (e2b, modal, daytona, vercel, agentcore, fly-machines, docker), see its egress limits, and run its live check.
 kind: how-to
 audience: user
 slug: sandbox-providers
