@@ -168,6 +168,23 @@ describe('classifyFailure: one case per rule-table row', () => {
     expect(pick(d)).toMatchObject({ cause: 'ethos_bug', rule: 'verifier_no_gaps', action: 'park' });
   });
 
+  it("a seed divergence the mission's own failed goal left is a free retry, never the owner's job (finding 7)", () => {
+    const signals = [
+      {
+        kind: 'error' as const,
+        code: 'mission_seed_failed',
+        text: 'mission_seed_failed: seed_folder_diverged: src/auth/session.ts',
+        at: 1,
+      },
+    ];
+    const own = classifyFailure({ signals, interrupted: false, ownSeedLeftovers: true });
+    expect(pick(own)).toMatchObject({ cause: 'environment', rule: 'seed_own_leftovers' });
+    expect(own).toMatchObject({ action: 'retry', counted: false });
+    expect(own.fix).toMatch(/^nothing:/);
+    const other = classifyFailure({ signals, interrupted: false });
+    expect(other).toMatchObject({ rule: 'seed_blocked', action: 'block', counted: true });
+  });
+
   it('mission_seed_failed: seed_folder_not_empty is the environment, with the folder fix', () => {
     const d = classify([
       [

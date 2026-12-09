@@ -98,6 +98,22 @@ describe('missionFeedOf', () => {
     expect(feed[9]).toMatchObject({ tone: 'success' });
   });
 
+  it("shows a failed goal's moved leftovers as a work line (finding 13)", () => {
+    const events = [
+      ev('fyi', {
+        code: 'workspace_leftovers_moved',
+        title: 'moved 2 leftover files from failed goal g-x to /s/missions/m1/stranded/g-x-1',
+        goal_id: 'g-x',
+      }),
+    ];
+    expect(missionFeedOf({ events, items })[0]).toMatchObject({
+      category: 'work',
+      goalId: 'g-x',
+      sentence:
+        'The mission moved 2 leftover files from failed goal g-x to /s/missions/m1/stranded/g-x-1.',
+    });
+  });
+
   it('shows a rejected plan as a sentence with its reason, and the now line reads the blocked reason', () => {
     const events = [
       ev('fyi', {

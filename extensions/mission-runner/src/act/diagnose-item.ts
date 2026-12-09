@@ -16,6 +16,7 @@ import {
 import { environmentFix } from './diagnose-environment';
 import { buildEvidencePack, type DiagnoseReads } from './diagnose-evidence';
 import { type DiagnoseModel, modelDiagnosis } from './diagnose-model';
+import { ownAbandonedGoal } from './goal-ended';
 
 /**
  * What a diagnosis needs: the goal reads (read only), the question service's `ask` (under YOLO an FYI that
@@ -72,6 +73,8 @@ export async function writeDiagnosis(
     signals,
     interrupted: pack.restarted || paused,
     previous: diagnosesOf(events, item.id).map((x) => x.rule),
+    // Finding 7: only YOLO moves the mission's own leftovers (`strandLeftovers` in wiring); standard mode keeps the fix.
+    ownSeedLeftovers: yolo && ownAbandonedGoal(events, goalId),
   });
   // A version's verify item is never split (plan C2 answers it with fix items instead).
   const splittable = !isVersionVerifyItem(item);

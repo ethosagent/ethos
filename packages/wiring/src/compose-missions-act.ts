@@ -27,6 +27,7 @@ import {
   resolveMissionCodingAgent,
   type UndoPorts,
   workspaceNetworkOf,
+  yoloActive,
 } from '@ethosagent/mission-runner';
 import {
   createDeployUndoPort,
@@ -73,7 +74,22 @@ import {
   UNBOUND_SERVICES,
 } from './mission-act-wiring';
 import { tickLockState } from './mission-tick-lock';
+import type { StrandWindow } from './mission-workspace-folder';
 import { createMissionAcpWrap } from './register-acp-job-runners';
+
+/** Goal statuses whose work never landed and never will: a failed goal's leftovers are what finding 13 moves out. */
+const ABANDONED: ReadonlySet<string> = new Set(['failed', 'exhausted', 'cancelled', 'interrupted']);
+
+/** The `goal_id` of a mission event's payload, or undefined (an unreadable payload names none). */
+function goalIdOf(payloadJson: string): string | undefined {
+  try {
+    const p: unknown = JSON.parse(payloadJson);
+    const id = typeof p === 'object' && p !== null ? Reflect.get(p, 'goal_id') : undefined;
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined; // An unreadable payload names no goal.
+  }
+}
 
 // The Act half of `composeMissions` (Task 2.5c): the pieces that need the opened ledger (`buildActParts`,
 // called from `build()`) and the facade the loop host registers before any ledger is opened
@@ -439,6 +455,13 @@ export interface MissionActRuntime {
   ): Promise<{ goalId: string; sha: string } | undefined>;
   /** One `fyi` event (actor `system`) on the mission's timeline, e.g. a planning turn's change was undone. */
   noteFyi(missionId: string, payload: Record<string, unknown>): void;
+  /**
+   * Finding 13: whether YOLO is active (`yoloActive`) and when the mission's own goals that ended without their work
+   * (`failed`, `exhausted`, `cancelled`, `interrupted`) ran, for `strandLeftoverFiles`. `undefined`: no such mission.
+   */
+  strandWindowsOf(
+    missionId: string,
+  ): Promise<{ yolo: boolean; windows: StrandWindow[] } | undefined>;
   /** The action ledger (`pr_open`, `git_push`), opened on first use. */
   ledger: Pick<MissionActionLedger, 'run'>;
   /** The one `MissionBudget` (`ActParts.budget`), opened on first use: a paid `service_create` holds through it. */
@@ -462,7 +485,12 @@ export interface ActRuntimeDeps {
   constitution: () => Promise<Constitution>;
   sessionKeyOf(sessionId: string): Promise<string | null>;
   goalStore: {
-    get(id: string): (Pick<Goal, 'origin'> & Partial<Pick<Goal, 'verifiedSha'>>) | null;
+    get(
+      id: string,
+    ):
+      | (Pick<Goal, 'origin'> &
+          Partial<Pick<Goal, 'verifiedSha' | 'status' | 'startedAt' | 'completedAt'>>)
+      | null;
   };
   codingAgents: CodingAgentRegistry | undefined;
   posture: MissionPosturePorts | undefined;
@@ -647,6 +675,28 @@ export function createMissionActRuntime(d: ActRuntimeDeps): MissionActRuntime {
     },
     noteFyi: (missionId, payload) => {
       d.built().audit.append({ missionId, kind: 'fyi', actor: 'system', payload });
+    },
+    strandWindowsOf: async (missionId) => {
+      const { view } = d.built();
+      const mission = view.getMission(missionId);
+      if (mission === null) return undefined;
+      const yolo = yoloActive(mission.mode, await d.constitution());
+      // Every goal the mission ever ran: the items' current goals and each `goal_ended` event's goal.
+      const ids = new Set<string>();
+      for (const i of view.listBacklog(missionId)) if (i.goalId !== null) ids.add(i.goalId);
+      for (const e of view.listEvents(missionId)) {
+        if (e.kind !== 'goal') continue;
+        const id = goalIdOf(e.payloadJson);
+        if (typeof id === 'string') ids.add(id);
+      }
+      const windows: StrandWindow[] = [];
+      for (const goalId of ids) {
+        const g = d.goalStore.get(goalId);
+        if (g?.origin !== `mission:${missionId}` || !ABANDONED.has(g.status ?? '')) continue;
+        if (typeof g.startedAt !== 'number') continue;
+        windows.push({ goalId, fromMs: g.startedAt, toMs: g.completedAt ?? g.startedAt });
+      }
+      return { yolo, windows };
     },
     ledger: { run: (input, effect) => d.built().act.ledger.run(input, effect) },
     budget: { reserve: (input) => d.built().act.budget.reserve(input) },

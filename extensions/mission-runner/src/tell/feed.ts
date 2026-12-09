@@ -234,6 +234,16 @@ function fyiRow(p: Record<string, unknown>, items: FeedInput['items']): Row | nu
   if (code === 'budget_refused') {
     return { category: 'budget', tone: 'warning', sentence: clip(`Spend refused: ${title}.`) };
   }
+  if (code === 'workspace_leftovers_moved') {
+    // Written by MissionWorkspaceMounts.strandLeftovers (packages/wiring/src/mission-workspace-folder.ts).
+    const goalId = str(p.goal_id);
+    return {
+      category: 'work',
+      tone: 'neutral',
+      sentence: clip(`The mission ${title}.`),
+      ...(goalId ? { goalId } : {}),
+    };
+  }
   if (code.startsWith('land_') || code.startsWith('canary_') || code.startsWith('rollback')) {
     return {
       category: 'landing',

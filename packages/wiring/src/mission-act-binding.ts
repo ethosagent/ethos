@@ -289,6 +289,17 @@ export function createMissionActBinding(deps: {
 
   const earlierWorkOf = async (missionId: string, goalId: string) =>
     act?.earlierWorkOf?.(missionId, goalId);
+  // Finding 13: under YOLO a failed goal's leftovers in the mission's own folder are moved out, then the seed reruns.
+  const mounts = deps.workspaceMounts;
+  const strand =
+    mounts === undefined
+      ? {}
+      : {
+          strandLeftovers: (
+            missionId: string,
+            entries: ReadonlyArray<{ status: string; path: string }>,
+          ) => mounts.strandLeftovers(missionId, entries),
+        };
 
   const materializer = createMaterializer({ host, boxes, stagingDirOf, verifyRoot, bundleOf });
   const materialize = async (goal: Pick<Goal, 'id'>): Promise<MaterializeResult | null> => {
@@ -300,7 +311,7 @@ export function createMissionActBinding(deps: {
     const runner = await act?.runnerFor(goal.id);
     if (runner?.kind === 'native' || runner?.kind === 'verify') {
       const seeded = await seedGoalWorkspace(
-        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf },
+        { host, boxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf, ...strand },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) return { ok: false, code: 'seed_failed' };
@@ -345,7 +356,14 @@ export function createMissionActBinding(deps: {
     const turnBoxes = boxesFor({ lease: deps.sandbox.holderOf?.(`goal:${goalId}`) });
     if (mission !== null) {
       const seeded = await seedGoalWorkspace(
-        { host, boxes: turnBoxes, remoteOf: gitRemoteOf, stagingDirOf, earlierWorkOf },
+        {
+          host,
+          boxes: turnBoxes,
+          remoteOf: gitRemoteOf,
+          stagingDirOf,
+          earlierWorkOf,
+          ...strand,
+        },
         { missionId: mission.missionId, workspaceKey: `goal:${mission.goalId}` },
       );
       if (!seeded.ok) {
@@ -532,6 +550,8 @@ export function createMissionActBinding(deps: {
       deps.workspaceMounts?.bind({
         missionOfGoalKey: (key) => runtime.missionOfGoalKey(key),
         workspaceFolderOf: (missionId) => runtime.workspaceFolderOf(missionId),
+        strandWindowsOf: (missionId) => runtime.strandWindowsOf(missionId),
+        noteFyi: (missionId, payload) => runtime.noteFyi(missionId, payload),
         workspaceNetworkOf: (missionId) => runtime.workspaceNetworkOf(missionId),
         networkRestrictionOf: networkRestrictionOf ?? (async () => undefined),
       });

@@ -1,13 +1,17 @@
 import {
   chmodSync,
   closeSync,
+  constants,
+  copyFileSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -186,9 +190,27 @@ export interface MissionWorkspaceLookup extends MissionNetworkLookup {
   workspaceFolderOf(
     missionId: string,
   ): Promise<{ folder: string; gitRemote?: string | undefined } | undefined>;
+  /**
+   * Whether YOLO is active for the mission, and the windows its own failed, exhausted, cancelled or interrupted
+   * goals ran in (`strandLeftoverFiles`). Absent: nothing is ever moved.
+   */
+  strandWindowsOf?(
+    missionId: string,
+  ): Promise<{ yolo: boolean; windows: StrandWindow[] } | undefined>;
+  /** One `fyi` on the mission's timeline (`MissionActRuntime.noteFyi`). */
+  noteFyi?(missionId: string, payload: Record<string, unknown>): void;
 }
 
 export interface MissionWorkspaceMounts {
+  /**
+   * Finding 13: `seedGoalWorkspace`'s `strandLeftovers`. Under YOLO, moves a failed goal's leftover files out of the
+   * mission's own folder (`strandLeftoverFiles`) and notes it on the timeline (`workspace_leftovers_moved`). `null`:
+   * nothing moved (standard mode, no failed goal, no marker, a folder the vet refuses, or no file of that goal).
+   */
+  strandLeftovers(
+    missionId: string,
+    entries: ReadonlyArray<{ status: string; path: string }>,
+  ): Promise<{ moved: number; dir: string } | null>;
   /**
    * `DockerBoxDeps.ownerOpenNetwork` (G-MSN-WSNET, ADR 0017): true only for a goal box of a mission whose charter
    * reads `open` (absent is open) at this moment. False for every other key (chat turns, jobs, goals of no
@@ -233,7 +255,145 @@ export function createMissionWorkspaceMounts(d: FolderEnvDeps): MissionWorkspace
       return { hostPath: r.path };
     },
     networkOpenFor: createNetworkOpenFor(() => lookup),
+    strandLeftovers: async (missionId, entries) => {
+      const l = lookup;
+      if (l?.strandWindowsOf === undefined) return null;
+      const own = await l.strandWindowsOf(missionId);
+      // Standard mode keeps the wait: only YOLO moves anything, and only with a failed goal to blame.
+      if (own === undefined || !own.yolo || own.windows.length === 0) return null;
+      const wanted = await l.workspaceFolderOf(missionId);
+      if (wanted === undefined) return null;
+      const r = vetWorkspaceFolder(wanted.folder, missionId, folderEnv(d, wanted.gitRemote), {
+        claim: false,
+      });
+      if (!r.ok) return null;
+      const out = strandLeftoverFiles({
+        folder: r.path,
+        missionId,
+        backupRoot: join(d.stateDir, 'missions', missionId, 'stranded'),
+        windows: own.windows,
+        entries,
+      });
+      if (out === null || out.moved.length === 0) return null;
+      l.noteFyi?.(missionId, {
+        code: 'workspace_leftovers_moved',
+        title: `moved ${out.moved.length} leftover file${out.moved.length === 1 ? '' : 's'} from failed goal ${out.goalId} to ${out.dir}`,
+        goal_id: out.goalId,
+        dir: out.dir,
+        moved: out.moved.slice(0, 20),
+        kept: out.kept.slice(0, 20),
+      });
+      return { moved: out.moved.length, dir: out.dir };
+    },
   };
+}
+
+/** A failed (or abandoned) goal of the mission and the time it ran: files changed in it are that goal's. */
+export interface StrandWindow {
+  goalId: string;
+  fromMs: number;
+  toMs: number;
+}
+
+/** Slack after a goal's end: a write it started can land on disk a little after its row says it ended. */
+const STRAND_SLACK_MS = 60_000;
+
+/** A seed-reported path that is safe to act on: relative, no `..`, no empty or dot segment, not the marker. */
+function strandablePath(rel: string): boolean {
+  if (rel === '' || rel.startsWith('/') || rel.includes('\0')) return false;
+  const parts = rel.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) return false;
+  return rel !== MISSION_MARKER;
+}
+
+/**
+ * Finding 13 (G-MSN-WSFOLDER): moves a failed goal's leftover files out of the mission's OWN mounted folder so the
+ * next seed can start, under YOLO only (`MissionWorkspaceMounts.strandLeftovers` decides that). Never deletes: each
+ * file is renamed (or copied, then unlinked, across devices) to `<backupRoot>/<goalId>-<time>/<same relative path>`.
+ * It acts only when the folder's `.ethos-mission` marker is a regular file naming `missionId` (else `null`), only on
+ * paths the seed's `git status` reported as changed or untracked (deleted tracked files are restored from the base
+ * by the seed, never here), only on regular files reached with no symlink in any component, and only on a file whose
+ * mtime falls inside a window when one of the mission's own failed goals ran (`windows`, plus `STRAND_SLACK_MS`).
+ * Anything else is `kept`, so a file the owner edited after the goal ended stays where it is and the seed still
+ * refuses. LIMITATION: an owner edit made WHILE the failed goal ran cannot be told apart from the goal's own write
+ * by mtime, so it is moved too (into the backup, never lost). Pinned by `mission-seed-strand.test.ts`.
+ */
+export function strandLeftoverFiles(o: {
+  folder: string;
+  missionId: string;
+  backupRoot: string;
+  windows: readonly StrandWindow[];
+  entries: ReadonlyArray<{ status: string; path: string }>;
+  now?: () => number;
+}): { moved: string[]; kept: string[]; goalId: string; dir: string } | null {
+  if (markerOf(o.folder) !== o.missionId) return null;
+  const moved: string[] = [];
+  const kept: string[] = [];
+  const plan: Array<{ rel: string; goalId: string }> = [];
+  for (const e of o.entries) {
+    // A tracked file deleted in the folder has nothing to move: the seed restores it from the base.
+    if (e.status.includes('D')) continue;
+    if (!strandablePath(e.path)) {
+      kept.push(e.path);
+      continue;
+    }
+    const file = regularFileUnder(o.folder, e.path);
+    const window =
+      file === null
+        ? undefined
+        : o.windows.find(
+            (w) => file.mtimeMs >= w.fromMs && file.mtimeMs <= w.toMs + STRAND_SLACK_MS,
+          );
+    if (window === undefined) kept.push(e.path);
+    else plan.push({ rel: e.path, goalId: window.goalId });
+  }
+  const newest = [...o.windows].sort((a, b) => b.toMs - a.toMs)[0];
+  const goalId =
+    plan.find((p) => p.goalId === newest?.goalId)?.goalId ?? plan[0]?.goalId ?? newest?.goalId;
+  if (goalId === undefined) return null;
+  const stamp = new Date((o.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-');
+  const dir = join(o.backupRoot, `${goalId}-${stamp}`);
+  for (const { rel } of plan) {
+    const from = join(o.folder, ...rel.split('/'));
+    const to = join(dir, ...rel.split('/'));
+    try {
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+      moveFile(from, to);
+      moved.push(rel);
+    } catch {
+      kept.push(rel);
+    }
+  }
+  return { moved, kept, goalId, dir };
+}
+
+/** `lstat` of `rel` under `folder` when every component is a real directory and the leaf a regular file, else null. */
+function regularFileUnder(folder: string, rel: string): { mtimeMs: number } | null {
+  let cur = folder;
+  const parts = rel.split('/');
+  try {
+    for (const [i, part] of parts.entries()) {
+      cur = join(cur, part);
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null;
+      if (i === parts.length - 1) return { mtimeMs: st.mtimeMs };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** A move that never loses the file: `rename`, else (another device) an exclusive copy, then the unlink. */
+function moveFile(from: string, to: string): void {
+  try {
+    renameSync(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    copyFileSync(from, to, constants.COPYFILE_EXCL);
+    unlinkSync(from);
+  }
 }
 
 /**

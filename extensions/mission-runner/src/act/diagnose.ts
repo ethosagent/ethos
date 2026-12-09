@@ -71,6 +71,11 @@ export interface ClassifyInput {
   interrupted: boolean;
   /** The rules of this item's earlier diagnoses, oldest first. */
   previous?: readonly string[];
+  /**
+   * YOLO and an earlier goal of this mission failed (`ownAbandonedGoal`, goal-ended.ts): a `seed_folder_diverged`
+   * is the mission's own leftovers, which the seed moves out (`strandLeftovers`, wiring), so it is a free retry.
+   */
+  ownSeedLeftovers?: boolean;
 }
 
 type Verdict = Omit<Diagnosis, 'excerpt' | 'counted'> & { counted?: boolean };
@@ -223,6 +228,18 @@ function isOutputExpectationMismatch(gaps: readonly string[]): boolean {
 function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
   const text = s.text;
   if (s.code === 'mission_seed_failed' || text.startsWith('mission_seed_failed')) {
+    if (input.ownSeedLeftovers === true && text.includes('seed_folder_diverged')) {
+      // Bounded by `AUTO_RETRIES` (`act`, retry-failed.ts), counted or not.
+      return {
+        cause: 'environment',
+        rule: 'seed_own_leftovers',
+        summary: "the workspace folder still held files from the mission's own failed goal",
+        fix: "nothing: the mission moves its failed goal's leftover files out of its folder and retries",
+        action: 'retry',
+        ethosBug: false,
+        counted: false,
+      };
+    }
     return text.includes('seed_folder_not_empty')
       ? env(
           'seed_folder_not_empty',

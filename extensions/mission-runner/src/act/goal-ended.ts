@@ -55,6 +55,30 @@ function requeuesSinceRetry(events: readonly MissionEvent[], itemId: string): nu
   return n;
 }
 
+/** Goal end statuses that leave the goal's uncommitted files behind in the workspace folder. */
+const ABANDONED_STATUSES = new Set(['failed', 'exhausted', 'cancelled']);
+
+/**
+ * True when a goal of this mission other than `goalId` ended abandoned (failed, exhausted, cancelled) for a reason
+ * that is not itself a seed block: such a goal can have left uncommitted files in the mission's folder, so a later
+ * `seed_folder_diverged` is the mission's own doing (finding 7, `classifyFailure` `ownSeedLeftovers`). A heuristic:
+ * the events do not name the diverged files' writer. Pinned by `diagnose-item.test.ts`.
+ */
+export function ownAbandonedGoal(events: readonly MissionEvent[], goalId: string): boolean {
+  return events.some((e) => {
+    if (e.kind !== 'goal') return false;
+    const p = payloadOf(e);
+    return (
+      p.code === 'goal_ended' &&
+      p.goal_id !== goalId &&
+      p.requeued !== true &&
+      typeof p.status === 'string' &&
+      ABANDONED_STATUSES.has(p.status) &&
+      !(typeof p.error === 'string' && SEED_BLOCK.test(p.error))
+    );
+  });
+}
+
 /** The goal-ended payloads of `itemId`, oldest first (unreadable payloads skipped). */
 function endedOf(events: readonly MissionEvent[], itemId: string): Array<Record<string, unknown>> {
   return events

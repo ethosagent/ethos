@@ -101,6 +101,48 @@ describe('YOLO: diagnosed before any retry', () => {
     );
   });
 
+  it("a seed block after the mission's own failed goal is retried uncounted, never handed to the owner (finding 7)", async () => {
+    const w = await seeded('yolo', new Map([['goal-1', []]]));
+    await run(w);
+    // An earlier goal of this mission failed in the folder (its leftovers are what the seed found).
+    w.h.audit.append({
+      missionId: 'm1',
+      kind: 'goal',
+      actor: 'system',
+      refStore: 'missions',
+      refId: 'goal-0',
+      payload: { code: 'goal_ended', item_id: 'p0', goal_id: 'goal-0', status: 'failed' },
+    });
+    w.h.machine.settleBacklogForGoal('goal-1', 'failed', {
+      status: 'failed',
+      verificationLevel: null,
+      extra: { error: 'mission_seed_failed: seed_folder_diverged: src/auth/session.ts' },
+    });
+    expect((await run(w)).goals.map((g) => g.itemId)).toEqual(['p1']);
+    const [d] = diagnoses(w);
+    expect(JSON.parse(d?.payloadJson ?? '{}')).toMatchObject({
+      rule: 'seed_own_leftovers',
+      action: 'retry',
+      counted: false,
+    });
+    expect(observe(w).map((r) => r.code)).not.toContain('diagnosis_blocked');
+  });
+
+  it('a seed block with no failed goal of the mission behind it stays the folder fix', async () => {
+    const w = await seeded('yolo', new Map([['goal-1', []]]));
+    await run(w);
+    w.h.machine.settleBacklogForGoal('goal-1', 'failed', {
+      status: 'failed',
+      verificationLevel: null,
+      extra: { error: 'mission_seed_failed: seed_folder_diverged: notes.txt' },
+    });
+    expect((await run(w)).goals).toEqual([]);
+    expect(JSON.parse(diagnoses(w)[0]?.payloadJson ?? '{}')).toMatchObject({
+      rule: 'seed_blocked',
+      action: 'block',
+    });
+  });
+
   it('never retries blindly: an unknown failure blocks with the evidence and the goal link', async () => {
     const w = await seeded(
       'yolo',

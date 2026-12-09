@@ -117,9 +117,14 @@ const MOUNTED_CLONE_SCRIPT =
   BUNDLE_TO_FILE +
   `${MOUNTED_INIT_HEAD}git fetch -q "$f" "$2"; ` +
   `if ${FOLDER_HAS_CONTENT}; then git reset -q --mixed FETCH_HEAD; ` +
+  // `$4` `restore` (finding 13, after a failed goal's leftovers were moved out): tracked files missing from the
+  // folder are written back from the base, never over an existing file (`ls-files -d` lists only missing ones).
+  `if [ "$4" = restore ]; then git ls-files -d -z | git checkout-index -q -f -z --stdin; fi; ` +
   // A `git status` that FAILS is a refusal, never a clean folder: `[ -n "$(git status ...)" ]` would read its
   // empty output as "no change". Pinned by mission-seed.test.ts ("a failing `git status` ... refuses").
   `s=$(git status --porcelain --untracked-files=all) || { ${FOLDER_REFUSE}; }; ` +
+  // `$4` `list`: every changed path, NUL-separated with its status, for `strandLeftovers` (not just five).
+  `if [ -n "$s" ] && [ "$4" = list ]; then git status --porcelain -z --untracked-files=all; ${FOLDER_REFUSE}; fi; ` +
   `if [ -n "$s" ]; then ${FOLDER_DIVERGED}; fi; ` +
   // An empty-looking folder is populated with `checkout`, never `reset --hard`: it refuses to overwrite an untracked
   // file that appeared after the emptiness check. Pinned by mission-seed.test.ts ("never overwrites an untracked file").
@@ -190,6 +195,20 @@ export function createBundleTransfer(d: TransferDeps): GitBundleOf {
   };
 }
 
+/** `git status --porcelain -z` output as `{ status, path }` entries (a rename's second, old path is skipped). */
+function porcelainEntries(out: string): Array<{ status: string; path: string }> {
+  const fields = out.split('\0');
+  const entries: Array<{ status: string; path: string }> = [];
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i] ?? '';
+    if (f.length < 4) continue;
+    const status = f.slice(0, 2);
+    entries.push({ status, path: f.slice(3) });
+    if (status.includes('R') || status.includes('C')) i++;
+  }
+  return entries;
+}
+
 /** `excluded`: folder paths the default excludes (`DEFAULT_EXCLUDES`) kept out of the repo; absent when none exist. */
 export type SeedResult = { ok: true; excluded?: string[] } | { ok: false; error: string };
 
@@ -210,6 +229,14 @@ export async function seedGoalWorkspace(
       missionId: string,
       goalId: string,
     ): Promise<{ goalId: string; sha: string } | undefined>;
+    /**
+     * Finding 13 (`MissionWorkspaceMounts.strandLeftovers`): given every changed path of a diverged MOUNTED folder,
+     * moves a failed goal's leftovers out (YOLO only); `null` keeps the refusal. Absent: the seed refuses as before.
+     */
+    strandLeftovers?(
+      missionId: string,
+      entries: ReadonlyArray<{ status: string; path: string }>,
+    ): Promise<{ moved: number; dir: string } | null>;
   },
   o: { missionId: string; workspaceKey: string },
 ): Promise<SeedResult> {
@@ -387,6 +414,16 @@ export async function seedGoalWorkspace(
   if ((earlyBase === undefined && remote === undefined) || manager.capabilities.stdin !== true) {
     return failed('box_stdin');
   }
+  // After the clone script took the base: the identity and the goal's branch, or the clone is undone.
+  const finishClone = async (): Promise<SeedResult> => {
+    if (!(await setIdentity())) {
+      await abandon('clone');
+      return failed('identity_failed');
+    }
+    if (await onGoalBranch()) return seeded();
+    await abandon('clone');
+    return failed('branch_failed');
+  };
   const staging = d.stagingDirOf(missionId);
   const file = join(dirname(staging), `seed-${randomUUID()}.bundle`);
   try {
@@ -412,6 +449,37 @@ export async function seedGoalWorkspace(
     const bytes = readFileSync(file);
     if (bytes.length > MAX_BUNDLE_BYTES) return failed('bundle_too_large');
     // A non-mounted repo dir may not exist yet: the earlier-work script makes it and enters it ($3).
+    // Finding 13: a mounted folder with a `strandLeftovers` port lists every changed path (`$4` `list`), so a
+    // failed goal's leftovers can be moved out and the seed run once more (`restore`). Pinned by mission-seed-strand.test.ts.
+    const strand = mounted ? d.strandLeftovers : undefined;
+    const mountedRun = (mode: '' | 'list' | 'restore') =>
+      inBox(d.boxes, ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER, ref, '', mode], {
+        missionId,
+        key: o.workspaceKey,
+        stdin: bytes.toString('base64'),
+        timeoutMs: REPO_BOX_TIMEOUT_MS,
+        cwd: MISSION_REPO_DIR,
+      });
+    if (strand !== undefined) {
+      const listed = await mountedRun('list');
+      if (listed.code === FOLDER_DIVERGED_EXIT) {
+        const entries = porcelainEntries(listed.stdout);
+        const moved = await strand(missionId, entries);
+        if (moved === null) return diverged(entries.map((e) => e.path).join('\n'));
+        const again = await mountedRun('restore');
+        if (again.code === FOLDER_DIVERGED_EXIT) return diverged(again.stdout);
+        if (again.code !== 0) {
+          await abandon('clone');
+          return failed('clone_failed');
+        }
+        return finishClone();
+      }
+      if (listed.code !== 0) {
+        await abandon('clone');
+        return failed('clone_failed');
+      }
+      return finishClone();
+    }
     const script = mounted
       ? ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER, ref]
       : earlyBase !== undefined
@@ -438,13 +506,7 @@ export async function seedGoalWorkspace(
       if (mounted) await abandon('clone');
       return failed('clone_failed');
     }
-    if (!(await setIdentity())) {
-      await abandon('clone');
-      return failed('identity_failed');
-    }
-    if (await onGoalBranch()) return seeded();
-    await abandon('clone');
-    return failed('branch_failed');
+    return await finishClone();
   } catch {
     return failed('bundle_failed');
   } finally {
