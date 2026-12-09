@@ -9,6 +9,7 @@ export {
   buildUtilityArgs,
   checkContainerName,
   DockerCheckSandbox,
+  JUNIT_REPORT_PATH,
   OUT_DIR,
   SandboxInspectionError,
   WORK_DIR,
@@ -16,6 +17,7 @@ export {
 export {
   dropReporterOutputMatchers,
   INSTALL_LOCKFILES,
+  junitReportWarnings,
   strictLockfileInstalls,
 } from './drafted-check-lint';
 export type {

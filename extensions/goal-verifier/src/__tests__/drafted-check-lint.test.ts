@@ -5,7 +5,14 @@
 
 import type { CommandCheck, ExecutableCheck, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { dropReporterOutputMatchers, strictLockfileInstalls } from '../drafted-check-lint';
+import { JUNIT_REPORT_PATH } from '../docker-sandbox-scripts';
+import {
+  dropReporterOutputMatchers,
+  junitReportWarnings,
+  strictLockfileInstalls,
+} from '../drafted-check-lint';
+
+type TestCheck = Extract<ExecutableCheck, { kind: 'test' }>;
 
 const spec = (...checks: ExecutableCheck[]): VerifierSpec =>
   ({ version: 1, checks, rubric: [], threshold: 1 }) as unknown as VerifierSpec;
@@ -90,5 +97,41 @@ describe('strictLockfileInstalls', () => {
     );
     expect(run('npm install && npm test', ['yarn.lock'])).toBe('npm install && npm test');
     expect(run('yarn test', ['yarn.lock'])).toBe('yarn test');
+  });
+});
+
+describe('junitReportWarnings', () => {
+  const test = (over: Partial<TestCheck>): TestCheck =>
+    ({
+      id: 'unit',
+      kind: 'test',
+      description: 'the unit tests pass',
+      run: 'npm ci && npm test',
+      report: 'junit',
+      ...over,
+    }) as TestCheck;
+
+  it('warns when a junit test check never names where the report goes (live g_a93bc9c5e07e406e)', () => {
+    const notes = junitReportWarnings(
+      spec(test({ run: 'npm ci && npm test -- --reporters=default --reporters=jest-junit' })),
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('check unit');
+    expect(notes[0]).toContain(JUNIT_REPORT_PATH);
+  });
+
+  it('stays silent when the run names the path or sets the jest-junit output', () => {
+    for (const run of [
+      'npx vitest run --reporter=junit --outputFile.junit=/out/junit.xml',
+      'JEST_JUNIT_OUTPUT_FILE=/out/junit.xml npm test',
+      'JEST_JUNIT_OUTPUT_DIR=/out npm test',
+    ]) {
+      expect(junitReportWarnings(spec(test({ run })))).toEqual([]);
+    }
+  });
+
+  it('ignores exit-code test checks and command checks, and never rewrites the run', () => {
+    const s = spec(test({ report: 'exit_code' }), cmd({}));
+    expect(junitReportWarnings(s)).toEqual([]);
   });
 });

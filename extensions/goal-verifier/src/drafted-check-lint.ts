@@ -1,4 +1,5 @@
 import type { ExecutableCheck, Matcher, VerifierSpec } from '@ethosagent/types';
+import { JUNIT_REPORT_PATH } from './docker-sandbox-scripts';
 
 /**
  * Two lints on DRAFTED specs only (`goal_propose_checks`, extensions/tools-goals/src/index.ts), beside
@@ -65,6 +66,31 @@ export function dropReporterOutputMatchers(
     return next;
   });
   return { spec: notes.length === 0 ? spec : { ...spec, checks }, notes };
+}
+
+/** A run that names the report path, or points jest-junit's output dir at the sandbox's /out. */
+const WRITES_REPORT = new RegExp(
+  String.raw`${JUNIT_REPORT_PATH.replace(/[./]/g, '\\$&')}|JEST_JUNIT_OUTPUT_DIR=\/out\b`,
+);
+
+/**
+ * Pure. `junitReportWarnings`: a `test` check with `report: junit` passes only if its own process writes
+ * the report to `JUNIT_REPORT_PATH` (docker-sandbox.ts readJUnit fetches that one file; check-run.ts fails
+ * a missing one). A run that never names that path is warned about, not rewritten: the planner sees the
+ * note in the draft result. Limitation: a script that writes the path indirectly (`npm run ci-test`) is
+ * warned about too; the note is advice, the verifier still decides.
+ */
+export function junitReportWarnings(spec: VerifierSpec): string[] {
+  return spec.checks.flatMap((c) =>
+    c.kind === 'test' && c.report === 'junit' && !WRITES_REPORT.test(c.run)
+      ? [
+          `check ${c.id} expects a JUnit report but its run never writes ${JUNIT_REPORT_PATH}; the verifier ` +
+            `reads only that file, so the check fails as "the junit report is missing". Make the run write it ` +
+            `(for jest-junit set JEST_JUNIT_OUTPUT_FILE=${JUNIT_REPORT_PATH}; for vitest use ` +
+            `--reporter=junit --outputFile.junit=${JUNIT_REPORT_PATH}) and propose the checks again`,
+        ]
+      : [],
+  );
 }
 
 /** The lockfiles `strictLockfileInstalls` reads; `existingFiles` is asked for exactly these. */

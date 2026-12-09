@@ -85,6 +85,31 @@ describe('goal_propose_checks lints the drafted checks', () => {
     expect(drafts[0]?.notes).toMatch(/strict lockfile install/);
   });
 
+  it('warns the planner when a junit test check never writes /out/junit.xml, and leaves its run alone', async () => {
+    const { tool, drafts } = setup('tests pass');
+    const run = 'npm ci && npm test -- --reporters=jest-junit';
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'unit',
+            kind: 'test',
+            description: 'the unit tests pass',
+            run,
+            report: 'junit',
+            network: 'egress',
+          },
+        ],
+        rubric: [],
+      },
+      ctx,
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ run });
+    expect(res.ok && res.value).toContain('/out/junit.xml');
+    expect(res.ok && res.value).toContain('JEST_JUNIT_OUTPUT_FILE');
+  });
+
   it('leaves npm install alone when there is no lockfile, or the workspace cannot be read', async () => {
     for (const existingFiles of [async () => new Set<string>(), async () => null]) {
       const { tool, drafts } = setup('tests pass', existingFiles);

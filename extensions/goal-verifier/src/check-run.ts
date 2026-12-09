@@ -14,6 +14,7 @@ import type {
   GoalCheckLock,
 } from '@ethosagent/types';
 import { sha256Hex } from './canonical';
+import { JUNIT_REPORT_PATH } from './docker-sandbox-scripts';
 import { runHttpCheck } from './http-check';
 import { type JUnitSummary, judgeTestReport, parseJUnit } from './junit';
 import { LockViolationError } from './lock';
@@ -25,6 +26,11 @@ import type { CheckOutcome } from './verdict';
 import type { GoalVerifierDeps } from './verifier';
 
 const FAILURE_TAIL_CHARS = 600;
+/** The reason a coder's retry brief gets for a missing report; it leads the gap, ahead of the output tail. */
+const JUNIT_MISSING =
+  `the junit report is missing: the check must write it to ${JUNIT_REPORT_PATH} ` +
+  `(for jest-junit set JEST_JUNIT_OUTPUT_FILE=${JUNIT_REPORT_PATH}; ` +
+  `for vitest use --outputFile.junit=${JUNIT_REPORT_PATH})`;
 const SECRET_REF = /^\$\{secrets:([A-Za-z0-9_./-]+)\}$/;
 
 export interface Ctx {
@@ -373,12 +379,11 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
         if (r.junit === null) {
           // A failing exit is a definite fail whatever the report says (P25 amendment 2); only a clean exit
           // with a report we could not fetch is the verifier's own problem.
-          if (r.exitCode !== 0)
-            return failed(c, `exit code ${r.exitCode}; the junit report is missing`, rows);
+          if (r.exitCode !== 0) return failed(c, `exit code ${r.exitCode}; ${JUNIT_MISSING}`, rows);
           if (r.junitCause === 'infra' || r.junitCause === 'limit') {
             return unverifiable(c, `the junit report could not be read (${r.junitCause})`, ids);
           }
-          return failed(c, 'the junit report is missing', rows);
+          return failed(c, JUNIT_MISSING, rows);
         }
         const parsed = parseJUnit(r.junit, deps.junitMaxBytes);
         if ('error' in parsed) {

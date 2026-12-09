@@ -206,6 +206,12 @@ describe('GoalRunner approval park', () => {
     );
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('strong only if it fails there');
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('a test check with a JUnit report');
+    // Live g_a93bc9c5e07e406e: no agent knew the report must be written to /out/junit.xml.
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'run command must itself write the report to /out/junit.xml',
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('JEST_JUNIT_OUTPUT_FILE=/out/junit.xml');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('--outputFile.junit=/out/junit.xml');
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('a command check with a stdout matcher');
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('an http check with expectStatus');
     expect(GOAL_DRAFTING_PARAGRAPH).not.toContain('prefer a JUnit report over bare exit codes');

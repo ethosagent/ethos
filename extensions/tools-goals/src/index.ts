@@ -9,6 +9,7 @@ import {
   formatSpecIssues,
   grantInstallNetwork,
   INSTALL_LOCKFILES,
+  junitReportWarnings,
   missionPrivateNetworkRefusal,
   type SpecIssue,
   sha256Hex,
@@ -669,7 +670,12 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
         lockNotes = [...lockNotes, ...reporter.notes, ...strict.notes];
         // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
         const { spec, note: networkNote } = grantInstallNetwork(strict.spec);
-        const extraNotes = [...lockNotes, ...(networkNote === null ? [] : [networkNote])];
+        // A junit test check passes only if its run writes /out/junit.xml: warn the planner, never rewrite.
+        const extraNotes = [
+          ...lockNotes,
+          ...(networkNote === null ? [] : [networkNote]),
+          ...junitReportWarnings(spec),
+        ];
         const saved = deps.verification.saveDraft({
           goalId,
           spec,

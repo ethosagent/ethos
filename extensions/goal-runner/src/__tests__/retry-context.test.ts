@@ -30,6 +30,29 @@ const context = (verdict: Verdict) =>
     strategy: 'patch',
   });
 
+describe('buildRetryContext failing-check reason', () => {
+  it('keeps the whole reason, with the report path, ahead of a truncated output tail', () => {
+    const reason =
+      'the unit tests pass: the junit report is missing: the check must write it to /out/junit.xml (for jest-junit set JEST_JUNIT_OUTPUT_FILE=/out/junit.xml)';
+    const text = context({
+      pass: false,
+      score: 0,
+      perCriterion: [
+        {
+          id: 'unit',
+          method: 'sandbox',
+          status: 'fail',
+          pass: false,
+          evidence: 'x',
+          gap: `${reason}\nm npm warn deprecated inflight@1.0.6`,
+        },
+      ],
+    } as unknown as Verdict);
+    expect(text).toContain(reason);
+    expect(text.indexOf(reason)).toBeLessThan(text.indexOf('npm warn deprecated'));
+  });
+});
+
 describe('buildRetryContext strategy text', () => {
   it('does not claim a high score when a runner check failed', () => {
     // An empty rubric scores 1.0, so a failed executable check can still carry a perfect score.

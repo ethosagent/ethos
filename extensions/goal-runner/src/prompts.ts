@@ -64,7 +64,9 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'a script cannot check. Find the real test files and commands with your ' +
   'read-only tools. At least one check must be STRONG, one of: a test or command check with `baseline: fail_to_pass` ' +
   'that locks at least one existing test file in lockFiles (the runner runs it before any work, and it counts as ' +
-  'strong only if it fails there); a test check with a JUnit report; a command check with a stdout matcher on output ' +
+  'strong only if it fails there); a test check with a JUnit report (the check run command must itself write the ' +
+  'report to /out/junit.xml: for jest-junit set JEST_JUNIT_OUTPUT_FILE=/out/junit.xml, for vitest pass ' +
+  '--reporter=junit --outputFile.junit=/out/junit.xml; a report anywhere else counts as missing); a command check with a stdout matcher on output ' +
   'the goal itself specifies; an http check with expectStatus. A bare exit code with neither is weak. Judge a test run by its exit ' +
   "code or its JUnit report, never by the test reporter's summary text such as `# fail 0` or " +
   '`ℹ fail 0`: that text differs between reporters and runtime versions. Match output only for ' +
@@ -77,7 +79,7 @@ export const GOAL_DRAFTING_PARAGRAPH =
   'with package.json that CI then rejects. lockFiles lists only existing test files or fixtures that a check runs and ' +
   'the goal must not change; never lock README or docs just to satisfy validation, and never ' +
   'lock a file the goal will create, such as a lockfile in a new project; a test check may ' +
-  'lock nothing when its tests are written by this goal, but then it is strong only with a JUnit report. A person approves the checks before any work starts, and ' +
+  'lock nothing when its tests are written by this goal, but then it is strong only with a JUnit report written to /out/junit.xml. A person approves the checks before any work starts, and ' +
   'the runner, not you, runs them afterwards. Write the plan for the run that ' +
   'starts once they are approved: the plan describes the work AFTER approval, ' +
   'never a step that waits for approval.';
