@@ -18,6 +18,7 @@ export type { SplashInventory } from './components/Splash';
 export type { WorldChoice, WorldLane, WorldTreeSource } from './components/WorldTreePanel';
 export type { ExternalSlashCommand } from './help';
 export type { RebuiltLoop } from './loop-switch';
+export { createMissionsSlashCommands, type TuiMissionsDeps } from './missions-commands';
 
 export interface TUIOptions {
   model: string;

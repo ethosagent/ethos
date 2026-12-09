@@ -14,6 +14,7 @@ import type {
   GoalCheckLock,
 } from '@ethosagent/types';
 import { sha256Hex } from './canonical';
+import { JUNIT_REPORT_PATH } from './docker-sandbox-scripts';
 import { runHttpCheck } from './http-check';
 import { type JUnitSummary, judgeTestReport, parseJUnit } from './junit';
 import { LockViolationError } from './lock';
@@ -25,6 +26,11 @@ import type { CheckOutcome } from './verdict';
 import type { GoalVerifierDeps } from './verifier';
 
 const FAILURE_TAIL_CHARS = 600;
+/** The reason a coder's retry brief gets for a missing report; it leads the gap, ahead of the output tail. */
+const JUNIT_MISSING =
+  `the junit report is missing: the check must write it to ${JUNIT_REPORT_PATH} ` +
+  `(for jest-junit set JEST_JUNIT_OUTPUT_FILE=${JUNIT_REPORT_PATH}; ` +
+  `for vitest use --outputFile.junit=${JUNIT_REPORT_PATH})`;
 const SECRET_REF = /^\$\{secrets:([A-Za-z0-9_./-]+)\}$/;
 
 export interface Ctx {
@@ -43,6 +49,8 @@ export interface CheckResult {
   outcome: CheckOutcome;
   /** Retry feedback for a failing check: description, reason and a redacted output tail. */
   gap?: string;
+  /** The parsed report of a `junit` test check; `verifyLocked` reads it for `locked_tests_unseen`. */
+  junit?: JUnitSummary;
 }
 
 function sanitizeSecretLabel(name: string): string {
@@ -189,6 +197,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const clean = (r: CheckResult): CheckResult => ({
       outcome: { ...r.outcome, detail: evidence.redactText(r.outcome.detail, secretValues) },
       ...(r.gap === undefined ? {} : { gap: evidence.redactText(r.gap, secretValues) }),
+      ...(r.junit === undefined ? {} : { junit: r.junit }),
     });
     if (ctx.signal.aborted) return clean(unverifiable(c, abortDetail(ctx)));
     try {
@@ -258,7 +267,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
           image: lockedImages.image,
           run: c.run,
           env,
-          network: c.kind === 'command' && c.network === 'egress' ? 'bridge' : 'none',
+          network: c.network === 'egress' ? 'bridge' : 'none',
           lockedFiles,
         });
         return runSandboxed(ctx, c, plan, secretValues);
@@ -370,12 +379,11 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
         if (r.junit === null) {
           // A failing exit is a definite fail whatever the report says (P25 amendment 2); only a clean exit
           // with a report we could not fetch is the verifier's own problem.
-          if (r.exitCode !== 0)
-            return failed(c, `exit code ${r.exitCode}; the junit report is missing`, rows);
+          if (r.exitCode !== 0) return failed(c, `exit code ${r.exitCode}; ${JUNIT_MISSING}`, rows);
           if (r.junitCause === 'infra' || r.junitCause === 'limit') {
             return unverifiable(c, `the junit report could not be read (${r.junitCause})`, ids);
           }
-          return failed(c, 'the junit report is missing', rows);
+          return failed(c, JUNIT_MISSING, rows);
         }
         const parsed = parseJUnit(r.junit, deps.junitMaxBytes);
         if ('error' in parsed) {
@@ -399,7 +407,8 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
         summary = parsed;
       }
       const j = judgeTestReport(c, summary, r.exitCode ?? -1);
-      return j.pass ? passed(c, j.detail, rows, j.strength) : failed(c, j.detail, rows);
+      const res = j.pass ? passed(c, j.detail, rows, j.strength) : await failed(c, j.detail, rows);
+      return summary === null ? res : { ...res, junit: summary };
     }
 
     if (c.kind === 'sql') {
@@ -412,15 +421,21 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     if (c.kind === 'command') {
       const want = c.expectExit ?? 0;
       if (r.exitCode !== want) {
-        return failed(c, `exit code ${r.exitCode ?? 'none'}, expected ${want}`, rows);
+        return failed(c, `exit code must be ${want} but was ${r.exitCode ?? 'none'}`, rows);
       }
       if (c.stdout) {
-        const m = evaluateMatcher(c.stdout, r.stdout, { truncated: r.stdoutTruncated });
-        if (!m.ok) return failed(c, `stdout: ${m.detail}`, rows);
+        const m = evaluateMatcher(c.stdout, r.stdout, {
+          truncated: r.stdoutTruncated,
+          subject: 'stdout',
+        });
+        if (!m.ok) return failed(c, m.detail, rows);
       }
       if (c.stderr) {
-        const m = evaluateMatcher(c.stderr, r.stderr, { truncated: r.stderrTruncated });
-        if (!m.ok) return failed(c, `stderr: ${m.detail}`, rows);
+        const m = evaluateMatcher(c.stderr, r.stderr, {
+          truncated: r.stderrTruncated,
+          subject: 'stderr',
+        });
+        if (!m.ok) return failed(c, m.detail, rows);
       }
       return passed(c, `exit code ${want}`, rows);
     }
@@ -436,7 +451,7 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const res = await runHttpCheck(
       c,
       {
-        fetch: deps.fetch,
+        fetch: deps.fetchFor?.(ctx.goal) ?? deps.fetch,
         resolveSecret: async (name) => {
           const r = await resolveSecret(`\${secrets:${name}}`, secretValues);
           if ('error' in r) {
@@ -459,11 +474,14 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
       return failed(c, `request failed: ${res.error ?? 'unknown error'}`, [row]);
     const expected = Array.isArray(c.expectStatus) ? c.expectStatus : [c.expectStatus];
     if (!expected.includes(res.status)) {
-      return failed(c, `status ${res.status}, expected ${expected.join(' or ')}`, [row]);
+      return failed(c, `status must be ${expected.join(' or ')} but was ${res.status}`, [row]);
     }
     if (c.body_match) {
-      const m = evaluateMatcher(c.body_match, res.body, { truncated: res.truncated });
-      if (!m.ok) return failed(c, `body: ${m.detail}`, [row]);
+      const m = evaluateMatcher(c.body_match, res.body, {
+        truncated: res.truncated,
+        subject: 'body',
+      });
+      if (!m.ok) return failed(c, m.detail, [row]);
     }
     return passed(c, `status ${res.status}`, [row]);
   }
@@ -519,8 +537,8 @@ export function createCheckRunner(deps: GoalVerifierDeps) {
     const row = await put(ctx, 'check_stdout', 'runner', c.id, content, 'text/plain');
     if (!c.exists) return failed(c, `${c.path} exists`, [row]);
     if (c.content) {
-      const m = evaluateMatcher(c.content, content, { truncated: cut });
-      if (!m.ok) return failed(c, `content: ${m.detail}`, [row]);
+      const m = evaluateMatcher(c.content, content, { truncated: cut, subject: 'content' });
+      if (!m.ok) return failed(c, m.detail, [row]);
     }
     return passed(c, `${c.path} exists`, [row]);
   }

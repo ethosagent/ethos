@@ -104,6 +104,7 @@ import {
 } from '../lib/gateway-inbound-durability';
 import { scrubExpiredIncognito } from '../lib/incognito-retention';
 import { bindInitiativeHostFor } from '../lib/initiative-wiring';
+import { setMissionsHost } from '../lib/mission-tick';
 import { openShareLinks } from '../lib/open-share-links';
 import {
   createOutboxApprovalSurface,
@@ -576,13 +577,19 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     jobAffinity: 'boot',
     ...(bots.length === 0 ? idleGatewayBotLoopOpts(gatewayTurnOrigin(() => gatewayRef)) : {}),
   });
+  // The cron `mission-tick` job ticks THIS loop's runtime instead of building a second loop.
+  setMissionsHost(shared.missions);
   sharedLoop = shared.loop;
   // Deliberately NOT given `wireUnattendedApprovalGate` (which `runGatewayStart`
   // registers on its systemLoop): here cron and watcher wakes share the web
   // loop, and `buildServeWebApi` registers the web approval hook on it, so a
   // flagged call posts a modal card a human can answer (denied at the approval
   // timeout) — the same shape as `ethos serve`. The unattended gate would
-  // refuse every flagged web-chat call too. Boot runs no dreams and no SIP.
+  // refuse every flagged web-chat call too. Goal (`goal:<id>:…`) and mission
+  // (`mission:…`) turns are the exception: no one watches their session, so the
+  // web hook refuses a flagged call there at once rather than waiting for the
+  // timeout (`sessionKeyOf` in `createWebApprovalHook`,
+  // apps/web-api/src/services/approval-hook.ts; pinned by its test). Boot runs no dreams and no SIP.
   // That web hook's predicate (`buildServeDangerPredicate`, ./serve) never
   // takes the D12 opt-in, so with no bot configured the idle gateway bot's
   // channel turns (remote senders) on this loop cannot be auto-approved by
@@ -658,6 +665,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     jobStore: shared.jobStore,
     backgroundExecutor: shared.backgroundExecutor,
     teamAuthToken: undefined,
+    missionsRuntime: shared.missions,
   });
 
   const a2a = await buildServeA2aCore({
@@ -756,6 +764,7 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
     cronTriggers,
     goals: shared.goals,
     initiativeEnablement: shared.initiativeRuntime.enablement,
+    missions: shared.missions,
     memoryBundle: shared.memoryBundle,
     ...(shared.worlds ? { worlds: shared.worlds } : {}),
     ...(shared.desktopViews ? { desktopViews: shared.desktopViews } : {}),
@@ -1496,6 +1505,20 @@ export async function runBoot(args: string[], config: EthosConfig | null): Promi
         // target is private too (`webhookAudienceHint`).
         targetAudience: (platform, chatId) =>
           targetAudience(platform, chatId, privateChatSetFrom(cfg.gateway?.privateChats)),
+        // `webhooks.<id>.mission`: a verified request enqueues a wake, never a turn (Task 4.6).
+        missionWake: {
+          enqueue: async (req) => {
+            const r = await shared.missions.enqueueWake(req, 'system');
+            if (r === null) {
+              throw new EthosError({
+                code: 'DB_BUSY',
+                cause: 'missions_busy: another process holds the missions write lock',
+                action: 'The sender may retry; the delivery id dedupes.',
+              });
+            }
+            return r;
+          },
+        },
       },
     );
     for (const hookId of Object.keys(liveWebhooks)) {

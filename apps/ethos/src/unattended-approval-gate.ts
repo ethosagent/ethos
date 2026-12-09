@@ -45,19 +45,21 @@
 // letting it through runs exactly the calls the operator wanted to be asked
 // about.
 
-import type {
-  BeforeToolCallPayload,
-  ExecutionPosture,
-  HookRegistry,
-  LLMProvider,
-  PersonalityConfig,
-  PersonalityRegistry,
+import {
+  type BeforeToolCallPayload,
+  type ExecutionPosture,
+  type HookRegistry,
+  type LLMProvider,
+  MISSION_ASKED_PREFIX,
+  type PersonalityConfig,
+  type PersonalityRegistry,
 } from '@ethosagent/types';
 import {
   APPROVAL_SURFACE_ALWAYS_ASK,
   createApprovalDangerPredicate,
   type DangerPredicate,
   LOCAL_POSTURE_CONSEQUENTIAL_TOOLS,
+  type MissionAsk,
   markHostApprovalGate,
   SMART_MODE_CONSEQUENTIAL_TOOLS,
   type SmartApproverDecisionSite,
@@ -91,6 +93,12 @@ export function createUnattendedApprovalGate(
 
 /** What the agent is told when a flagged call is refused on the systemLoop. */
 export function unattendedApprovalRejection(toolName: string, reason: string): string {
+  // A mission-grant refusal already says what to do; wrapping it in "no human is present" misleads.
+  // Pinned by `__tests__/unattended-approval-gate-mission-ask.test.ts`.
+  if (reason.startsWith('out of mission grant:')) return reason;
+  // A standard-mode mission has asked its owner and the call is refused for now; the reason already
+  // says so. Pinned by `__tests__/unattended-approval-gate-mission-ask.test.ts`.
+  if (reason.startsWith(MISSION_ASKED_PREFIX)) return reason;
   return `no human is present to approve ${toolName} (${reason})`;
 }
 
@@ -122,6 +130,13 @@ export interface WireUnattendedApprovalGateOptions {
   /** The smart reviewer's decision site (plan decision-provider-jev §8.2),
    *  forwarded to `createApprovalDangerPredicate`. Absent → the LLM reviewer only. */
   decision?: SmartApproverDecisionSite;
+  /** Missions P2 2.3a: answers a flagged call on a TRUSTED turn from the mission's grant
+   *  (`CreateDangerPredicateOptions.missionAsk`). Deliberately absent from
+   *  `NoApprovalSurfaceGateOptions`: a remote-sender turn never consults it. Pinned by
+   *  `__tests__/unattended-approval-gate-mission-ask.test.ts`. */
+  missionAsk?: MissionAsk;
+  /** Forwarded smart-reviewer deny callback (`CreateDangerPredicateOptions.onSmartDeny`). */
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
   /** `CreateAgentLoopResult.executionPostureFor` of the build these loops come
    *  from, forwarded to `createApprovalDangerPredicate` (required there): under a
    *  host-local posture the shell tools are flagged, so with nobody to ask they
@@ -156,6 +171,8 @@ export function wireUnattendedApprovalGate(
     model: opts.model,
     alwaysAsk: APPROVAL_SURFACE_ALWAYS_ASK,
     allowAutoApproveDangerousTools: opts.allowUnattendedDangerousTools,
+    ...(opts.missionAsk ? { missionAsk: opts.missionAsk } : {}),
+    ...(opts.onSmartDeny ? { onSmartDeny: opts.onSmartDeny } : {}),
     ...(opts.decision ? { decision: opts.decision } : {}),
     executionPostureFor: opts.executionPostureFor,
     usageMeter: opts.usageMeter,

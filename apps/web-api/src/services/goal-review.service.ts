@@ -16,6 +16,7 @@ import {
   describeCheck,
   type EvidencePruneResult,
   formatSpecIssues,
+  missionPrivateNetworkRefusal,
   type ReviewErrorCode,
   ReviewServiceError,
   type ReviewView,
@@ -306,6 +307,10 @@ export class GoalReviewWebService {
         checked.issues,
       );
     }
+    const noPrivate = goal.origin?.startsWith('mission:')
+      ? missionPrivateNetworkRefusal(checked.spec)
+      : null;
+    if (noPrivate !== null) throw new GoalReviewApiError('BAD_REQUEST', 400, noPrivate);
     const draft = store.saveDraft({
       goalId: i.id,
       spec: checked.spec,

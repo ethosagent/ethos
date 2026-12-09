@@ -32,11 +32,12 @@ import {
   mapGuidance,
   parseInitiativeFile,
   readInitiativeConstitution,
-  renderConstitutionWithInitiatives,
   renderInitiativeSettings,
   validateConstitutionInitiatives,
   validateInitiativeSettings,
+  writeConstitutionBlockLocked,
 } from '@ethosagent/wiring';
+import { ORPCError } from '@orpc/server';
 import type { z } from 'zod';
 
 // The web side of the initiative engine (plan initiative-engine Task 6.2). This is the ONLY writer
@@ -399,9 +400,26 @@ export class InitiativesService {
       const valid = validateConstitutionInitiatives(block, dataDir);
       if (!valid.ok) throw invalid(valid.error);
       const path = join(dataDir, 'constitution.yaml');
-      const next = renderConstitutionWithInitiatives(await storage.read(path), valid.block);
-      if (!next.ok) throw invalid(next.error);
-      await storage.writeAtomic(path, next.text);
+      // The same writer Settings → Missions uses: one queue and a compare-and-set on the file, so a
+      // missions save landing together cannot drop this block (or the reverse).
+      const next = await writeConstitutionBlockLocked(storage, path, 'initiatives', valid.block);
+      if (!next.ok) {
+        if (next.busy === true) {
+          throw new EthosError({
+            code: 'DB_BUSY',
+            cause: 'another Ethos process is saving constitution.yaml',
+            action: 'Wait a few seconds and save again.',
+          });
+        }
+        if (next.conflict === true) {
+          throw new ORPCError('CONFLICT', {
+            status: 409,
+            message: `constitution_conflict: ${next.error}`,
+            data: { reason: 'constitution_conflict' },
+          });
+        }
+        throw invalid(next.error);
+      }
       await this.reload();
       return {
         ok: true as const,

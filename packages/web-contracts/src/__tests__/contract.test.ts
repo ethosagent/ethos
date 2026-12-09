@@ -13,7 +13,6 @@ import {
   SseEventSchema,
 } from '../index';
 
-// ---------------------------------------------------------------------------
 // Schemas — every entity round-trips through Zod parse without loss.
 
 describe('entity schemas', () => {
@@ -343,6 +342,7 @@ describe('contract router', () => {
       'memory',
       'mesh',
       'meta',
+      'missions',
       'modelRegistry',
       'models',
       'namedSecrets',

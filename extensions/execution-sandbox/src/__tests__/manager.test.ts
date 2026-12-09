@@ -111,6 +111,24 @@ describe('SandboxLifecycleManager — hibernate and restore', () => {
     );
   });
 
+  it("adopt hands this process's own hold to a new lease; a foreign live holder is still refused", async () => {
+    const { manager, ledger } = setup({}, { holderStaleMs: 30_000 });
+    await manager.ensureRunning('goal:g1', 'run:A');
+    await expect(manager.ensureRunning('goal:g1', 'run:B')).rejects.toBeInstanceOf(
+      SandboxHolderError,
+    );
+    expect(manager.adopt('goal:g1', 'run:B')).toBe(true);
+    expect(ledger.getByKey('goal:g1')?.holder).toBe('run:B');
+    await manager.ensureRunning('goal:g1', 'run:B');
+    await expect(manager.ensureRunning('goal:g1', 'run:A')).rejects.toBeInstanceOf(
+      SandboxHolderError,
+    );
+    // A row this process does not hold (a foreign live holder) is never taken.
+    ledger.transition('goal:g1', 'run:B', ['running'], 'running', { holder: 'other:1' });
+    expect(manager.adopt('goal:g1', 'run:C')).toBe(false);
+    expect(ledger.getByKey('goal:g1')?.holder).toBe('other:1');
+  });
+
   it('a busy pause leaves the box running, records an event and does not throw', async () => {
     const { manager, ledger } = setup({ faults: { hibernateBusy: 1 } });
     await manager.ensureRunning('goal:g1');

@@ -567,6 +567,15 @@ function joinParts(parts: string[]): string {
   return parts.filter((p) => p !== '').join('; ');
 }
 
+/**
+ * The register rows a personality can narrow or relax. The `G-MSN-*` mission rows are set by a
+ * mission's charter and the constitution, never by a personality field, so the sheet omits them.
+ */
+type SheetGuaranteeId = Exclude<GuaranteeId, `G-MSN-${string}`>;
+const SHEET_GUARANTEE_IDS = GUARANTEE_IDS.filter(
+  (id): id is SheetGuaranteeId => !id.startsWith('G-MSN-'),
+);
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -583,7 +592,7 @@ function guaranteeRows(
   execution?: CharacterSheetExecution,
   scriptSurface?: CharacterSheetScriptSurface,
   boundary?: CharacterSheetBoundary,
-): Record<GuaranteeId, GuaranteeRow> {
+): Record<SheetGuaranteeId, GuaranteeRow> {
   const safety = config.safety;
   const toolset = config.toolset;
   const mcpCount = config.mcp_servers?.length ?? 0;
@@ -865,17 +874,17 @@ function guaranteeRows(
  * ones, which is the operator's actual question, and the status column stays
  * aligned in a terminal as well as in the Web tab's Markdown.
  */
-function boundarySection(rows: Record<GuaranteeId, GuaranteeRow>): string[] {
-  const width = Math.max(...GUARANTEE_IDS.map((id) => id.length));
+function boundarySection(rows: Record<SheetGuaranteeId, GuaranteeRow>): string[] {
+  const width = Math.max(...SHEET_GUARANTEE_IDS.map((id) => id.length));
   return [
     '## Boundary',
-    'Register status for this personality (the seventeen published guarantees).',
+    'Register status for this personality (the seventeen guarantees a personality can change).',
     'enforced = kernel-enforced, unchanged here · narrowed = this personality tightens it ·',
     'relaxed = widens or disables something above the non-overridable floor · n/a = nothing here reaches it.',
     '',
     '| Guarantee | Status | For this personality |',
     '|---|---|---|',
-    ...GUARANTEE_IDS.map((id) => {
+    ...SHEET_GUARANTEE_IDS.map((id) => {
       const row = rows[id];
       return `| ${id.padEnd(width)} | ${row.status.padEnd(8)} | ${row.detail} |`;
     }),

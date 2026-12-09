@@ -13,11 +13,13 @@ import {
 import { type ApprovalActionPayload, handleApprovalAction } from './actions';
 import { type ClarifyActionEvent, type ClarifyActionPayload, handleClarifyAction } from './clarify';
 import { type InitiativeActionEvent, toInitiativeAction } from './initiative';
+import { type MissionActionEvent, toMissionAction } from './mission';
 
 export interface ButtonHandlers {
   approval(): ((event: ApprovalDecisionEvent) => void) | undefined;
   clarify(): ((event: ClarifyActionEvent) => void) | undefined;
   initiative(): ((event: InitiativeActionEvent) => void | Promise<void>) | undefined;
+  mission(): ((event: MissionActionEvent) => void | Promise<void>) | undefined;
 }
 
 /**
@@ -32,6 +34,64 @@ async function ackBestEffort(ack: unknown): Promise<void> {
   } catch {
     // best-effort ack
   }
+}
+
+/** The fields every card tap (`init:`, `msn:`) is parsed from. */
+interface TapPayload {
+  actionId: string;
+  userId: string;
+  channelId: string;
+  messageTs: string;
+}
+
+/**
+ * One `block_actions` route for a card family: ack first, probe the payload defensively, parse it
+ * with the family's own codec, and hand the event to the host's handler. The ephemeral `reply`
+ * is seen by the tapper only. A failing handler must not poison Bolt's event loop.
+ */
+function registerTapAction<E>(
+  app: App,
+  client: App['client'],
+  pattern: RegExp,
+  getHandler: () => ((event: E) => void | Promise<void>) | undefined,
+  toEvent: (p: TapPayload, reply: (text: string) => Promise<boolean>) => E | null,
+): void {
+  app.action(pattern, async (raw: unknown): Promise<void> => {
+    const evt = (raw ?? {}) as {
+      ack?: unknown;
+      body?: { user?: { id?: string }; channel?: { id?: string }; message?: { ts?: string } };
+      action?: { action_id?: string };
+    };
+    await ackBestEffort(evt.ack);
+    const handler = getHandler();
+    const body = evt.body;
+    if (!handler || typeof body !== 'object' || body === null) return;
+    const channelId = body.channel?.id ?? '';
+    const userId = body.user?.id ?? '';
+    const event = toEvent(
+      {
+        actionId: evt.action?.action_id ?? '',
+        userId,
+        channelId,
+        messageTs: body.message?.ts ?? '',
+      },
+      async (text) => {
+        if (!channelId) return false;
+        try {
+          await client.chat.postEphemeral({ channel: channelId, user: userId, text });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    );
+    if (!event) return;
+    try {
+      await handler(event);
+    } catch {
+      // A failing handler must not poison Bolt's event loop.
+    }
+  });
 }
 
 export function registerButtonActions(app: App, client: App['client'], h: ButtonHandlers): void {
@@ -69,42 +129,10 @@ export function registerButtonActions(app: App, client: App['client'], h: Button
   app.action(DENY_ACTION_ID, onApprovalButton);
   // Initiative digest / brief buttons: `action_id` is `init:<verb>:<target>`. Same defensive
   // shape as the approval handler; whose tap counts is the wiring's call, not the adapter's.
-  app.action(/^init:/, async (raw: unknown): Promise<void> => {
-    const evt = (raw ?? {}) as {
-      ack?: unknown;
-      body?: { user?: { id?: string }; channel?: { id?: string }; message?: { ts?: string } };
-      action?: { action_id?: string };
-    };
-    await ackBestEffort(evt.ack);
-    const handler = h.initiative();
-    const body = evt.body;
-    if (!handler || typeof body !== 'object' || body === null) return;
-    const channelId = body.channel?.id ?? '';
-    const userId = body.user?.id ?? '';
-    const event = toInitiativeAction(
-      {
-        actionId: evt.action?.action_id ?? '',
-        userId,
-        channelId,
-        messageTs: body.message?.ts ?? '',
-      },
-      async (text) => {
-        if (!channelId) return false;
-        try {
-          await client.chat.postEphemeral({ channel: channelId, user: userId, text });
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    );
-    if (!event) return;
-    try {
-      await handler(event);
-    } catch {
-      // A failing handler must not poison Bolt's event loop.
-    }
-  });
+  registerTapAction(app, client, /^init:/, h.initiative, toInitiativeAction);
+  // Mission cards: `action_id` is `msn:<verb>:<target>[:<option>]` (`parseMissionAction`). Same
+  // shape; the owner check is the host's (apps/ethos/src/lib/mission-wiring.ts).
+  registerTapAction(app, client, /^msn:/, h.mission, toMissionAction);
 
   // Clarify-card button clicks. Bolt delivers `block_actions` events here
   // for the choice/cancel/answer buttons; we narrow the raw payload to

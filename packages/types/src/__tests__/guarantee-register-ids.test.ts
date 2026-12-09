@@ -1,6 +1,7 @@
 // Drift gate for `GUARANTEE_IDS` — the register's row identities in code.
 //
-// The published guarantee register (docs/content/security/security-boundary.md)
+// The published guarantee register (docs/content/security/security-boundary.md
+// plus its mission rows subpage, security-boundary/mission-guarantees.md)
 // is prose; its citations live in `.architecture-state.yaml` under
 // `register_anchors`, and `scripts/check-architecture.mjs` already ties those
 // two together in both directions (a row with no anchor fails, an anchor with

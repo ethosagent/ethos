@@ -19,10 +19,11 @@ import {
 const opts = { devProviders: [], storage: new InMemoryStorage(), dataDir: '/s' };
 
 describe('BUILTIN_SANDBOX_PROVIDERS', () => {
-  it('lists the six first-party providers', () => {
+  it('lists the seven first-party providers', () => {
     expect(Object.keys(BUILTIN_SANDBOX_PROVIDERS).sort()).toEqual([
       'agentcore',
       'daytona',
+      'docker',
       'e2b',
       'fly-machines',
       'modal',
@@ -51,7 +52,9 @@ describe('BUILTIN_SANDBOX_PROVIDERS', () => {
         logger: noopLogger,
       });
       expect(p.capabilities.provider, name).toBe(name);
-      expect(await p.isAvailable(), name).toBe(false);
+      // `docker` is local: it is truly available whenever Docker is running on the machine, so only
+      // the cloud providers must read as unavailable offline.
+      if (name !== 'docker') expect(await p.isAvailable(), name).toBe(false);
     }
   });
 
@@ -67,7 +70,14 @@ describe('the offered gate', () => {
     const registry = new DefaultSandboxProviderRegistry();
     registerBuiltinSandboxProviders(registry, opts);
     expect(registry.get('fly-machines')).toBeUndefined();
-    expect(registry.list().sort()).toEqual(['agentcore', 'daytona', 'e2b', 'modal', 'vercel']);
+    expect(registry.list().sort()).toEqual([
+      'agentcore',
+      'daytona',
+      'docker',
+      'e2b',
+      'modal',
+      'vercel',
+    ]);
   });
 
   it('the Settings catalog lists it from a private registry, never a runtime one (S5)', async () => {

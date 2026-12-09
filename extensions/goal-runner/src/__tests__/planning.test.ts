@@ -213,6 +213,101 @@ describe('GoalRunner planning phase', () => {
     expect(attemptCalled).toBe(false);
   });
 
+  // A failed goal keeps what it spent: `onGoalEnded` settles a mission goal's budget hold with
+  // `goal.costUsd`, and a null cost settles the WHOLE hold (mission-runner `createOnGoalEnded`).
+  it('(c2) planning that spent money and produced no plan → goal failed with that cost', async () => {
+    const goal = makeGoal(store);
+    const runner = new GoalRunner({
+      store,
+      runPlan: fakeGen([
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.01 },
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.011 },
+        { type: 'done', text: '', turnCount: 1 },
+      ]),
+      runAttempt: fakeGen([{ type: 'done', text: 'x', turnCount: 1 }]),
+    });
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'failed');
+    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.021, 6);
+  });
+
+  it('(c3) a planning error after spend → goal failed with that cost', async () => {
+    const goal = makeGoal(store);
+    const runner = new GoalRunner({
+      store,
+      runPlan: fakeGen([
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.02 },
+        { type: 'error', error: 'model exploded', code: 'execution_failed' },
+      ]),
+      runAttempt: fakeGen([{ type: 'done', text: 'x', turnCount: 1 }]),
+    });
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'failed');
+    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.02, 6);
+  });
+
+  it('(c4) an attempt that spent money then failed → goal failed with that cost; no spend leaves it null', async () => {
+    const spent = makeGoal(store);
+    const idle = makeGoal(store);
+    const runner = new GoalRunner({
+      store,
+      runAttempt: (sk: string) =>
+        fakeGen(
+          sk.includes(spent.id)
+            ? [
+                { type: 'usage', inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0.05 },
+                { type: 'error', error: 'boom', code: 'execution_failed' },
+              ]
+            : [{ type: 'error', error: 'boom', code: 'execution_failed' }],
+        )(),
+    });
+    await runner.startGoal(spent.id);
+    await waitForStatus(store, spent.id, 'failed');
+    await runner.startGoal(idle.id);
+    await waitForStatus(store, idle.id, 'failed');
+    expect(store.get(spent.id)?.costUsd).toBeCloseTo(0.05, 6);
+    expect(store.get(idle.id)?.costUsd).toBeNull();
+  });
+
+  // The settled cost of a mission goal is `goal.costUsd`: it must be the plan turn plus the attempt,
+  // not the latest attempt alone, or the mission hold under-settles by the planning turn's cost.
+  it('(c5) a completed goal stores the plan turn plus the attempt cost', async () => {
+    const goal = makeGoal(store);
+    const runner = new GoalRunner({
+      judgeCheck: passJudge,
+      store,
+      runPlan: fakeGen([
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.01 },
+        { type: 'done', text: 'a plan', turnCount: 1 },
+      ]),
+      runAttempt: fakeGen([
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.02 },
+        { type: 'done', text: 'final output', turnCount: 1 },
+      ]),
+    });
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'completed');
+    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.03, 6);
+  });
+
+  it('(c6) an attempt that fails after a spending plan keeps the plan cost too', async () => {
+    const goal = makeGoal(store);
+    const runner = new GoalRunner({
+      store,
+      runPlan: fakeGen([
+        { type: 'usage', inputTokens: 100, outputTokens: 10, estimatedCostUsd: 0.01 },
+        { type: 'done', text: 'a plan', turnCount: 1 },
+      ]),
+      runAttempt: fakeGen([
+        { type: 'usage', inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0.05 },
+        { type: 'error', error: 'boom', code: 'execution_failed' },
+      ]),
+    });
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'failed');
+    expect(store.get(goal.id)?.costUsd).toBeCloseTo(0.06, 6);
+  });
+
   it('(d) without runPlan: no planning, run_start once, attempt runs (behavior preserved)', async () => {
     const goal = makeGoal(store);
     const runner = new GoalRunner({

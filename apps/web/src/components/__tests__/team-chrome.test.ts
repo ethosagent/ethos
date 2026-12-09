@@ -308,7 +308,8 @@ describe('ScopeNav — a member workspace inside a team (D6)', () => {
     expect(hrefs.every((h) => h?.startsWith('/t/marketing/p/cmo/'))).toBe(true);
     expect(hrefs).toContain('/t/marketing/p/cmo/outbox');
     expect(hrefs).toContain('/t/marketing/p/cmo/initiatives');
-    expect(hrefs).toHaveLength(14);
+    expect(hrefs).toContain('/t/marketing/p/cmo/missions');
+    expect(hrefs).toHaveLength(15);
   });
 
   it('keeps the generic `+ New session` picker inside a member workspace', async () => {
@@ -334,7 +335,7 @@ describe('ScopeNav — a member workspace inside a team (D6)', () => {
   it('gives every workspace row a 16px stroke icon, none an emoji', async () => {
     await mount(ScopeNav, '/p/researcher/chat', {});
     const rows = [...container.querySelectorAll('.sidebar-nav-item')];
-    expect(rows).toHaveLength(14);
+    expect(rows).toHaveLength(15);
     for (const r of rows) {
       expect(r.querySelector('svg')).not.toBeNull();
       expect(r.textContent).not.toMatch(/\p{Extended_Pictographic}/u);

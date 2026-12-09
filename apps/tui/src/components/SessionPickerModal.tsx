@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Session } from '@ethosagent/types';
-import { createSessionStore } from '@ethosagent/wiring';
+import type { Session, SessionFilter } from '@ethosagent/types';
+import { createSessionStore, MISSION_SESSION_KEY_PREFIX } from '@ethosagent/wiring';
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 
@@ -23,7 +23,15 @@ export function SessionPickerModal({ onSelect, onCancel }: SessionPickerModalPro
     (async () => {
       try {
         const store = createSessionStore({ dataDir: join(homedir(), '.ethos') });
-        const list = await store.listSessions({ limit: 50 });
+        // Goal attempts and mission report turns are runner-written, not conversations
+        // (isMissionSessionKey, packages/core/src/chat-audience.ts); pinned by
+        // apps/tui/src/__tests__/session-picker-filter.test.ts.
+        // `SessionFilter` does not declare `excludeKeyPrefixes`; session-sqlite reads it.
+        const filter: SessionFilter & { excludeKeyPrefixes: string[] } = {
+          limit: 50,
+          excludeKeyPrefixes: ['goal:', MISSION_SESSION_KEY_PREFIX],
+        };
+        const list = await store.listSessions(filter);
         if (!cancelled) setSessions(list);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));

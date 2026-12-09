@@ -357,6 +357,9 @@ const RUN_SCOPED_SCHEDULERS: ReadonlyMap<string, SchedulerRule> = new Map<string
   ['task_steer', () => true],
   // A deliver-only watcher seeds no run; any wake does (V3-2).
   ['watcher_create', (a) => a.wake !== undefined],
+  // A self-scheduled mission wake carries a model-authored reason into a later, fresh run
+  // (extensions/tools-missions/src/schedule.ts). Pinned by downgrade-derived-runs.test.ts.
+  ['mission_schedule', () => true],
 ]);
 
 /**

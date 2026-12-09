@@ -5,6 +5,7 @@ paths:
   - "extensions/job-store/**"
   - "extensions/delivery-ledger/**"
   - "extensions/eval-store/**"
+  - "extensions/mission-store/**"
   - "extensions/session-cards/**"
   - "extensions/call-log/**"
   - "extensions/inbound-dedup/**"
@@ -26,6 +27,7 @@ Allowed exceptions (these stay raw node:fs):
 extensions/session-sqlite/, extensions/memory-vector/ — SQLite via @ethosagent/sqlite opens raw paths and manages WAL/SHM natively
 extensions/job-store/ — SQLiteJobStore opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir (same rationale as session-sqlite/memory-vector)
 extensions/delivery-ledger/ — SQLiteDeliveryLedger opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir; its atomic redelivery claim is a conditional UPDATE inside a transaction, which no Storage interface can express
+extensions/mission-store/ — SQLiteMissionStore opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir (same rationale as job-store/eval-store)
 extensions/eval-store/ — SQLiteEvalStore opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir (`evals/`) (same rationale as job-store/delivery-ledger)
 extensions/session-cards/ — SQLiteCardStore opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir; its per-session `seq` derivation is a MAX()+1 read inside the insert's transaction, which no Storage interface can express (same rationale as job-store/delivery-ledger)
 extensions/call-log/ — SQLiteCallLog opens a raw path via @ethosagent/sqlite and mkdirSync's the db's parent dir (same rationale as job-store/delivery-ledger/session-cards)

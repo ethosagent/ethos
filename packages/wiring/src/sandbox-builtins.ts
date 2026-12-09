@@ -22,6 +22,12 @@ import {
   createAgentCoreSandboxProvider,
 } from '@ethosagent/execution-agentcore';
 import { createDaytonaSandboxProvider, DAYTONA_LIVE_VERIFIED } from '@ethosagent/execution-daytona';
+import {
+  createDockerBoxProvider,
+  createDockerBoxSandboxProvider,
+  DOCKER_BOX_LIVE_VERIFIED,
+  type DockerBoxDeps,
+} from '@ethosagent/execution-docker-box';
 import { createE2BSandboxProvider, E2B_LIVE_VERIFIED } from '@ethosagent/execution-e2b';
 import {
   FLY_MACHINES_LIVE_VERIFIED,
@@ -50,6 +56,7 @@ export const BUILTIN_SANDBOX_PROVIDERS: Readonly<Record<string, BuiltinSandboxPr
   daytona: { factory: createDaytonaSandboxProvider, liveVerified: DAYTONA_LIVE_VERIFIED },
   vercel: { factory: createVercelSandboxProvider, liveVerified: VERCEL_LIVE_VERIFIED },
   agentcore: { factory: createAgentCoreSandboxProvider, liveVerified: AGENTCORE_LIVE_VERIFIED },
+  docker: { factory: createDockerBoxSandboxProvider, liveVerified: DOCKER_BOX_LIVE_VERIFIED },
   [FLY_MACHINES_MANIFEST.name]: {
     factory: flyMachinesProviderFactory({ fetch: (u, i) => fetch(u, i) }),
     offered: FLY_MACHINES_MANIFEST.offeredInSettings,
@@ -115,6 +122,16 @@ export interface BuiltinRegistration {
   devProviders: readonly string[];
   storage: Storage;
   dataDir: string;
+  /**
+   * G-MSN-WSFOLDER: the docker box provider's `workspaceMount` (`createMissionWorkspaceMounts().mountFor`).
+   * Absent: a docker box never mounts anything. No other provider takes it.
+   */
+  dockerWorkspaceMount?: DockerBoxDeps['workspaceMount'];
+  /**
+   * G-MSN-WSNET: the docker box provider's `ownerOpenNetwork` (`createMissionWorkspaceMounts().networkOpenFor`).
+   * Absent: a docker box is never opened. No other provider takes it.
+   */
+  dockerOwnerOpenNetwork?: DockerBoxDeps['ownerOpenNetwork'];
 }
 
 /**
@@ -139,7 +156,19 @@ export function registerSandboxBuiltins(
 ): void {
   for (const [name, b] of Object.entries(BUILTIN_SANDBOX_PROVIDERS)) {
     if (!isOffered(b) && !includeUnoffered) continue;
-    if (!registry.get(name)) registry.register(name, b.factory);
+    if (registry.get(name)) continue;
+    const mount = opts.dockerWorkspaceMount;
+    const openNet = opts.dockerOwnerOpenNetwork;
+    registry.register(
+      name,
+      name === 'docker' && (mount !== undefined || openNet !== undefined)
+        ? (ctx) =>
+            createDockerBoxProvider(ctx, {
+              ...(mount !== undefined ? { workspaceMount: mount } : {}),
+              ...(openNet !== undefined ? { ownerOpenNetwork: openNet } : {}),
+            })
+        : b.factory,
+    );
   }
   if (opts.devProviders.includes('fake') && !registry.get('fake')) {
     registry.register('fake', ({ config }) =>

@@ -1,5 +1,10 @@
 import { ethosDir } from '@ethosagent/config';
-import type { InitiativeActionVerb, InitiativeDigest, Storage } from '@ethosagent/types';
+import type {
+  InitiativeActionVerb,
+  InitiativeDigest,
+  MissionCard,
+  Storage,
+} from '@ethosagent/types';
 import {
   createInitiativeCliPort,
   type DecideGate,
@@ -11,6 +16,13 @@ import {
 import { getStorage } from '../wiring';
 import { latestBrief } from './initiative-briefs';
 import { setInitiativeDigestNotify } from './initiative-tick';
+import { setMissionQuestionCardSender, setMissionReportNotify } from './mission-tick';
+import {
+  createMissionTapHandler,
+  createQuestionCardSender,
+  lazyMissionsForTaps,
+  wireMissionAdapters,
+} from './mission-wiring';
 
 // The app layer's half of the channel buttons on the initiative digest and options brief
 // (plan Task 6.5). The adapters (`platform-telegram`, `platform-slack`) parse a tap with
@@ -202,7 +214,7 @@ export interface DigestGateway {
   notifyTrackedOutcome(
     target: { platform: string; chatId: string; botKey?: string },
     text: string,
-    extra?: { initiativeDigest?: InitiativeDigest },
+    extra?: { initiativeDigest?: InitiativeDigest; missionCard?: MissionCard },
   ): Promise<'confirmed' | 'held' | 'owed' | 'failed'>;
   listAdapters(): ReadonlyArray<{ id: string }>;
 }
@@ -274,6 +286,24 @@ export function bindInitiativeHostFor(
     ownerTarget: (platform) => config.channelFilter?.[platform]?.ownerUserId,
     setDigestNotify: setInitiativeDigestNotify,
   });
-  wire(adapters);
-  return wire;
+  // The mission reporter sends through the same gateway sender (plan missions Task 1.8).
+  // The gateway sender takes no abort signal (its third argument is a digest): drop ours, so it is
+  // never read as one. `MissionReporter` stops waiting on the signal itself (`reporter-claim.test.ts`, "dispose with a hung notify returns").
+  const sendReport = createDigestNotify(gateway);
+  setMissionReportNotify((target, text) => sendReport(target, text));
+  // Missions: questions and FYIs go out as cards, and a tap on one acts as the owner only
+  // (lib/mission-wiring.ts).
+  setMissionQuestionCardSender(createQuestionCardSender(gateway));
+  const onMissionTap = createMissionTapHandler({
+    missions: lazyMissionsForTaps(),
+    ownerTarget: (platform) => config.channelFilter?.[platform]?.ownerUserId,
+  });
+  const wireInitiative = wire;
+  const wireAll = (more: Iterable<{ id: string }>): number => {
+    const list = [...more];
+    wireMissionAdapters(onMissionTap, list);
+    return wireInitiative(list);
+  };
+  wireAll(adapters);
+  return wireAll;
 }

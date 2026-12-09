@@ -35,6 +35,14 @@ export type {
 export { CaptureIndicator } from './indicator';
 export type { MicCaptureOptions } from './mic-capture';
 export { MicCapture } from './mic-capture';
+export {
+  type AddressedAnswerResult,
+  type AddressedMissionAnswersDeps,
+  type AddressedMissionPort,
+  type AddressedMissionQuestion,
+  type AddressedOwnerActor,
+  createAddressedMissionAnswers,
+} from './mission-yes-no';
 export type {
   CaptureOfferCardChild,
   CaptureOfferCardSpawnFn,

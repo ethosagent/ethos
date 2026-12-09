@@ -71,12 +71,13 @@ import { createAcceptanceCheckExecutor } from './acceptance-check-executor';
 import { amendmentPersonalityLoader, createAmendmentService } from './amendments';
 import { createBirthRitualInjector } from './birth-ritual';
 import type { InfrastructureResult } from './build-infrastructure';
+import { composeLoopMissions } from './compose-loop-missions';
 import type { ComposeToolsResult, GatewaySendRef } from './compose-tools';
 import { buildCredentialCheck } from './credential-check';
 import { cwdReachWarning } from './cwd-reach-warning';
 import type { DisposerStack } from './disposer-stack';
 import { composeFirstContact } from './first-contact';
-import { goalRoomAudience, goalToolsetExclude } from './goal-audience';
+import { createGoalAttempt, createGoalPlan } from './goal-attempt';
 import { composeLoopGoalVerification } from './goal-verification-loop';
 import type {
   CreateAgentLoopOptions,
@@ -1521,7 +1522,7 @@ export async function buildAgentLoop(
       // move it to the remote host.
       if (acpAgentNames.length > 0) {
         const acpBackend = await toolsResult.resolveDockerBackend();
-        await registerAcpJobRunners({
+        const registered = await registerAcpJobRunners({
           jobRunners,
           acpAgents: acpAgentsConfig,
           backend: acpBackend,
@@ -1530,7 +1531,9 @@ export async function buildAgentLoop(
           cwd: wiringCtx.workingDir,
           gate: createAcpRouterGate(router, log),
           logger: log,
+          mission: infra.missionAct.acp,
         });
+        infra.missionAct.setCodingAgents(registered);
       }
     }
     backgroundExecutor = new BackgroundExecutor({
@@ -1560,10 +1563,8 @@ export async function buildAgentLoop(
         await infra.clarifyBridge.cancelJob(jobId);
       },
     });
-    backgroundExecutor.start();
-    // `control` keeps the non-undefined type inside the `steer`/`stop` closures;
-    // `jobControl` (outer `let`) is what the result exposes. Biome's
-    // `noAssignInExpressions` forbids collapsing them into one statement.
+    // `control` keeps the non-undefined type in the `steer`/`stop` closures; `jobControl`
+    // (outer `let`) is what the result exposes (Biome's `noAssignInExpressions`).
     const control = createJobControl({
       store: jobStore,
       runners: jobRunners,
@@ -1661,18 +1662,20 @@ export async function buildAgentLoop(
   // Goal runner — loop-bearing, constructed after the loop exists (mirrors
   // createDelegationTools handing the loop to tools post-construction). Shares
   // the single goalStore from tool composition via goalRunnerRef late-binding.
-  // Always built so web-created goals execute for any personality, regardless of
-  // whether the personality exposes goal_* tools.
-  // Interactive tools that break goal autonomy: a fire-and-forget goal run has no
-  // user to answer them, so a call would hang the run forever. Stripped from the
-  // goal session's effective toolset. Extend this set as new interactive tools land.
-  const GOAL_EXCLUDED_TOOLS = new Set(['clarify']);
+  // Always built so web-created goals execute for any personality.
   // Verifier-first goals, composed ONCE (./goal-verification-loop.ts); `null` verification leaves the runner as before.
   const goalVerification = await composeLoopGoalVerification({
     ...{ wiringCtx, config, deps, goalStore, activePerson },
     secrets: config.secretsResolver ?? NOOP_SECRETS,
     runner: () => goalRunner,
   });
+  // `goal_propose_checks` drops a lockFile that does not exist yet (extensions/tools-goals `dropMissingLockFiles`).
+  const composedVerification = goalVerification.verification;
+  if (composedVerification) {
+    goalRunnerRef.existingFiles = (goal, paths) => composedVerification.existingFiles(goal, paths);
+    // `goal_propose_checks` drops the rubric when no judge can vote (extensions/tools-goals `judgeConfigured`).
+    goalRunnerRef.judgeConfigured = () => composedVerification.judgeCanVote;
+  }
   const goalRunner = new GoalRunner({
     store: goalStore,
     hooks,
@@ -1700,47 +1703,25 @@ export async function buildAgentLoop(
         }),
       workingDir,
     }),
-    runAttempt: (sessionKey, firstMessage, o) => {
-      const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const toolsetOverride = ptoolset?.filter((t) => !GOAL_EXCLUDED_TOOLS.has(t));
-      const toolsetExclude = goalToolsetExclude(o.origin);
-      return loop.run(firstMessage, {
-        sessionKey,
-        // Derived from the goal's origin on every attempt (`goalRoomAudience`):
-        // a goal set in a group chat runs shared. Absent origin (a direct
-        // `GoalRunner` caller) is judged as an unknown origin — shared.
-        roomAudience: goalRoomAudience(o.origin ?? '', roomPrivateChats),
-        initiator: 'system',
-        abortSignal: o.abortSignal,
-        ...(o.steerSink ? { steerSink: o.steerSink } : {}),
-        ...(o.personalityId ? { personalityId: o.personalityId } : {}),
-        ...(o.userId ? { userId: o.userId } : {}),
-        ...(o.maxToolCallsPerTurn != null ? { maxToolCallsPerTurn: o.maxToolCallsPerTurn } : {}),
-        ...(o.maxIdenticalToolCalls != null
-          ? { maxIdenticalToolCalls: o.maxIdenticalToolCalls }
-          : {}),
-        ...(o.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
-        ...(toolsetOverride ? { toolsetOverride } : {}),
-        ...(toolsetExclude ? { toolsetExclude } : {}),
-      });
-    },
-    runPlan: (sessionKey, firstMessage, o) => {
-      const ptoolset = o.personalityId ? personalities.get(o.personalityId)?.toolset : undefined;
-      const readOnlyToolset = goalVerification.planToolset(ptoolset);
-      const toolsetExclude = goalToolsetExclude(o.origin);
-      return loop.run(firstMessage, {
-        sessionKey,
-        // Same derivation as `runAttempt`; a shared planning turn also loses
-        // `memory_read`/`session_list_by_date` from its read-only set.
-        roomAudience: goalRoomAudience(o.origin ?? '', roomPrivateChats),
-        initiator: 'system',
-        abortSignal: o.abortSignal,
-        ...(o.personalityId ? { personalityId: o.personalityId } : {}),
-        ...(o.userId ? { userId: o.userId } : {}),
-        toolsetOverride: readOnlyToolset,
-        ...(toolsetExclude ? { toolsetExclude } : {}),
-      });
-    },
+    onGoalEnded: infra.missionAct.onGoalEnded,
+    // A version's verify goal runs no attempt turn (`wrapAttempt`): not a `no_work` failure.
+    verifyOnly: infra.missionAct.verifyOnly,
+    runAttempt: infra.missionAct.wrapAttempt(
+      createGoalAttempt({
+        loop,
+        personalities,
+        privateChats: roomPrivateChats,
+        toolset: infra.missionAct.toolset,
+      }),
+    ),
+    runPlan: infra.missionAct.wrapPlan(
+      createGoalPlan({
+        loop,
+        personalities,
+        privateChats: roomPrivateChats,
+        planToolset: (t) => goalVerification.planToolset(t),
+      }),
+    ),
   });
   // Lease-gated (GoalRunner.recoverOrphans → SQLiteGoalStore.interruptStale):
   // interrupts only goals whose runner stopped heartbeating, so building this
@@ -1979,12 +1960,37 @@ export async function buildAgentLoop(
   });
   if (voiceStack) disposers.push('voice stack', () => voiceStack.close());
   const initiatives = buildInitiativeRuntime(wiringCtx, config, deps, { safety, memory, session });
+  const missions = composeLoopMissions(
+    { storage: wiringCtx.storage, dataDir, log, personalities, goalStore, disposers },
+    {
+      loop,
+      tools: infra.tools,
+      outbox: opts.outbox,
+      initiatives: toolsResult.initiativeLedger,
+      act: {
+        binding: infra.missionAct,
+        sessions: session,
+        personalities,
+        executionPostureFor: toolsResult.executionPostureFor,
+        executionSandbox: config.executionSandbox,
+        jobs: backgroundDeps,
+        startGoal: (id) => goalRunner.startGoal(id),
+        goalHold: {
+          hold: (id, reason) => goalRunner.hold(id, reason),
+          resume: (id) => goalRunner.resume(id),
+        },
+        goalReview: goalVerification.verification?.review,
+      },
+    },
+  );
+  backgroundExecutor?.start(); // only now: no job may be claimed before the mission Act path binds
 
   return {
     loop,
     usageMeter,
     initiativeRunner: initiatives.runner,
     initiativeRuntime: initiatives,
+    missions,
     dispose: () => disposers.dispose(),
     drain: async () => {
       // Jobs first: a running job can start a goal run, never the reverse

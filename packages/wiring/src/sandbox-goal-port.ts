@@ -44,15 +44,21 @@ export function createSandboxGoalPort(
     o.manager.setRetainUntil(o.key, d.destroyAt);
     if (d.action === 'destroy') await o.manager.destroy(o.key, `goal-${status}`);
     else if (d.action === 'hibernate') await o.manager.hibernate(o.key, `goal-${status}`);
+    else o.manager.releaseHold(o.key); // kept running: the lander's exec must not hit the ended run's lease
   }
 
   return {
     async prefetch(goalId, lease) {
       rt.setHolder(keyOf(goalId), lease);
       const o = await owner(goalId);
-      if (o?.row.state === 'hibernated') await o.manager.ensureRunning(o.key, lease);
+      if (!o) return;
+      // A resumed run takes over this process's own hold (the parked run's lease, or the process
+      // holder an approval-time materialize used); a foreign live holder stays refused.
+      o.manager.adopt(o.key, lease);
+      if (o.row.state === 'hibernated') await o.manager.ensureRunning(o.key, lease);
     },
     async parked(goalId, reason) {
+      rt.setHolder(keyOf(goalId), undefined); // the run is over: approval-time execs are not its lease
       const o = await owner(goalId);
       if (o) await o.manager.hibernate(o.key, `goal-${reason}`);
     },

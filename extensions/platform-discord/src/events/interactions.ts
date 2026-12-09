@@ -1,3 +1,4 @@
+import { MISSION_ACTION_PREFIX } from '@ethosagent/types';
 import type {
   ActionRowBuilder,
   ButtonBuilder,
@@ -21,6 +22,7 @@ import type { DiscordClarifyInteraction } from '../types';
 interface InteractionContext {
   pendingInteractions: Map<string, Interaction>;
   onClarifyInteraction?: (raw: DiscordClarifyInteraction) => void;
+  onMissionTap?: (interaction: Interaction) => void;
   onCommand?: (payload: CommandPayload, interaction: Interaction) => void;
   onApprovalDecision?: (
     approvalId: string,
@@ -72,6 +74,13 @@ export function registerInteractionHandler(
           if (ctx.onApprovalDecision) {
             ctx.onApprovalDecision(approvalId, decision, interaction.user.id, interaction);
           }
+          return;
+        }
+
+        // Mission card buttons (`msn:<verb>:<target>`), never read as a clarify click. Pinned by
+        // ../__tests__/mission-card.test.ts.
+        if (customId.startsWith(`${MISSION_ACTION_PREFIX}:`)) {
+          ctx.onMissionTap?.(interaction);
           return;
         }
 

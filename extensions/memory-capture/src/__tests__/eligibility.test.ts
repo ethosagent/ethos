@@ -44,6 +44,11 @@ describe('evaluateEligibility', () => {
     });
   });
 
+  it('excludes mission report sessions', () => {
+    const res = evaluateEligibility(input({ sessionKey: 'mission:m1:report:r1:a1' }));
+    expect(res).toEqual({ eligible: false, reason: 'mission-session' });
+  });
+
   it('excludes dream sessions', () => {
     const res = evaluateEligibility(input({ sessionKey: 'dream:ethos' }));
     expect(res).toEqual({ eligible: false, reason: 'dream-session' });

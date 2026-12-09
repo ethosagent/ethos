@@ -30,6 +30,7 @@ export {
   formatSpecIssues,
   GOAL_CHECKS_CARD_PREFIX,
   goalChecksCardId,
+  missionPrivateNetworkRefusal,
   parseGoalCardId,
   ReviewServiceError,
   readReview,

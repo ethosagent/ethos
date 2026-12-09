@@ -1,6 +1,6 @@
 ---
 title: Choose a sandbox provider
-description: Pick and configure the e2b, modal, daytona, vercel, agentcore or fly-machines sandbox provider, see what each refuses on egress, and run its live check.
+description: Pick and set up a sandbox provider (e2b, modal, daytona, vercel, agentcore, fly-machines, docker), see its egress limits, and run its live check.
 kind: how-to
 audience: user
 slug: sandbox-providers
@@ -35,6 +35,7 @@ No adapter is live-verified, so account access decides. Read the egress column f
 | `vercel` | domain allowlist and subnet deny | filesystem snapshot | $0, `unknown` |
 | `agentcore` | on or off, and only on a `SANDBOX` interpreter | none, or a mounted file system | $0, `unknown` |
 | `fly-machines` | none | suspend | $0, `unknown` |
+| `docker` | on or off | stop (files kept, processes lost) | free, runs on your machine |
 
 A `$0, unknown` row means the rate was not read on a vendor page. The cost cap `execution.sandbox.maxCostUsd` then never trips for that provider, and the adapter reports it once per process (`packages/pricing/src/compute.ts`, pinned by `packages/pricing/src/__tests__/compute.test.ts`).
 
@@ -127,6 +128,15 @@ The Sandboxes page shows the same notes in the provider cell: "egress: not enfor
 - Egress is not filtered (see step 3). GPU is not supported: Fly rejects it.
 - Files are emulated over exec, and output arrives whole.
 - Unverified: exec timeout behaviour, dotted metadata keys, lease-nonce rules, and whether a resume kept the boot id.
+
+## Docker {#docker}
+
+- Runs boxes on your own Docker daemon (Docker Desktop). No credential and no keys: set `execution.sandbox.provider: docker`, and `execution.sandbox.template` to an image (default `node:24-bookworm`).
+- Each box is a container labelled `ethos.sandbox=managed`, with all capabilities dropped, `no-new-privileges`, memory, cpu and pids limits, no docker socket, and no host mount except one: a mission's `workspace.folder`, vetted on the host and mounted read-write at `/workspace/repo` (ADR 0016). Only labelled containers are ever touched.
+- Egress is on or off for the life of the box. A block-all plan means no network, so a git seed over the network fails; an allowlist is refused (`unsupported`), not widened. One exception: a mission's docker goal box is open by default (`workspace.network`, ADR 0017), so its installs work. It gets the default bridge network and the cloud metadata address is NOT blocked. Set `workspace.network: none` in the charter on a cloud VM. An egress ceiling (`execution.sandbox.egress.allow` without `*`) or a personality with `safety.network.allow: []` keeps the box closed whatever the charter says. A change takes effect when the box next starts (a running box keeps its network until it stops).
+- Hibernate is `docker stop`; a restore is `docker start`. Files stay, processes do not. A box with a mission folder is vetted again before it starts, and the restore is refused when its bind source is not the folder vetted now. A restore is also refused when the box is on the open network but the mission network is now closed; the box is then recreated closed.
+- A host path cannot be seeded, and there is no general host mount. The one exception is a mission's `workspace.folder`: only you can set it, it must be a plain folder (no hidden component below your home folder, nothing under `~/Library`, not `~/.ethos`), and each goal start wipes untracked and ignored files in it (`git clean -fdx`, keeping the `.ethos-mission` marker), so edit it between goals only if you accept losing the edits.
+- Not live-verified. See `extensions/execution-docker-box/README.md`; the daemon test is `provider.docker.test.ts`, which skips when Docker is stopped.
 
 ## Run the live check {#live}
 

@@ -261,11 +261,8 @@ function readTest(v: Obj, path: string, c: Collector, id: string): TestCheck {
   const run = readRun(v, path, c);
   const lockFiles =
     v.lockFiles === undefined ? [] : readPathList(v.lockFiles, `${path}.lockFiles`, c);
-  if (lockFiles.length === 0 && v.lockFiles !== undefined && Array.isArray(v.lockFiles)) {
-    c.add(`${path}.lockFiles`, 'must list at least one file');
-  } else if (v.lockFiles === undefined) {
-    c.add(`${path}.lockFiles`, 'is required and must list at least one file');
-  }
+  // lockFiles is optional: a test check that locks nothing runs tests the goal writes, the same trust as a
+  // `command` check running `npm test`. Pinned by spec.test.ts rows "test check with no lockFiles is valid".
   const report = v.report;
   if (report !== 'junit' && report !== 'exit_code')
     c.add(`${path}.report`, 'must be "junit" or "exit_code"');
@@ -277,6 +274,10 @@ function readTest(v: Obj, path: string, c: Collector, id: string): TestCheck {
     lockFiles,
     report: report === 'exit_code' ? 'exit_code' : 'junit',
   };
+  if (v.network !== undefined) {
+    if (v.network === 'none' || v.network === 'egress') check.network = v.network;
+    else c.add(`${path}.network`, 'must be "none" or "egress"');
+  }
   if (check.report === 'junit') {
     check.minPassed = 1;
     if (v.minPassed !== undefined) {
@@ -753,13 +754,37 @@ function normalizeCheck(c: ExecutableCheck): ExecutableCheck {
   }
 }
 
-/** Strong checks can fail for the right reason; weak ones mostly prove the command exited. */
-export function checkStrength(c: ExecutableCheck): CheckStrength {
+/**
+ * True when a `test` or `command` check is strong only through its baseline: `baseline: 'fail_to_pass'` and at
+ * least one locked file, with no JUnit report and no output matcher to make it strong on its own. These checks
+ * are the ones `captureBaseline` runs on the pre-change workspace (baseline.ts).
+ */
+export function provenByBaseline(c: ExecutableCheck): boolean {
+  if (c.kind === 'test') return c.report !== 'junit' && failToPassLocked(c);
+  if (c.kind === 'command') return !c.stdout && !c.stderr && failToPassLocked(c);
+  return false;
+}
+
+const failToPassLocked = (c: { baseline?: string; lockFiles?: readonly string[] }): boolean =>
+  c.baseline === 'fail_to_pass' && (c.lockFiles?.length ?? 0) > 0;
+
+/**
+ * Strong checks can fail for the right reason; weak ones mostly prove the command exited. A `test` or `command`
+ * check is strong with a JUnit report (test), an output matcher (command), or `baseline: 'fail_to_pass'` plus a
+ * locked test file: the locked test cannot be rewritten, and the baseline shows the check fails before the change.
+ * `failedAtBaseline` is what the pre-change run showed (`captureBaseline`, baseline.ts): undefined before that run
+ * exists (a draft under review, so the label is the draft's claim); false when the check passed, could not run or
+ * never ran, which makes a check strong only through its baseline weak (`verifyLocked` passes it, verifier.ts).
+ * Pinned by spec.test.ts "checkStrength" and verifier-baseline-run.test.ts.
+ */
+export function checkStrength(c: ExecutableCheck, failedAtBaseline?: boolean): CheckStrength {
   switch (c.kind) {
     case 'test':
-      return c.report === 'junit' ? 'strong' : 'weak';
+      if (c.report === 'junit') return 'strong';
+      return failToPassLocked(c) && failedAtBaseline !== false ? 'strong' : 'weak';
     case 'command':
-      return c.stdout || c.stderr ? 'strong' : 'weak';
+      if (c.stdout || c.stderr) return 'strong';
+      return failToPassLocked(c) && failedAtBaseline !== false ? 'strong' : 'weak';
     case 'file':
       return c.content ? 'strong' : 'weak';
     case 'http':

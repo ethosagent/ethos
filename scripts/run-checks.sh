@@ -30,7 +30,8 @@ run_check() {
   fi
 }
 
-run_check typecheck    check-typecheck.sh    1
+# tsc over the whole repo aborts (SIGABRT) on the default heap; append, keeping any caller NODE_OPTIONS.
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=8192" run_check typecheck check-typecheck.sh 1
 run_check tests        check-tests.sh        1
 run_check version-sync check-version-sync.sh 1
 run_check bundle-deps  check-bundle-deps.sh  1

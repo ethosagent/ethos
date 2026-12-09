@@ -1,6 +1,8 @@
 import {
   INCOGNITO_REFUSAL,
   isIncognitoSession,
+  isMissionSessionKey,
+  MISSION_SESSION_REFUSAL,
   type PrivateChatSet,
   turnWasShared,
 } from '@ethosagent/core';
@@ -114,6 +116,14 @@ function buildGetSessionEvents(deps: DebugToolsDeps): Tool {
             return {
               ok: false,
               error: INCOGNITO_REFUSAL,
+              code: 'not_available',
+            };
+          }
+          // Checked before `turnWasShared`, which is also true for a mission key: say what it is.
+          if (target && isMissionSessionKey(target.key)) {
+            return {
+              ok: false,
+              error: MISSION_SESSION_REFUSAL,
               code: 'not_available',
             };
           }

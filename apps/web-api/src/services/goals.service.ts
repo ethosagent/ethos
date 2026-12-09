@@ -170,10 +170,17 @@ export class GoalsService {
   /**
    * The host sweep (P28): start every parked goal whose approval was recorded, each on the backend that OWNS it
    * (its team's loop, else the main one), so a goal resumes where its `ctx.teamId`, board and memory live.
+   * `needs_review` goals are offered too: a retry queued by `goals review retry` lives there, and
+   * `GoalRunner.resumeApproved` (extensions/goal-runner/src/index.ts) starts only those with a `pendingRetry`.
    */
   async resumeApproved(): Promise<string[]> {
     const started: string[] = [];
-    for (const goal of this.goals?.store.list({ status: 'awaiting_approval' }) ?? []) {
+    const store = this.goals?.store;
+    const parked = [
+      ...(store?.list({ status: 'awaiting_approval' }) ?? []),
+      ...(store?.list({ status: 'needs_review' }) ?? []),
+    ];
+    for (const goal of parked) {
       const backend = await this.backendFor(goal.personalityId);
       started.push(...((await backend?.executor.resumeApproved?.((g) => g.id === goal.id)) ?? []));
     }

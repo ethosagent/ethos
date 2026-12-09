@@ -109,6 +109,7 @@ describe('excluded session keys', () => {
       'mcp-console:',
       'outbox-review:',
       'pack-check:',
+      'mission:',
     ]);
 
     for (const prefix of LEARNING_EXCLUDED_KEY_PREFIXES) {

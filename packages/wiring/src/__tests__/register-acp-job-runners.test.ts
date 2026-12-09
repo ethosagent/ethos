@@ -75,6 +75,12 @@ describe('registerAcpJobRunners', () => {
     expect(jobRunners.get('claude')).not.toBe(jobRunners.get('gemini'));
   });
 
+  it('refuses an ACP runner named ethos: that name is the built-in mission coder', async () => {
+    await expect(
+      register({ ethos: { command: 'x', image: 'img' } as AcpAgentConfig }),
+    ).rejects.toThrow(/ethos/);
+  });
+
   it('a runner registered under an already-taken name fails loud (JobRunnerRegistry.register throws), never silently overwrites', async () => {
     const jobRunners = new DefaultJobRunnerRegistry();
     jobRunners.register('claude', () => {

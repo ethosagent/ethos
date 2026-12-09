@@ -12,7 +12,7 @@ import { type DefaultToolRegistry, privateChatSetFrom } from '@ethosagent/core';
 import type { GoalRunner } from '@ethosagent/goal-runner';
 import type { SQLiteGoalStore } from '@ethosagent/goal-store';
 import { creatorFace } from '@ethosagent/goal-verifier';
-import { createGoalTools } from '@ethosagent/tools-goals';
+import { createGoalTools, type ProposeChecksDeps } from '@ethosagent/tools-goals';
 import { goalRoomAudience } from './goal-audience';
 import type { WiringConfig } from './index';
 
@@ -26,10 +26,19 @@ export function goalCreateVerifier(verifier: GoalVerifierSettings) {
   return { verifies: face.verifies, skipReason: face.creatorSkipReason };
 }
 
+/** Late-binding ref for the loop-bearing GoalRunner, assigned in build-agent-loop. */
+export interface GoalRunnerRef {
+  runner?: GoalRunner;
+  /** `GoalVerification.existingFiles`, bound once the loop's verifier is composed; absent, lockFiles are kept as drafted. */
+  existingFiles?: ProposeChecksDeps['existingFiles'];
+  /** `GoalVerification.judgeSlots.length > 0`, bound with `existingFiles`; absent, the rubric is kept as drafted. */
+  judgeConfigured?: () => boolean;
+}
+
 export function registerGoalTools(i: {
   tools: DefaultToolRegistry;
   goalStore: SQLiteGoalStore;
-  runnerRef: { runner?: GoalRunner };
+  runnerRef: GoalRunnerRef;
   config: WiringConfig;
   toolset: readonly string[] | undefined;
 }): void {
@@ -39,7 +48,7 @@ export function registerGoalTools(i: {
   // goal_create refuses a shared turn's goal unless its origin derives shared here, the same derivation the
   // runner uses (build-agent-loop.ts).
   const privateChats = privateChatSetFrom(i.config.privateChats);
-  const proposeChecks =
+  const proposeChecks: ProposeChecksDeps | undefined =
     verifier.mode === 'off'
       ? undefined
       : {
@@ -48,6 +57,10 @@ export function registerGoalTools(i: {
           mode: () => verifier.mode,
           configuredDrivers: new Set(Object.keys(verifier.images.byDriver)),
           ...goalCreateVerifier(verifier),
+          existingFiles: async (goal, paths) =>
+            (await i.runnerRef.existingFiles?.(goal, paths)) ?? null,
+          // Bound late like `existingFiles`; until then the panel is unknown and the rubric is kept.
+          judgeConfigured: () => i.runnerRef.judgeConfigured?.() ?? true,
         };
   for (const tool of createGoalTools(
     i.goalStore,

@@ -270,7 +270,9 @@ body,
 }
 
 .sidebar-session-list {
-  flex: 1;
+  /* Never shrinks to zero: the whole `.scope-nav` column scrolls as one, so a
+     short window reaches every row instead of clipping them. */
+  flex: 1 0 auto;
   overflow-y: auto;
   padding: 0 4px;
 }
@@ -493,7 +495,8 @@ body,
   background: var(--ethos-bg-elevated);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .scope-nav-identity {

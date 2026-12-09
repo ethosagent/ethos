@@ -51,6 +51,14 @@ export interface MemoryPrefetchGate {
    * pinned by `packages/core/src/__tests__/skip-memory-prefetch.test.ts`.
    */
   skipMemoryPrefetch?: boolean;
+  /**
+   * Skip the file-context injector (`id: 'file-context'`, AGENTS.md / CLAUDE.md
+   * rendered from the turn's working directory) for this run. A mission turn
+   * is not about the host process's cwd; its repo is in the sandbox box.
+   * Enforced by the injector loop in Step 6 of `assembleContext` below; pinned
+   * by `packages/core/src/__tests__/skip-project-context.test.ts`.
+   */
+  skipProjectContext?: boolean;
 }
 
 /**
@@ -483,6 +491,8 @@ export async function* assembleContext(
     // §2 — a lean model's `promptBudget.suppressMemoryGuidance` drops the
     // memory-usage guidance block (the MemoryGuidanceInjector).
     if (deps.promptBudget?.suppressMemoryGuidance && injector.id === 'memory-guidance') continue;
+    // `RunOptions.skipProjectContext`: no AGENTS.md / CLAUDE.md from the host cwd.
+    if (opts.skipProjectContext && injector.id === 'file-context') continue;
     // Plugin-registered injectors only fire when the plugin is permitted.
     const injPluginId = deps.injectorPluginIds.get(injector);
     if (injPluginId !== undefined && !allowedPlugins.includes(injPluginId)) continue;

@@ -39,7 +39,8 @@ export interface ReviewDecisionInput {
   kind: 'accept' | 'reject' | 'retry';
   note: string;
   actor: string;
-  via: 'web' | 'cli';
+  /** `mission_yolo`: the mission's own decision while YOLO held (`createGoalChecksApprover`). */
+  via: 'web' | 'cli' | 'mission_yolo';
 }
 
 export interface ReviewDecideDeps {
@@ -64,7 +65,12 @@ export interface ReviewDecideDeps {
   runner: {
     finishReview(
       id: string,
-      d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+      d: {
+        kind: 'accept' | 'reject' | 'exhaust';
+        note: string;
+        actor?: string;
+        via?: 'web' | 'cli' | 'mission_yolo';
+      },
     ): ReviewFinishResult;
   };
   fail(code: ReviewErrorCodeLike, message: string): Error;
@@ -90,13 +96,26 @@ export async function decideReview(d: ReviewDecideDeps, i: ReviewDecisionInput):
   if (i.kind === 'retry') {
     // Attempts left: only record; the host sweep starts attempt n+1. None left: the goal ends.
     if ((lastAttempt?.n ?? 0) >= goal.maxAttempts) {
-      finished(d, i.goalId, runner.finishReview(i.goalId, { kind: 'exhaust', note: i.note }));
+      finished(
+        d,
+        i.goalId,
+        runner.finishReview(i.goalId, {
+          kind: 'exhaust',
+          note: i.note,
+          actor: i.actor,
+          via: i.via,
+        }),
+      );
       outcome = 'exhausted';
     } else {
       outcome = 'retry_queued';
     }
   } else {
-    finished(d, i.goalId, runner.finishReview(i.goalId, { kind: i.kind, note: i.note }));
+    finished(
+      d,
+      i.goalId,
+      runner.finishReview(i.goalId, { kind: i.kind, note: i.note, actor: i.actor, via: i.via }),
+    );
   }
 
   const attemptN = lastAttempt?.n ?? null;

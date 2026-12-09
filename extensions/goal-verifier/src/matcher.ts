@@ -112,9 +112,19 @@ function evalNumber(m: Extract<Matcher, { op: 'number' }>, text: string): MatchR
   return { ok, detail: `${n} ${m.cmp} ${m.value} is ${ok}` };
 }
 
+const MAX_EXPECTED_SHOWN = 200;
+
+/** The locked expected value for a failure message: clipped, single-line (JSON escapes newlines). */
+function expectedText(s: string): string {
+  const clipped = s.length > MAX_EXPECTED_SHOWN ? `${s.slice(0, MAX_EXPECTED_SHOWN)}...` : s;
+  return JSON.stringify(clipped);
+}
+
 export interface EvaluateOptions {
   /** True when an upstream byte ceiling (`withByteCeiling`) cut the stream: the text is incomplete. */
   truncated?: boolean;
+  /** What the text is, for failure messages ("stdout", "stderr", "body"); default "output". */
+  subject?: string;
 }
 
 /**
@@ -124,8 +134,9 @@ export interface EvaluateOptions {
  * `not_contains`). Never throws.
  */
 export function evaluateMatcher(m: Matcher, text: string, opts?: EvaluateOptions): MatchResult {
+  const subject = opts?.subject ?? 'output';
   if (opts?.truncated || text.length > MAX_MATCH_CHARS) {
-    return { ok: false, detail: 'output exceeds 1 MiB; cannot be evaluated' };
+    return { ok: false, detail: `${subject} exceeds 1 MiB; cannot be evaluated` };
   }
   const t = text;
   try {
@@ -134,21 +145,27 @@ export function evaluateMatcher(m: Matcher, text: string, opts?: EvaluateOptions
         const ok = m.trim ? t.trim() === m.value.trim() : t === m.value;
         return {
           ok,
-          detail: ok ? 'output equals expected value' : 'output differs from expected value',
+          detail: ok
+            ? `${subject} equals expected value`
+            : `${subject} must equal ${expectedText(m.value)}${m.trim ? ' (trimmed)' : ''} but does not`,
         };
       }
       case 'contains': {
         const ok = t.includes(m.value);
         return {
           ok,
-          detail: ok ? 'output contains expected text' : 'output does not contain expected text',
+          detail: ok
+            ? `${subject} contains expected text`
+            : `${subject} must contain ${expectedText(m.value)} but does not`,
         };
       }
       case 'not_contains': {
         const ok = !t.includes(m.value);
         return {
           ok,
-          detail: ok ? 'output omits forbidden text' : 'output contains forbidden text',
+          detail: ok
+            ? `${subject} omits forbidden text`
+            : `${subject} must not contain ${expectedText(m.value)} but does`,
         };
       }
       case 'regex': {
@@ -165,7 +182,12 @@ export function evaluateMatcher(m: Matcher, text: string, opts?: EvaluateOptions
           return { ok: false, detail: 'regex pattern does not compile' };
         }
         const ok = re.test(t);
-        return { ok, detail: ok ? 'output matches regex' : 'output does not match regex' };
+        return {
+          ok,
+          detail: ok
+            ? `${subject} matches regex`
+            : `${subject} must match regex ${expectedText(`/${m.pattern}/${m.flags ?? ''}`)} but does not`,
+        };
       }
       case 'json_equals': {
         const parsed = parseJson(t);

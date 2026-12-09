@@ -37,6 +37,7 @@ import { useSettingsPane } from '../pane-context';
 import { EvalSuiteSection } from './automation-eval-suite';
 import { EvolutionSection } from './automation-evolution';
 import { InitiativesSection } from './automation-initiatives';
+import { MissionsSection } from './automation-missions';
 
 export function AutomationPane() {
   const {
@@ -63,6 +64,7 @@ export function AutomationPane() {
       <TeamSupervisorFields />
 
       <InitiativesSection />
+      <MissionsSection />
       <EvolutionSection />
       <EvalSuiteSection
         suiteOptions={config?.evalSuite.suiteOptions ?? []}

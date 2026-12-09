@@ -140,7 +140,16 @@ describe('createAgentLoop composes goal verification', () => {
     const result = await open({ goals: { verifier: { mode: 'optional', image: IMG } } });
     try {
       const { executor, review, verification, dockerAvailable, composed, store } = result.goals;
-      expect(Reflect.get(executor, 'verifier')).toBe(composed?.verifier);
+      // The runner holds the composed verifier behind `withVerifiedSha` (mission-verified-sha.ts):
+      // a delegating wrapper, so it answers what the composed one answers.
+      const held = Reflect.get(executor, 'verifier') as NonNullable<typeof composed>['verifier'];
+      expect(held).toBeDefined();
+      expect(held.latestDraftRev('no-such-goal')).toBe(
+        composed?.verifier.latestDraftRev('no-such-goal'),
+      );
+      expect(held.approvedCheckDescriptions({ id: 'x' } as never)).toEqual(
+        composed?.verifier.approvedCheckDescriptions({ id: 'x' } as never),
+      );
       expect(Reflect.get(executor, 'verifierMode')).toBe('optional');
       // ONE review service: the one the hosts see is the one the verifier's autoLock delegates to.
       expect(review).toBe(composed?.review);

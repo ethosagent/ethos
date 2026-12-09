@@ -231,6 +231,9 @@ function eligibility(
     allStrong &&
     !lockViolation &&
     !flags.has('test_infra_changed') &&
+    // Split out of test_infra_changed (infra-flags.ts): still no training label.
+    !flags.has('deps_changed') &&
+    !flags.has('runner_config_changed') &&
     !contested
   ) {
     out.push('weights');
@@ -263,11 +266,18 @@ export function exportGoalVerdict(
     byAttempt.set(row.attemptN, [...(byAttempt.get(row.attemptN) ?? []), row]);
   }
 
+  // The newest verdict's strength is the proven one (a fail_to_pass check that did not fail first is weak there,
+  // verdict.ts `strengthOf`); a check no verdict judged keeps the spec's claim.
+  const judged = new Map<string, 'strong' | 'weak'>();
+  for (const a of store.getAttempts(goalId)) {
+    if (a.verdict?.lockSha256 !== lock.payloadSha256) continue;
+    for (const cr of a.verdict.perCriterion) if (cr.strength) judged.set(cr.id, cr.strength);
+  }
   const checks = spec.checks.map((c) => ({
     id: c.id,
     kind: c.kind,
     description: redactText(c.description),
-    strength: checkStrength(c),
+    strength: judged.get(c.id) ?? checkStrength(c),
     executable: redactCheck(c),
   }));
 

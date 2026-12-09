@@ -147,6 +147,9 @@ export async function startSlack(
   adapter.onInitiativeAction(() => {
     slackHandlerReached.push('initiative-action');
   });
+  adapter.onMissionAction(() => {
+    slackHandlerReached.push('mission-action');
+  });
   adapter.onClarifyModalSubmit(() => {
     slackHandlerReached.push('clarify-modal-submit');
   });

@@ -8,8 +8,13 @@ import {
   readRawConfig,
   resolveEffectiveConfig,
 } from '@ethosagent/config';
-import { backupDirectory, FileSecretsResolver } from '@ethosagent/wiring';
+import {
+  backupDirectory,
+  FileSecretsResolver,
+  type ProviderCredentialStatus,
+} from '@ethosagent/wiring';
 import { errorLogExists, errorLogPath, readRecentErrors } from '../error-log';
+import { topLevelCredential } from '../lib/credential-status';
 import { buildVersionInfo } from '../version-info';
 import { getSecretsResolver, getStorage } from '../wiring';
 
@@ -117,8 +122,10 @@ export async function runStatus(cmdArgs: string[] = []): Promise<void> {
   // ---- TTY path --------------------------------------------------------
   // B3 — what this machine ACTUALLY runs with, printed first (§6.3).
   console.log(`${c.bold}Resolved${c.reset}`);
+  const credential = await topLevelCredential(config, await getSecretsResolver());
   for (const line of formatResolvedLines(resolved, {
     stateDirFromEnv: Boolean(process.env.ETHOS_STATE_DIR),
+    credential,
   })) {
     console.log(`  ${line}`);
   }
@@ -370,7 +377,7 @@ export async function resolveEffective(config: EthosConfig): Promise<EffectiveCo
  */
 export function formatResolvedLines(
   r: EffectiveConfig,
-  opts: { stateDirFromEnv: boolean },
+  opts: { stateDirFromEnv: boolean; credential?: ProviderCredentialStatus },
 ): string[] {
   const dim = (s: string) => `${c.dim}${s}${c.reset}`;
   const pad = (s: string) => s.padEnd(20);
@@ -386,7 +393,11 @@ export function formatResolvedLines(
     r.model.rung === 'model:' ? '(model:)' : `(${r.personality.id} → ${r.model.rung})`;
 
   let keyNote: string;
-  if (r.apiKey.source === 'inline') {
+  if (opts.credential === 'not_needed') {
+    // A device-auth login, a self-hosted runtime or an IAM role: the credential is not an `apiKey`
+    // (`providerCredentialStatus`, the check mission preflight uses), so none is "missing".
+    keyNote = 'source: none needed (device login, local runtime or IAM role)';
+  } else if (r.apiKey.source === 'inline') {
     keyNote = 'source: inline apiKey in config.yaml';
   } else if (r.apiKey.source === 'env') {
     keyNote = `source: env ${r.apiKey.envVar ?? ''}${r.apiKey.overrides === 'vault' ? ', overrides vault' : ''}`;

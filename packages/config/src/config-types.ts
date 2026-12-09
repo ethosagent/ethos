@@ -868,8 +868,8 @@ export interface EthosConfig {
   /** tools-web — web_search/web_extract backend selection. */
   web?: WebConfig;
   /**
-   * Inbound webhooks. Each hookId maps to a personality + a bearer secret.
-   * Exposes POST /webhook/<hookId> on the gateway when non-empty.
+   * Inbound webhooks. Each hookId maps to a personality + a bearer secret; POST /webhook/<hookId> when non-empty.
+   *   webhooks.<hookId>.mission: <missionId>          (enqueue a wake-up, run no turn)
    *   webhooks.<hookId>.personalityId: researcher
    *   webhooks.<hookId>.secret: <bearer-secret>
    *   webhooks.<hookId>.sessionKey: <optional-stable-session-key>

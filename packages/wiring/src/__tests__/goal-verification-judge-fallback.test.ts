@@ -156,3 +156,44 @@ describe('judge fallback to providers.<n>', () => {
     ]);
   });
 });
+
+// `judgeCanVote` is the predicate behind `goal_propose_checks` keeping the rubric and the mission preflight
+// `judge_model` check. The same-family slot is always in `judgeSlots`, but under `review` it never votes alone.
+describe('judgeCanVote', () => {
+  const anthOnly = providers(['anth', 'anthropic', 'claude-sonnet-5']);
+
+  it('no cross judge and sameFamily review: false although the same slot is listed', async () => {
+    const v = await createGoalVerification(
+      input({ config: baseConfig({ providers: anthOnly, goals: { verifier: verifier() } }) }),
+    );
+    expect(v?.judgeSlots.length).toBeGreaterThan(0);
+    expect(v?.judgeCanVote).toBe(false);
+  });
+
+  it('no cross judge and sameFamily allow: true', async () => {
+    const v = await createGoalVerification(
+      input({
+        config: baseConfig({
+          providers: anthOnly,
+          goals: { verifier: verifier({ sameFamily: 'allow' }) },
+        }),
+      }),
+    );
+    expect(v?.judgeCanVote).toBe(true);
+  });
+
+  it('a cross judge exists: true', async () => {
+    const v = await createGoalVerification(
+      input({
+        config: baseConfig({
+          providers: providers(
+            ['anth', 'anthropic', 'claude-sonnet-5'],
+            ['oai', 'openai', 'gpt-4o'],
+          ),
+          goals: { verifier: verifier() },
+        }),
+      }),
+    );
+    expect(v?.judgeCanVote).toBe(true);
+  });
+});

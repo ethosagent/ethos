@@ -21,6 +21,7 @@ import {
 import { deriveFsReachPaths, EmptySubstitutionError } from '../../fs-reach';
 import { servesServerCompaction } from '../../providers/chained-provider';
 import {
+  admitsMissionContainedExec,
   ROOM_AUDIENCE_METADATA_KEY,
   resolveTurnAudience,
   sharedTurnDenyFor,
@@ -106,6 +107,8 @@ export async function* setupTurn(
     judgeAudience?: boolean;
     incognito?: boolean;
     readmitReadTools?: boolean;
+    readmitContainedExec?: 'mission-goal';
+    skipMemoryPrefetch?: boolean;
   },
   /** This turn's decision-event queue (../turn-decisions); absent in stage-level tests. */
   decisions?: TurnDecisions,
@@ -551,6 +554,16 @@ export async function* setupTurn(
       : opts.toolsetExclude,
     incognito, // D3 — the owner gets the process tools back; callerShared is never incognito
     incognito && opts.readmitReadTools === true, // opt-in read tools, incognito owner only
+    // ADR 0015: a native mission goal attempt whose exec runs in the mission's box. The flag alone
+    // admits nothing; `admitsMissionContainedExec` also checks audience, lineage and key.
+    admitsMissionContainedExec({
+      flag: opts.readmitContainedExec,
+      roomAudience,
+      incognitoLineage:
+        incognito || opts.incognito === true || stampedIncognito || inheritsIncognito,
+      skipMemoryPrefetch: opts.skipMemoryPrefetch,
+      sessionKey,
+    }),
   );
   const filterOpts: ToolFilterOpts = {
     allowedMcpServers: personality.mcp_servers ?? [],
@@ -654,4 +667,16 @@ export async function* setupTurn(
       charges: turnUsageCharges(deps, turnRef),
     },
   };
+}
+
+/**
+ * ADR 0015 (G-MSN-EXEC). `RunOptions` extends it, so the field is declared beside the step that
+ * reads it. A native mission goal attempt whose exec runs in the mission's box: re-admits
+ * `MISSION_CONTAINED_EXEC_TOOLS` (never `process_*`), only when `admitsMissionContainedExec` also
+ * holds (shared audience, no incognito lineage, `skipMemoryPrefetch`, a `goal:<id>:attempt-<n>`
+ * key). Set only by `createGoalAttempt` (wiring), from `MissionActBinding.attempt`, the one
+ * setter; pinned by `mission-exec-readmit.test.ts` and wiring's `mission-exec-census.test.ts`.
+ */
+export interface ExecReadmit {
+  readmitContainedExec?: 'mission-goal';
 }

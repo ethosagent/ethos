@@ -2,6 +2,20 @@ export function writeJson(data: unknown): void {
   process.stdout.write(`${JSON.stringify(data)}\n`);
 }
 
+/**
+ * Writes to stdout and resolves once the stream took it (the write callback). A pipe is not drained
+ * when `write` returns: a process that exits first cuts a large document at the pipe buffer, so a
+ * command awaits this before it returns. Pinned by `__tests__/json-output-drain.test.ts`.
+ */
+export function writeStdout(
+  s: string,
+  stream: { write(s: string, cb: (err?: Error | null) => void): boolean } = process.stdout,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.write(s, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
 export function writeJsonError(code: string, message: string, exitCode = 1): never {
   process.stdout.write(`${JSON.stringify({ ok: false, error: { code, message } })}\n`);
   process.exit(exitCode);

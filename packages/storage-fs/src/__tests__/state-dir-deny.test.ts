@@ -42,6 +42,11 @@ describe('always-deny floor — Ethos state dir (PST-001)', () => {
     'initiatives.db',
     'initiatives.db-wal',
     'initiatives.db-shm',
+    // plan missions Task 1.2: the mission ledger and charters are the runner's, not a turn's.
+    'missions.db',
+    'missions.db-wal',
+    'missions.db-shm',
+    'missions',
     // plan personality-memory-boundary G2-pre B — read AND write.
     'learning',
     // plan channel-prompts D15 — operator-written room prompts, write-denied.
@@ -109,6 +114,21 @@ describe('always-deny floor — Ethos state dir (PST-001)', () => {
       await inner.write(join(home, name), 'ledger');
       await expect(scoped.read(join(home, name))).rejects.toBeInstanceOf(BoundaryError);
       await expect(scoped.write(join(home, name), 'x')).rejects.toBeInstanceOf(BoundaryError);
+    }
+  });
+
+  it('missions.db, its WAL file and a charter are denied to turns', async () => {
+    const inner = new InMemoryStorage();
+    await inner.mkdir(join(home, 'missions', 'm1'));
+    const scoped = new ScopedStorage(inner, {
+      read: [`${homedir()}/`],
+      write: [`${homedir()}/`],
+      alwaysDeny: defaultAlwaysDeny(),
+    });
+    for (const rel of ['missions.db', 'missions.db-wal', join('missions', 'm1', 'charter.yaml')]) {
+      await inner.write(join(home, rel), 'ledger');
+      await expect(scoped.read(join(home, rel))).rejects.toBeInstanceOf(BoundaryError);
+      await expect(scoped.write(join(home, rel), 'x')).rejects.toBeInstanceOf(BoundaryError);
     }
   });
 

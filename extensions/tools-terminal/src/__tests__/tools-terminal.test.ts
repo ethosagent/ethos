@@ -158,7 +158,7 @@ describe('terminal routing', () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value).toContain('routed out');
     expect(backend.lastCmd).toBe('whoami');
-    expect(backend.lastOpts?.env).toEqual({});
+    expect(backend.lastOpts?.env).toEqual({ ETHOS_AGENT_SHELL: '1' });
     expect(backend.lastOpts?.personality).toBe(personality);
     // The local path must NOT be used when routed.
     expect(spawn).not.toHaveBeenCalled();

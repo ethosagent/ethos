@@ -309,6 +309,13 @@
                               "minPassed": {
                                 "type": "number"
                               },
+                              "network": {
+                                "enum": [
+                                  "none",
+                                  "egress"
+                                ],
+                                "type": "string"
+                              },
                               "report": {
                                 "enum": [
                                   "junit",
@@ -1525,6 +1532,13 @@
                       "minPassed": {
                         "type": "number"
                       },
+                      "network": {
+                        "enum": [
+                          "none",
+                          "egress"
+                        ],
+                        "type": "string"
+                      },
                       "report": {
                         "enum": [
                           "junit",
@@ -2649,6 +2663,13 @@
                           },
                           "minPassed": {
                             "type": "number"
+                          },
+                          "network": {
+                            "enum": [
+                              "none",
+                              "egress"
+                            ],
+                            "type": "string"
                           },
                           "report": {
                             "enum": [
@@ -3838,6 +3859,13 @@
                               },
                               "minPassed": {
                                 "type": "number"
+                              },
+                              "network": {
+                                "enum": [
+                                  "none",
+                                  "egress"
+                                ],
+                                "type": "string"
                               },
                               "report": {
                                 "enum": [
@@ -5108,6 +5136,13 @@
                                   },
                                   "minPassed": {
                                     "type": "number"
+                                  },
+                                  "network": {
+                                    "enum": [
+                                      "none",
+                                      "egress"
+                                    ],
+                                    "type": "string"
                                   },
                                   "report": {
                                     "enum": [
@@ -6727,6 +6762,13 @@
                       },
                       "minPassed": {
                         "type": "number"
+                      },
+                      "network": {
+                        "enum": [
+                          "none",
+                          "egress"
+                        ],
+                        "type": "string"
                       },
                       "report": {
                         "enum": [

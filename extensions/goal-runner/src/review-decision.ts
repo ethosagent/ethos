@@ -1,5 +1,6 @@
 import type { Goal, GoalStatus, GoalStore, Verdict, VerificationLevel } from '@ethosagent/types';
 import type { LeasedGoalStore } from './config';
+import { checkedShaOf } from './verifier-port';
 
 // What a person's decision on a `needs_review` goal does to the goal, kept out of index.ts (size budget).
 // `GoalRunner` is still the one writer of goal status: it calls these with a host that fires its hooks and
@@ -11,6 +12,11 @@ import type { LeasedGoalStore } from './config';
 //       in review changes nothing".
 //   - accept is stamped `human` and keeps the attempt's output; reject fails the goal with the note;
 //       exhaust is never verified .... `finishReview`; pinned by review-decision.test.ts.
+//   - a mission goal's accept by a PERSON (an actor not starting with `mission:`) or by the mission's YOLO
+//       decision (`mission:auto` via `mission_yolo`) also stamps the commit that attempt's checks ran against
+//       (`verify_done.sha`, `checkedShaOf`); any other `mission:*` accept, a non-mission goal, or no recorded
+//       sha for that attempt stamps nothing ... `isPerson`, `isMissionYolo` and `finishReview`; pinned by
+//       review-accept-sha.test.ts. The stamp grants nothing: `landableAt` decides.
 //   - a retry is only ever recorded by surfaces, and started by the host sweep (P28) ... `pendingRetry`
 //       reads the `review_decided` event; pinned by "the sweep starts a recorded retry".
 //   - a recorded retry belongs to one attempt ... `pendingRetry` requires the event's `attemptN` to be the
@@ -28,6 +34,10 @@ export type ReviewDecisionKind = 'accept' | 'reject' | 'exhaust';
 export interface ReviewDecisionInput {
   kind: ReviewDecisionKind;
   note: string;
+  /** Who decided (`GoalReviewService.decideReview`: a web or CLI person, or `mission:*` for the mission itself). */
+  actor?: string;
+  /** Which surface decided; `mission_yolo` with actor `mission:auto` is the mission's own decision while YOLO held. */
+  via?: 'web' | 'cli' | 'mission_yolo';
 }
 
 type LeaveStatus = Extract<GoalStatus, 'completed' | 'failed' | 'exhausted'>;
@@ -42,6 +52,7 @@ export interface ReviewTransitions {
       outputPartial?: string;
       errorText?: string;
       verificationLevel?: VerificationLevel;
+      verifiedSha?: string;
     },
   ): boolean;
   resumeFromReview(goalId: string, owner: string): boolean;
@@ -75,6 +86,17 @@ export interface ReviewHost {
 
 const DEFAULT_REJECT = 'Rejected in review';
 
+/** A person, not the mission: an actor that starts with `mission:` (the mission's own auto-decision) is not one. */
+const isPerson = (actor: string | undefined): actor is string =>
+  actor !== undefined && actor !== '' && !actor.startsWith('mission:');
+
+/**
+ * The mission's own YOLO accept: actor `mission:auto` AND via `mission_yolo`. It stamps the checked commit too, but
+ * the stamp grants nothing by itself: landing is decided by `landableAt` (packages/wiring mission-verified-sha.ts).
+ */
+const isMissionYolo = (d: ReviewDecisionInput): boolean =>
+  d.actor === 'mission:auto' && d.via === 'mission_yolo';
+
 /** The new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review at all. */
 export type ReviewFinish = LeaveStatus | null | 'unsupported';
 
@@ -95,10 +117,17 @@ export function finishReview(
   const verdict = last?.verdict ?? null;
 
   if (d.kind === 'accept') {
+    // A PERSON's accept (or the mission's YOLO accept) of a mission goal's attempt stamps the commit that
+    // attempt's checks ran against. The stamp is not authority; the merge gate re-checks (`landableAt`).
+    const sha =
+      (isPerson(d.actor) || isMissionYolo(d)) && goal.origin.startsWith('mission:')
+        ? checkedShaOf(store.getEvents(goalId), last?.n)
+        : undefined;
     if (
       !transitions.leaveReview(goalId, 'completed', {
         outputMd: output,
         verificationLevel: 'human',
+        ...(sha === undefined ? {} : { verifiedSha: sha }),
       })
     ) {
       return null;

@@ -3,11 +3,13 @@
 // Split out of verifier.ts to hold the source-size gate; behaviour is unchanged. `GoalVerifier.captureBaseline`
 // and `verifyLocked` call these. The baseline is runner-produced and content-addressed: it is stored with
 // `EvidenceStore.putLockedFile` and read back through `EvidenceStore.read` (re-hashed). The FIRST baseline row of
-// a kind wins (`baselineRow`), so an appended row can never replace it.
+// a kind wins (`baselineRow`), so an appended row can never replace it. The checks baseline (`CHECKS_BASELINE`)
+// records how each `provenByBaseline` check ended before any work; `verifyLocked` reads it (`readChecksBaseline`).
 import type { EvidenceRow, Goal, GoalStore, GoalVerificationStore } from '@ethosagent/types';
 import { z } from 'zod';
 import { sha256Hex } from './canonical';
 import {
+  CHECKS_BASELINE,
   type EvidenceStore,
   PACKAGE_MANIFESTS_BASELINE,
   WORKSPACE_BASELINE,
@@ -47,11 +49,24 @@ export async function readChunked(
   return out;
 }
 
+/** How a check ended on the pre-change workspace. */
+export type BaselineCheckStatus = 'pass' | 'fail' | 'unverifiable';
+
+const ChecksBaselineSchema = z.object({
+  v: z.literal(1),
+  checks: z.record(z.string(), z.enum(['pass', 'fail', 'unverifiable'])),
+});
+
 export interface BaselineDeps {
   store: GoalStore & GoalVerificationStore;
   sandbox: CheckSandbox;
   evidence: EvidenceStore;
-  workspaceFor(personalityId: string): string;
+  workspaceFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
+  /**
+   * Runs every `provenByBaseline` check of the lock on the pre-change workspace (verifier.ts). Absent: none runs,
+   * so no such check is ever proven and each stays weak at verify time.
+   */
+  runBaselineChecks?(goal: Goal): Promise<Record<string, BaselineCheckStatus>>;
 }
 
 export function createBaselineStore(deps: BaselineDeps) {
@@ -63,7 +78,7 @@ export function createBaselineStore(deps: BaselineDeps) {
     if (!store.getLock(goal.id)) return;
     if (baselineRow(goal.id, WORKSPACE_BASELINE)) return; // once: a second capture could only move the baseline
     const signal = new AbortController().signal;
-    const ws = deps.workspaceFor(goal.personalityId);
+    const ws = deps.workspaceFor(goal);
     const m = await sandbox.manifest(ws, signal);
     // manifest() accepts an empty tree (the worker's live tree can be emptied); a BASELINE cannot be empty,
     // it is what every later listing is compared with (manifest-listing.ts parseListing).
@@ -92,6 +107,20 @@ export function createBaselineStore(deps: BaselineDeps) {
         sha256: sha256Hex(manifests),
         criterionId: PACKAGE_MANIFESTS_BASELINE,
         maxBytes: Number.MAX_SAFE_INTEGER,
+      });
+    }
+
+    // fail_to_pass: each check strong only through its baseline runs now, before any work, so verify can tell a
+    // check that failed before the change from one that already passed (`checkStrength`'s `failedAtBaseline`).
+    // Also written before the manifest row, so a crash redoes it.
+    if (deps.runBaselineChecks && !baselineRow(goal.id, CHECKS_BASELINE)) {
+      const checks = JSON.stringify({ v: 1, checks: await deps.runBaselineChecks(goal) });
+      await evidence.putLockedFile({
+        goalId: goal.id,
+        path: '(checks baseline)',
+        text: checks,
+        sha256: sha256Hex(checks),
+        criterionId: CHECKS_BASELINE,
       });
     }
 
@@ -151,5 +180,14 @@ export function createBaselineStore(deps: BaselineDeps) {
     return { gitHead: parsed.data.gitHead, listing: parsed.data.listing, manifests };
   }
 
-  return { captureBaseline, readBaseline };
+  /** How each check ended on the pre-change workspace; empty when no run was recorded (none proven). */
+  async function readChecksBaseline(goalId: string): Promise<Record<string, BaselineCheckStatus>> {
+    const row = baselineRow(goalId, CHECKS_BASELINE);
+    if (!row) return {};
+    const parsed = ChecksBaselineSchema.safeParse(await readBaselineJson(row, 'checks baseline'));
+    if (!parsed.success) throw new LockViolationError('checks baseline has the wrong shape');
+    return parsed.data.checks;
+  }
+
+  return { captureBaseline, readBaseline, readChecksBaseline };
 }

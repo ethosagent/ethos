@@ -20,6 +20,8 @@ export interface LeaveReviewExtra {
   outputPartial?: string;
   errorText?: string;
   verificationLevel?: VerificationLevel;
+  /** Only a person's accept of a mission goal's attempt sets it (`finishReview`, goal-runner). */
+  verifiedSha?: string;
 }
 
 /** A deny's audit: the review row (`recordReview`) and its `review_decided` payload. */

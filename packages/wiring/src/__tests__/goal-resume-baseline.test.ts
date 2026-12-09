@@ -132,6 +132,8 @@ describe('resume() of a locked goal that never ran', () => {
         throw new Error('the legacy judge must not run');
       },
       runAttempt: async function* (): AsyncGenerator<AgentEvent> {
+        // A tool call: an attempt that runs none did no work and is not verified (goal-runner no-work.ts).
+        yield { type: 'tool_start', toolCallId: 't1', toolName: 'write_file', args: {} };
         yield { type: 'done', text: 'out', turnCount: 1 };
       },
     });

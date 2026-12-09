@@ -20,6 +20,7 @@ export {
   DENY_ACTION_ID,
 } from './blocks/approval';
 export type { KanbanTicket } from './blocks/kanban';
+export { type MissionCardView, missionCardBlocks } from './blocks/mission';
 export type { SessionSummary } from './blocks/session';
 export type {
   KanbanUnfurlData,
@@ -44,4 +45,10 @@ export type {
 export type { SessionReader } from './home/handlers';
 export { buildHomeView, type HomeViewInput, type SlackHomeView } from './home/view';
 export type { InitiativeActionEvent } from './interactions/initiative';
+export {
+  type MissionActionEvent,
+  type MissionCardAction,
+  parseMissionAction,
+  toMissionAction,
+} from './interactions/mission';
 export { loadSlackSdk } from './sdk';

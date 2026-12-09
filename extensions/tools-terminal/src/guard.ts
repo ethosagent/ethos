@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ethosStateDirs, foldDenyKey, sensitiveDenyPaths } from '@ethosagent/storage-fs';
 import type { BeforeToolCallPayload, BeforeToolCallResult } from '@ethosagent/types';
+import { stripQuotedHeredocBodies } from './guard-heredoc';
 
 // ---------------------------------------------------------------------------
 // Dangerous command patterns
@@ -481,8 +482,14 @@ export function inlineEvalReason(command: string): string | null {
 const APPROVAL_PATTERNS: Array<{ test: (cmd: string) => boolean; reason: string }> = [
   {
     // Command substitution: $(…) and backticks. `$((…))` is arithmetic and
-    // runs nothing, so it is excluded.
-    test: (cmd) => /\$\((?!\()/.test(cmd) || /`[^`]*`/.test(cmd),
+    // runs nothing, so it is excluded. The bodies of quoted heredocs are
+    // literal text (bash never substitutes in them), so they are not tested
+    // (`stripQuotedHeredocBodies`); only `approvalRequiredReason` strips —
+    // the hardline `PATTERNS` always read the full command.
+    test: (raw) => {
+      const cmd = stripQuotedHeredocBodies(raw);
+      return /\$\((?!\()/.test(cmd) || /`[^`]*`/.test(cmd);
+    },
     reason: 'command substitution',
   },
 ];

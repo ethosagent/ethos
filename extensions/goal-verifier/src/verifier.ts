@@ -18,6 +18,9 @@
 //       `EvidenceStore.putLockedFile` (criterion `WORKSPACE_BASELINE`) and `verify` reads it back through
 //       `EvidenceStore.read` (re-hashed); a mismatch is a `lock_violation`. The worker never supplies it. Pinned by
 //       "is stored once, content-addressed, and read back for diff()", "a tampered baseline row is a lock violation".
+//   - a check strong only through fail_to_pass is strong only if it failed before the work ... `runBaselineChecks`
+//       (run once by `captureBaseline`, criterion `CHECKS_BASELINE`) and `buildVerdict`'s `strengthOf`
+//       (`checkStrength(c, failed)`); pinned by verifier-baseline-run.test.ts.
 //   - the FIRST baseline row of a kind wins ........................................ `baselineRow` takes the first row;
 //       pinned by "V23 the FIRST baseline row wins: an appended row cannot replace it".
 //   - the stored listing is the one the lock recorded ................................ `verifyLocked` compares
@@ -45,9 +48,16 @@
 //       exit is FAIL whatever `CheckRunResult.junitCause` says; only an exit-0 run whose cause is infra|limit (a failed
 //       or over-cap `docker cp`, our own result, P26) stays unverifiable, workspace or no cause fails; pinned by "P25 ...",
 //       "I-C ..." and "R3-1 exit %s with a null report ...".
-//   - worker-added or changed test infrastructure parks the attempt ................... `detectTestInfraChanges` ->
-//       flag `test_infra_changed` -> `buildVerdict` review; .git paths do not trip it. Pinned by "R6 conftest added...",
-//       "R6 locked test edited parks for review", "git noise is not test_infra_changed".
+//   - worker-added or changed test infrastructure parks the attempt WHEN THE LOCK STAGES A FILE ... `detectTestInfraChanges`
+//       (classed reasons) -> `infraFlags` (infra-flags.ts): a changed locked file (lock not only plain docs, `isPlainDoc`)
+//       or a `non-canonical path:` is tamper `test_infra_changed` (`TAMPER_FLAGS`); a dependency change is `deps_changed`
+//       and a runner/config change `runner_config_changed` (`INFRA_REVIEW_FLAGS`, still a `buildVerdict` review); .git
+//       paths do not trip it. With no locked file (or only docs) it is the informational flag `infra_changed`, which never
+//       parks the attempt. Pinned by "R6 conftest added...", "R6 locked test edited parks for review", "git noise is not
+//       test_infra_changed" and verifier-infra-changed.test.ts.
+//   - a locked test file the junit report attributes no case to raises the informational `locked_tests_unseen`
+//       ........ `lockedTestsUnseen` (infra-flags.ts) over `lockedTestCoverage` (junit.ts); pinned by
+//       verifier-infra-changed.test.ts "locked_tests_unseen".
 //   - the WHOLE parsed package.json, minus a metadata allowlist, is compared against the baseline copy, never diff text
 //       (P22, P27) ........ `captureBaseline` stores every package.json (criterion `PACKAGE_MANIFESTS_BASELINE`, read in chunks of
 //       100), `packageReasons` re-reads the ones whose content-hash listing entry changed and compares with
@@ -83,8 +93,9 @@
 //     list), the runner fails it, and a verify without a baseline row is unverifiable. Pinned by "an EMPTY
 //     workspace is refused at capture".
 //   - A worker that changes dependencies, lockfiles, installer or runner config, or any non-metadata package.json key
-//     fails `test_infra_changed` (P27): a goal that adds a dependency cannot verify. Approve it with a check that does
-//     not depend on worker-changed dependencies, or run it unverified.
+//     is sent to review (`deps_changed` / `runner_config_changed`, P27) when the lock stages a file; with no locked
+//     file it is `infra_changed` and the checks decide. LIMITATION: with no locked files, a pass proves only that worker-written code and tooling produce
+//     the locked output.
 //   - Not detected (check authors must lock what `run` executes): scripts called indirectly by `run`, Makefile, justfile,
 //     custom-named setup files, tsconfig paths, other ecosystems (test-infra.ts header).
 //   - In-process forgery: the locked test imports worker source, so worker code inside the test process can write
@@ -109,11 +120,12 @@ import type {
   Verdict,
   VerificationLevel,
 } from '@ethosagent/types';
-import { createBaselineStore, readChunked } from './baseline';
+import { type BaselineCheckStatus, createBaselineStore, readChunked } from './baseline';
 import { sha256Hex } from './canonical';
 import { type CheckResult, type Ctx, createCheckRunner, errText } from './check-run';
 import { SandboxInspectionError } from './docker-sandbox';
 import type { EvidenceStore } from './evidence-store';
+import { infraFlags, infraReviewReason, lockedTestsUnseen } from './infra-flags';
 import { LockViolationError, verifyLock } from './lock';
 import { compareListings } from './manifest-listing';
 import { packageReasons } from './package-binding';
@@ -121,8 +133,8 @@ import type { JudgePanel } from './panel';
 import { evaluateApproval } from './review-service';
 import { createRubricJudge } from './rubric-judge';
 import type { CheckSandbox } from './sandbox';
-import { checkStrength, creatorSkipReason } from './spec';
-import { detectTestInfraChanges, type PackageSnapshot } from './test-infra';
+import { checkStrength, creatorSkipReason, provenByBaseline } from './spec';
+import { detectTestInfraChanges, type InfraReason, type PackageSnapshot } from './test-infra';
 import { buildVerdict, type RubricOutcome } from './verdict';
 
 // ---- the port, declared structurally (goal-runner's `GoalVerifierPort` is the same shape) ----
@@ -166,14 +178,19 @@ export interface GoalVerifierDeps {
   panel: JudgePanel | null;
   secrets: SecretsResolver;
   fetch: typeof safeFetch;
+  /**
+   * The fetch of ONE goal's `http` checks, in place of `fetch`; `null` means `fetch`. Wiring returns
+   * the mission's `missionFetch` for a mission goal (`runHttp` in check-run.ts reads it per check).
+   */
+  fetchFor?: (goal: Goal) => typeof safeFetch | null;
   /** Lock-on-approval and auto-lock live in the review service; the verifier only forwards. */
   review: { autoLock(goalId: string): Promise<boolean> };
   /** `goals.verifier.autoApprove`, read by `evaluateApproval` for `needsApproval`. */
   autoApprove: 'never' | 't0';
-  /** The worker's workdir (fs-reach `workdir`). */
-  workspaceFor(personalityId: string): string;
-  /** posture !== host-local. */
-  workerSandboxed(personalityId: string): boolean;
+  /** The workdir the checks run in: the worker's (fs-reach `workdir`), or a mission goal's verify dir. */
+  workspaceFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
+  /** The worker's checks ran contained: a sandboxed posture, or a mission goal's materialized commit. */
+  workerSandboxed(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
   mode: 'off' | 'optional' | 'required';
   smallGoalUsd: number;
   skipOrigins: ReadonlySet<string>;
@@ -203,6 +220,10 @@ export { MAX_JUDGE_EVIDENCE_CHARS } from './rubric-judge';
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
 type Cause = 'workspace' | 'limit' | 'infra';
 
+/** A plain doc (`*.md`, `*.txt`, README*, LICENSE*) anchors nothing: test infrastructure cannot forge it. */
+const PLAIN_DOC_RE = /(^|\/)(README|LICENSE)[^/]*$|\.(md|txt)$/i;
+const isPlainDoc = (path: string): boolean => PLAIN_DOC_RE.test(path);
+
 function causeOf(err: unknown): Cause {
   return err instanceof SandboxInspectionError ? err.setupCause : 'infra';
 }
@@ -210,9 +231,56 @@ function causeOf(err: unknown): Cause {
 export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
   const { store, sandbox, evidence } = deps;
 
-  const baselines = createBaselineStore(deps);
+  const baselines = createBaselineStore({ ...deps, runBaselineChecks });
   const { readBaseline } = baselines;
   const { put, runCheck } = createCheckRunner(deps);
+
+  /**
+   * fail_to_pass, enforced: each `provenByBaseline` check of the lock runs once on the pre-change workspace (as
+   * attempt 0, its output stored like any check's). A check that could not run (no sandbox, a lock problem, an
+   * error) is `unverifiable`, so it is not proven. Pinned by verifier-baseline-run.test.ts.
+   */
+  async function runBaselineChecks(goal: Goal): Promise<Record<string, BaselineCheckStatus>> {
+    const lock = store.getLock(goal.id);
+    const targets = lock?.payload.spec.checks.filter(provenByBaseline) ?? [];
+    const out: Record<string, BaselineCheckStatus> = {};
+    if (!lock || targets.length === 0) return out;
+    if (!(await sandbox.isAvailable())) {
+      for (const c of targets) out[c.id] = 'unverifiable';
+      return out;
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), deps.maxVerifySec * 1000);
+    const ctx: Ctx = {
+      goal,
+      attemptN: 0,
+      lock,
+      signal: ctl.signal,
+      rows: new Map(),
+      secrets: new Map(),
+      expired: () => ctl.signal.aborted,
+    };
+    const lockedRows = store
+      .listEvidence(goal.id)
+      .filter((r) => r.kind === 'baseline' && r.criterionId === null && r.purgedAt === null);
+    try {
+      for (const c of targets) {
+        try {
+          out[c.id] = (await runCheck(ctx, c, deps.workspaceFor(goal), lockedRows)).outcome.status;
+        } catch (err) {
+          deps.logger.warn('goal verifier: a baseline check could not be run', {
+            goalId: goal.id,
+            checkId: c.id,
+            err,
+          });
+          out[c.id] = 'unverifiable';
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    return out;
+  }
   const { judgeItem } = createRubricJudge(deps, put);
 
   const lockedEventSha = (goalId: string): string | null => {
@@ -349,10 +417,10 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       throw new LockViolationError('workspace baseline listing differs from the lock');
     }
 
-    const ws = deps.workspaceFor(goal.personalityId);
+    const ws = deps.workspaceFor(goal);
     const results = new Map<string, CheckResult>();
     const flags: string[] = [];
-    let infra: string[] = [];
+    let infra: InfraReason[] = [];
 
     const settleAll = (status: 'fail' | 'unverifiable', detail: string) => {
       for (const c of spec.checks) {
@@ -469,7 +537,12 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
               `workspace changed during verification: package.json read does not match the listing (${found.unbound.join(', ').slice(0, 200)})`,
             );
           }
-          if (infra.length > 0) flags.push('test_infra_changed');
+          // Anchored only when the lock stages a non-doc file: with none, there is no locked output a patched runner
+          // could forge against a reviewer's expectation, and a locked README or LICENSE cannot be forged through
+          // test infrastructure. Enforcer: isPlainDoc below and `infraFlags` (infra-flags.ts); pinned by
+          // verifier-infra-changed.test.ts (README.md lock is infra_changed).
+          const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));
+          flags.push(...infraFlags(anchored, infra));
         } catch (err) {
           const cause = causeOf(err);
           demote(
@@ -479,6 +552,10 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
         }
       }
     }
+
+    // 4b. locked test files the junit reports attribute no case to
+    const unseen = lockedTestsUnseen(spec.checks, results);
+    if (unseen.files.length > 0) flags.push('locked_tests_unseen');
 
     // 5. the worker's own words, as a claim
     const claim = i.summary ?? i.output;
@@ -494,6 +571,8 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     const checks = spec.checks
       .map((c) => results.get(c.id)?.outcome)
       .filter((o) => o !== undefined);
+    // A check strong only through fail_to_pass is strong only when it failed on the pre-change workspace.
+    const atBaseline = await baselines.readChecksBaseline(goal.id);
     const verdict = buildVerdict({
       spec,
       checks,
@@ -501,7 +580,8 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       flags,
       lockSha256: lock.payloadSha256,
       evidence: ctx.rows,
-      workerSandboxed: deps.workerSandboxed(goal.personalityId),
+      workerSandboxed: deps.workerSandboxed(goal),
+      strengthOf: (c) => checkStrength(c, atBaseline[c.id] === 'fail'),
     });
 
     const gaps = new Map<string, string>();
@@ -515,10 +595,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
       } else if (r.status === 'contested')
         gaps.set(item.id, `${item.description}: judges disagree`);
     }
-    const reviewReason =
-      verdict.reviewReason === 'test_infra_changed'
-        ? `test_infra_changed: ${infra.join('; ').slice(0, 400)}`
-        : verdict.reviewReason;
+    const reviewReason = infraReviewReason(verdict.reviewReason, infra, unseen);
     const redact = (t: string) => evidence.redactText(t, ctx.secrets);
     return {
       ...verdict,
@@ -545,7 +622,7 @@ export function createGoalVerifier(deps: GoalVerifierDeps): GoalVerifier {
     changedPaths: readonly string[],
     snapshot: PackageSnapshot | null,
     afterListing: string | null,
-  ): Promise<{ reasons: string[]; unbound: string[] }> {
+  ): Promise<{ reasons: InfraReason[]; unbound: string[] }> {
     const pkg = await packageReasons({
       changedPaths,
       snapshot,

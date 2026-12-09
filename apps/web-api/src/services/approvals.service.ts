@@ -169,32 +169,8 @@ export class ApprovalsService {
    * store default; `0` disables the timer for this request.
    */
   async requestApproval(req: ApprovalRequestInput, timeoutMs?: number): Promise<ApprovalDecision> {
-    // A hardline call skips BOTH stored answers below (openclaw-advisory-fixes
-    // Item 10): one "Allow for 1 hour" or "Any args" on `terminal` would
-    // otherwise approve every hardline command with no human. It always
-    // reaches the modal. Pinned by `approvals-hardline.test.ts`.
-    if (!req.hardline) {
-      // A lease is checked on EVERY gated call, against the clock, so expiry
-      // and revocation take effect on the next call with no timer (D3-10).
-      const lease = await this.opts.leases?.findActive(
-        req.toolName,
-        req.sessionId,
-        req.personalityId ?? null,
-        Date.now(),
-      );
-      if (lease) {
-        this.audit(req, 'auto', 'lease', `matched lease ${lease.id}, expires ${lease.expiresAt}`, {
-          leaseId: lease.id,
-        });
-        return { decision: 'allow' };
-      }
-      if (await this.opts.allowlist.matches(req.personalityId, req.toolName, req.args)) {
-        // No human in the loop — an allowlist entry decided. Exactly the kind
-        // of silent auto-approval the audit trail exists to make visible.
-        this.audit(req, 'auto', 'allowlist', 'matched a stored allowlist entry');
-        return { decision: 'allow' };
-      }
-    }
+    const stored = await this.storedDecision(req);
+    if (stored) return stored;
     const approvalId = randomUUID();
     const effectiveTimeout = timeoutMs ?? this.timeoutMs;
     return new Promise<ApprovalDecision>((resolve) => {
@@ -236,6 +212,43 @@ export class ApprovalsService {
       };
       this.emitter.emit('pending', req.sessionId, wireRequest);
     });
+  }
+
+  /**
+   * The answer an operator stored ahead of time: an active lease or an
+   * allowlist entry, or `null` for no match (nothing is parked, no modal is
+   * raised). The one owner of that lookup: `requestApproval` calls it first,
+   * and `createWebApprovalHook` calls it for a goal or mission turn, which
+   * has no person to ask. A match writes the same `auto` audit row.
+   */
+  async storedDecision(req: ApprovalRequestInput): Promise<ApprovalDecision | null> {
+    // A hardline call skips BOTH stored answers below (openclaw-advisory-fixes
+    // Item 10): one "Allow for 1 hour" or "Any args" on `terminal` would
+    // otherwise approve every hardline command with no human. It always
+    // reaches the modal. Pinned by `approvals-hardline.test.ts`.
+    if (!req.hardline) {
+      // A lease is checked on EVERY gated call, against the clock, so expiry
+      // and revocation take effect on the next call with no timer (D3-10).
+      const lease = await this.opts.leases?.findActive(
+        req.toolName,
+        req.sessionId,
+        req.personalityId ?? null,
+        Date.now(),
+      );
+      if (lease) {
+        this.audit(req, 'auto', 'lease', `matched lease ${lease.id}, expires ${lease.expiresAt}`, {
+          leaseId: lease.id,
+        });
+        return { decision: 'allow' };
+      }
+      if (await this.opts.allowlist.matches(req.personalityId, req.toolName, req.args)) {
+        // No human in the loop — an allowlist entry decided. Exactly the kind
+        // of silent auto-approval the audit trail exists to make visible.
+        this.audit(req, 'auto', 'allowlist', 'matched a stored allowlist entry');
+        return { decision: 'allow' };
+      }
+    }
+    return null;
   }
 
   /**

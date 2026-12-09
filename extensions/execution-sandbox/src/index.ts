@@ -41,9 +41,11 @@ export {
   egressPlan,
   hostMatchesCeiling,
   isCidr,
+  isOwnerOpenEgress,
   METADATA_DENY,
   type NetworkPolicy,
   overlapsMetadataFloor,
+  ownerOpenEgress,
   UNFILTERED_EGRESS_WARNING,
 } from './egress';
 export { type EgressGuardOptions, withEgressGuard } from './egress-guard';

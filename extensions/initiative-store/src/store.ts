@@ -33,6 +33,12 @@ import {
   IMPLIED,
   reactionClockRow,
 } from './lifecycle';
+import {
+  selectBriefsForMission,
+  selectInitiativesLinkedTo,
+  selectMissionLink,
+  setMissionLinkRow,
+} from './mission-link';
 import type { SQLiteInitiativeStoreOptions } from './options';
 import { pidAlive, releaseWindow, reserveWindow, touchWindow } from './reservations';
 import {
@@ -47,7 +53,6 @@ import {
   type InitiativeDbRow,
   inClause,
   type QuestionDbRow,
-  snippet,
   toBrief,
   toDecision,
   toExploration,
@@ -58,7 +63,13 @@ import {
   toWindow,
   type WindowDbRow,
 } from './rows';
-import { INITIATIVE_STORE_MIGRATIONS, INITIATIVE_STORE_SCHEMA_VERSION, SCHEMA } from './schema';
+import {
+  INITIATIVE_STORE_MIGRATIONS,
+  INITIATIVE_STORE_SCHEMA_VERSION,
+  MISSION_ID_INDEX_SQL,
+  SCHEMA,
+} from './schema';
+import { type SearchHit, searchInitiatives } from './search';
 
 export type { SQLiteInitiativeStoreOptions } from './options';
 
@@ -114,6 +125,7 @@ export class SQLiteInitiativeStore implements InitiativeStore {
       baseline: SCHEMA,
       migrations: INITIATIVE_STORE_MIGRATIONS,
     });
+    this.db.exec(MISSION_ID_INDEX_SQL);
   }
 
   close(): void {
@@ -168,6 +180,35 @@ export class SQLiteInitiativeStore implements InitiativeStore {
         at,
         at,
       );
+  }
+
+  /**
+   * The mission that owns an initiative's briefs (or null to unlink). Its caller, `composeMissions`
+   * on a successful charter save, is *(proposed, Task 1.7)*; no code calls it yet. The initiative
+   * runner never calls or reads it (`packages/wiring/src/__tests__/mission-think-readonly.test.ts`,
+   * "the initiative runner source never mentions the mission link"). Returns false for an unknown
+   * initiative.
+   */
+  setMissionLink(initiativeId: string, missionId: string | null): boolean {
+    return this.write(() => setMissionLinkRow(this.db, initiativeId, missionId));
+  }
+
+  /**
+   * The mission an initiative is linked to, or null when it is unlinked or unknown. Read-only; the
+   * link reconciler in `composeMissions` uses it to refuse stealing a link (`compose-missions-links.test.ts`).
+   */
+  missionLinkOf(initiativeId: string): string | null {
+    return selectMissionLink(this.db, initiativeId);
+  }
+
+  /** Ids of the initiatives linked to `missionId`, rowid order (`mission-link.ts`). */
+  initiativesLinkedTo(missionId: string): string[] {
+    return selectInitiativesLinkedTo(this.db, missionId);
+  }
+
+  /** Briefs of the initiatives linked to `missionId`, oldest first (`mission-link.ts`). */
+  listBriefsForMission(missionId: string): BriefRow[] {
+    return selectBriefsForMission(this.db, missionId);
   }
 
   getInitiative(id: string): InitiativeRow | null {
@@ -699,47 +740,8 @@ export class SQLiteInitiativeStore implements InitiativeStore {
    * `\` in `q` match literally. LIKE is ASCII case-insensitive; FTS5 is deferred
    * because FTS5 tables cannot be STRICT.
    */
-  search(
-    personalityId: string,
-    q: string,
-    limit: number,
-  ): Array<{ kind: 'finding' | 'brief' | 'exploration'; id: string; snippet: string }> {
-    const needle = q.trim();
-    if (needle === '' || limit <= 0) return [];
-    const pattern = `%${needle.replace(/[\\%_]/g, '\\$&')}%`;
-    const sources = [
-      {
-        kind: 'finding',
-        col: 'x.claim',
-        sql: 'findings x JOIN explorations e ON e.id = x.exploration_id',
-      },
-      {
-        kind: 'brief',
-        col: 'x.body_md',
-        sql: 'briefs x JOIN explorations e ON e.id = x.exploration_id',
-      },
-      {
-        kind: 'exploration',
-        col: 'x.question',
-        sql: 'explorations x JOIN explorations e ON e.id = x.id',
-      },
-    ] as const;
-    const out: Array<{ kind: 'finding' | 'brief' | 'exploration'; id: string; snippet: string }> =
-      [];
-    for (const src of sources) {
-      const rows = this.db
-        .prepare(
-          `SELECT x.id AS id, ${src.col} AS text FROM ${src.sql}
-           JOIN initiatives i ON i.id = e.initiative_id
-           WHERE i.personality_id = ? AND ${src.col} LIKE ? ESCAPE '\\'
-           ORDER BY x.created_at, x.rowid LIMIT ?`,
-        )
-        .all(personalityId, pattern, limit - out.length) as Array<{ id: string; text: string }>;
-      for (const r of rows)
-        out.push({ kind: src.kind, id: r.id, snippet: snippet(r.text, needle) });
-      if (out.length >= limit) break;
-    }
-    return out;
+  search(personalityId: string, q: string, limit: number): SearchHit[] {
+    return searchInitiatives(this.db, personalityId, q, limit);
   }
 
   /**

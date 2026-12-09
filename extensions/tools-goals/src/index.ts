@@ -5,13 +5,21 @@ import {
   checkCreatorSpec,
   checkStrength,
   classifyTier,
+  dropReporterOutputMatchers,
+  dropRootOnlySetup,
   formatSpecIssues,
+  grantInstallNetwork,
+  INSTALL_LOCKFILES,
+  junitReportWarnings,
+  missionPrivateNetworkRefusal,
   type SpecIssue,
   sha256Hex,
+  strictLockfileInstalls,
   validateCheckSpec,
 } from '@ethosagent/goal-verifier';
 import type {
   AcceptanceSpec,
+  ExecutableCheck,
   Goal,
   GoalOrigin,
   GoalStore,
@@ -98,7 +106,10 @@ const CHECKS_DESC =
   'Executable checks. Each has id (lowercase slug), description, kind ' +
   "(test | command | http | sql | file) and the kind's fields, e.g. " +
   '{ id, kind: "test", description, run, lockFiles, report: "junit" } or ' +
-  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }.';
+  '{ id, kind: "command", description, run, stdout: { op: "contains", value } }. ' +
+  'lockFiles lists only existing test files or fixtures that a check runs and the goal must not change; ' +
+  'never lock README or docs just to satisfy validation, and never lock a file the goal will create, such as a ' +
+  'lockfile in a new project; a test check may lock nothing when its tests are written by this goal.';
 const RUBRIC_DESC =
   'Judged items for what a script cannot check: { id, description, weight, evidence: ' +
   '["diff" | "check_results" | "worker_summary" | "files:<path>"] }.';
@@ -460,6 +471,44 @@ export interface ProposeChecksDeps {
   verifies?: (personalityId: string) => boolean;
   /** The skip rule a goal with these limits would hit (wiring `GoalVerification.creatorSkipReason`); a spec on it is refused. */
   skipReason?: (g: CreatorGoalLimits) => CreatorSkipReason | null;
+  /**
+   * Which of `paths` exist in the goal's workspace now (wiring `GoalVerification.existingFiles`); null when the
+   * workspace cannot be read. Absent or null leaves `lockFiles` as drafted (the lock build still refuses a missing one).
+   */
+  existingFiles?: (goal: Goal, paths: readonly string[]) => Promise<ReadonlySet<string> | null>;
+  /**
+   * Whether a judge panel exists (wiring `GoalVerification.judgeSlots.length > 0`). False drops the rubric from a
+   * draft that has checks (no judge can score it). Absent: the panel is unknowable and the rubric is kept.
+   */
+  judgeConfigured?: () => boolean;
+}
+
+const NO_JUDGE_NOTE =
+  'no judge model is configured, so the rubric items were dropped and the checks alone decide; configure a judge to assess them';
+
+/**
+ * A lock is built from files read out of the workspace when the checks are approved, so a `lockFiles` path the
+ * goal will create (a lockfile in a new project) can never be locked. Removes each path that is not in `present`
+ * from its test or command check; one note per path. Pure. A test check may be left with none: spec.ts readTest
+ * accepts an absent or empty `lockFiles` (pinned by propose-checks-lockfiles.test.ts).
+ */
+function dropMissingLockFiles(
+  spec: VerifierSpec,
+  present: ReadonlySet<string>,
+): { spec: VerifierSpec; notes: string[] } {
+  const notes: string[] = [];
+  const checks = spec.checks.map((c): ExecutableCheck => {
+    if ((c.kind !== 'test' && c.kind !== 'command') || !c.lockFiles) return c;
+    const missing = c.lockFiles.filter((p) => !present.has(p));
+    if (missing.length === 0) return c;
+    for (const p of missing) {
+      notes.push(
+        `check ${c.id} listed ${p} in lockFiles, but it does not exist yet, so it is not locked; only files that exist now can be locked`,
+      );
+    }
+    return { ...c, lockFiles: c.lockFiles.filter((p) => present.has(p)) };
+  });
+  return { spec: notes.length === 0 ? spec : { ...spec, checks }, notes };
 }
 
 /** Same bound as a check description (goal-verifier spec.ts MAX_DESCRIPTION). */
@@ -559,16 +608,87 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
             'input_invalid',
           );
         }
-        const { spec } = checked;
+        const noPrivate = goal.origin?.startsWith('mission:')
+          ? missionPrivateNetworkRefusal(checked.spec)
+          : null;
+        if (noPrivate !== null) return errorResult(noPrivate, 'input_invalid');
+        let lockNotes: string[] = [];
+        let drafted = checked.spec;
+        const lockPaths = [
+          ...new Set(
+            drafted.checks.flatMap((c) =>
+              c.kind === 'test' || c.kind === 'command' ? (c.lockFiles ?? []) : [],
+            ),
+          ),
+        ];
+        // Dropping the rubric leaves a valid spec when a check remains (validateCheckSpec: a rubric is optional);
+        // its score is then 1 (verdict.ts `weightedScore` fallback), so the checks alone decide.
+        if (
+          deps.judgeConfigured?.() === false &&
+          drafted.rubric.length > 0 &&
+          drafted.checks.length > 0
+        ) {
+          const bare = validateCheckSpec(
+            { ...drafted, rubric: [] },
+            { configuredDrivers: deps.configuredDrivers },
+          );
+          if (!bare.ok) {
+            return errorResult(
+              `${NO_JUDGE_NOTE}\nchecks are invalid:\n${formatIssues(bare.issues)}`,
+              'input_invalid',
+            );
+          }
+          drafted = bare.spec;
+          lockNotes = [...lockNotes, NO_JUDGE_NOTE];
+        }
+        if (deps.existingFiles && lockPaths.length > 0) {
+          // Fail safe: a workspace that cannot be read leaves lockFiles as drafted.
+          const present = await deps.existingFiles(goal, lockPaths).catch(() => null);
+          if (present !== null) {
+            const dropped = dropMissingLockFiles(drafted, present);
+            if (dropped.notes.length > 0) {
+              const again = validateCheckSpec(dropped.spec, {
+                configuredDrivers: deps.configuredDrivers,
+              });
+              if (!again.ok) {
+                return errorResult(
+                  `${dropped.notes.join('\n')}\nchecks are invalid:\n${formatIssues(again.issues)}`,
+                  'input_invalid',
+                );
+              }
+              drafted = again.spec;
+              lockNotes = [...lockNotes, ...dropped.notes];
+            }
+          }
+        }
+        // Judge a test run by its exit code, not its reporter's summary text; install as CI does, from the
+        // lockfile (drafted-check-lint.ts). A workspace that cannot be read skips the install rewrite.
+        const reporter = dropReporterOutputMatchers(drafted, goal.goalText ?? '');
+        const lockfiles = deps.existingFiles
+          ? await deps.existingFiles(goal, INSTALL_LOCKFILES).catch(() => null)
+          : null;
+        const strict = strictLockfileInstalls(reporter.spec, lockfiles ?? new Set());
+        // The sandbox has no root: `playwright install --with-deps` would fail before any test runs.
+        const rootless = dropRootOnlySetup(strict.spec);
+        lockNotes = [...lockNotes, ...reporter.notes, ...strict.notes, ...rootless.notes];
+        // A check runs on a fresh checkout: an install needs egress (install-network.ts); the approver sees the note.
+        const { spec, note: networkNote } = grantInstallNetwork(rootless.spec);
+        // A junit test check passes only if its run writes /out/junit.xml: warn the planner, never rewrite.
+        const extraNotes = [
+          ...lockNotes,
+          ...(networkNote === null ? [] : [networkNote]),
+          ...junitReportWarnings(spec),
+        ];
         const saved = deps.verification.saveDraft({
           goalId,
           spec,
           draftSha256: sha256Hex(canonicalJson(spec)),
           draftedBy: 'agent',
-          notes: args.notes ?? null,
+          notes:
+            [args.notes, ...extraNotes].filter((n) => n != null && n !== '').join('\n') || null,
         });
         const tier = classifyTier(spec);
-        const warnings: string[] = [];
+        const warnings: string[] = [...extraNotes];
         if (spec.checks.length === 0) {
           warnings.push(
             deps.mode() === 'required'
@@ -577,7 +697,7 @@ function createGoalProposeChecks(deps: ProposeChecksDeps): Tool {
           );
         } else if (!spec.checks.some((c) => checkStrength(c) === 'strong')) {
           warnings.push(
-            'Every check is weak (exit code only): add an output matcher or a JUnit report.',
+            "Every check is weak (exit code only): give a test or command check `baseline: fail_to_pass` and lock an existing test file it runs in lockFiles (it must fail before the change), or add a JUnit report, or an output matcher for what the goal itself says the program prints (never the test reporter's summary text).",
           );
         }
         return jsonResult({ rev: saved.rev, draftSha256: saved.draftSha256, tier, warnings });

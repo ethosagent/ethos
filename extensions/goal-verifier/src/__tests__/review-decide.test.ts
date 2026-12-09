@@ -120,6 +120,13 @@ describe('GoalReviewService.decideReview', () => {
   it('accept stamps human and records human_decision evidence', async () => {
     const goal = parked();
     const out = await decide(goal.id, 'accept', 'verified by hand');
+    // The decider reaches `finishReview`, which stamps the checked commit only for a person.
+    expect(finish).toHaveBeenCalledWith(goal.id, {
+      kind: 'accept',
+      note: 'verified by hand',
+      actor: 'me',
+      via: 'web',
+    });
     expect(out.status).toBe('completed');
     expect(store.get(goal.id)?.verificationLevel).toBe('human');
     const ev = store.listEvidence(goal.id).filter((e) => e.kind === 'human_decision');
@@ -157,7 +164,12 @@ describe('GoalReviewService.decideReview', () => {
   it('retry beyond maxAttempts exhausts', async () => {
     const goal = parked(3, 3);
     const out = await decide(goal.id, 'retry', 'once more');
-    expect(finish).toHaveBeenCalledWith(goal.id, { kind: 'exhaust', note: 'once more' });
+    expect(finish).toHaveBeenCalledWith(goal.id, {
+      kind: 'exhaust',
+      note: 'once more',
+      actor: 'me',
+      via: 'web',
+    });
     expect(out.status).toBe('exhausted');
     expect(store.listReviews(goal.id)[0]).toMatchObject({ kind: 'retry' });
   });

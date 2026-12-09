@@ -336,6 +336,14 @@ export interface LazyInitiativeStore {
     teamMemory?: MemoryProvider;
     worldPort?: WorldToolPort;
   };
+  /**
+   * Read side of the mission link (`SQLiteInitiativeStore.missionLinkOf`, `initiativesLinkedTo`);
+   * the write side is `store.setMissionLink`. Same lazy open: callers check `ready()` first.
+   */
+  missionLinks: {
+    linkOf(initiativeId: string): string | null;
+    linkedTo(missionId: string): string[];
+  };
   /** A no-op until the db has been opened. */
   close(): void;
 }
@@ -390,6 +398,8 @@ export function createLazyInitiativeStore(deps: {
     recordDecision: (d) => open().recordDecision(d),
     upsertInitiative: (row) => open().upsertInitiative(row),
     appendConfigVersion: (v) => open().appendConfigVersion(v),
+    setMissionLink: (id, missionId) => open().setMissionLink(id, missionId),
+    listBriefsForMission: (missionId) => open().listBriefsForMission(missionId),
     openWindow: (w) => open().openWindow(w),
     reserveAndOpenWindow: (w) => open().reserveAndOpenWindow(w),
     touchReservation: (id, ttlMs) => open().touchReservation(id, ttlMs),
@@ -414,6 +424,10 @@ export function createLazyInitiativeStore(deps: {
     setCap: (id, usd) => void caps.set(id, usd),
     setExplorationCap: (id, usd) => void explorationCaps.set(id, usd),
     readSources: {},
+    missionLinks: {
+      linkOf: (id) => open().missionLinkOf(id),
+      linkedTo: (missionId) => open().initiativesLinkedTo(missionId),
+    },
     close: () => opened?.close(),
   };
 }

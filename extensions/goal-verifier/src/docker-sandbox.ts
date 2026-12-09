@@ -70,6 +70,7 @@ export {
   FREEZE_UNSETTLED,
   freezeExecArgs,
   gitDisplayScript,
+  JUNIT_REPORT_PATH,
   OUT_DIR,
   PRELUDE_NOSPACE,
   SandboxInspectionError,

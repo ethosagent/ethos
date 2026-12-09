@@ -15,6 +15,7 @@ import { modelRegistryKeys } from '../lib/model-registry';
 import { SETTINGS_INDEX } from '../lib/settings-index';
 import type { SettingsPaneContext } from '../pane-context';
 import { InitiativesSection } from '../panes/automation-initiatives';
+import { MissionsSection } from '../panes/automation-missions';
 import { BackupPane } from '../panes/backup';
 import { ChatPane } from '../panes/chat';
 import { EvidencePrune } from '../panes/execution-verifier';
@@ -310,6 +311,7 @@ describe('SETTINGS_INDEX self-saving sections match what this test covers', () =
   it('is exactly the known (category, section) pairs', () => {
     expect(SELF_SAVE_PAIRS).toEqual([
       'automation/initiatives',
+      'automation/missions',
       'backup/archives',
       'backup/status',
       'chat/display',
@@ -371,6 +373,20 @@ describe('every self-saving section renders SelfSaveMarker', () => {
       ),
     );
     expect(sectionBlock(html, 'initiatives')).toContain(MARKER_TEXT);
+  });
+
+  // Owner only: renders nothing until `missions.settings` resolves, so the answer is seeded.
+  it('automation/missions — the constitution block', () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['missions', 'settings'], { settings: {}, levels: [], modes: [] });
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(AntApp, null, createElement(MissionsSection)),
+      ),
+    );
+    expect(sectionBlock(html, 'missions')).toContain(MARKER_TEXT);
   });
 
   it('memory/world — the world.* controls', () => {

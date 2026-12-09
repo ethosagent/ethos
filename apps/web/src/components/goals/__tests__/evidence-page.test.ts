@@ -282,17 +282,32 @@ describe('EvidencePage header', () => {
     expect(writeText).toHaveBeenCalledWith(lock.payloadSha256);
   });
 
-  it('shows banners for test_infra_changed and lock_violation', () => {
+  it('shows banners for test_infra_changed, infra_changed and lock_violation', () => {
     const flagged = {
       ...attempt,
       verdict: {
         ...(attempt.verdict as NonNullable<typeof attempt.verdict>),
-        flags: ['test_infra_changed', 'lock_violation'],
+        flags: ['test_infra_changed', 'infra_changed', 'lock_violation'],
       },
     };
     render({ attempts: [flagged] });
+    expect(byId('banner-infra_changed')?.textContent).toContain('no locked file depends on it');
     expect(byId('banner-test_infra_changed')).not.toBeNull();
     expect(byId('banner-lock_violation')).not.toBeNull();
+  });
+
+  it('shows banners for deps_changed, runner_config_changed and locked_tests_unseen', () => {
+    const flagged = {
+      ...attempt,
+      verdict: {
+        ...(attempt.verdict as NonNullable<typeof attempt.verdict>),
+        flags: ['deps_changed', 'runner_config_changed', 'locked_tests_unseen'],
+      },
+    };
+    render({ attempts: [flagged] });
+    expect(byId('banner-deps_changed')?.textContent).toContain('Dependencies');
+    expect(byId('banner-runner_config_changed')).not.toBeNull();
+    expect(byId('banner-locked_tests_unseen')).not.toBeNull();
   });
 
   it('lists the attempts', () => {

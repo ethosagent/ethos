@@ -2,6 +2,7 @@ import type {
   CheckStrength,
   CriterionResult,
   EvidenceRow,
+  ExecutableCheck,
   JudgeVote,
   Verdict,
   VerificationLevel,
@@ -48,8 +49,15 @@ export class OutcomeCoverageError extends Error {
   }
 }
 
-/** Flags that always send the verdict to a human (rule 1). */
-const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
+/** Flags that always send the verdict to a human (rule 1); a YOLO accept never waives them (`reviewFactsOf`, packages/wiring). */
+export const TAMPER_FLAGS = ['lock_violation', 'test_infra_changed'] as const;
+
+/**
+ * Dependency and runner-config changes under an anchored lock (`infraFlags`, infra-flags.ts). Not tamper: a person
+ * reviews them in standard mode (rule 1b below), and a YOLO mission's policy may accept them with the change
+ * recorded as waived. Pinned by verdict.test.ts "INFRA_REVIEW_FLAGS".
+ */
+export const INFRA_REVIEW_FLAGS = ['deps_changed', 'runner_config_changed'] as const;
 
 /**
  * Only the producer that settles the criterion is proof: the runner for a check, the judge for a
@@ -109,7 +117,13 @@ export function buildVerdict(i: {
   lockSha256: string;
   evidence: ReadonlyMap<string, EvidenceRow>;
   workerSandboxed: boolean;
+  /**
+   * Each check's strength for `weak_spec`, the level and `perCriterion`. Default `checkStrength` (the spec's claim);
+   * `verifyLocked` passes the pre-change run's result so a fail_to_pass check that did not fail first is weak.
+   */
+  strengthOf?: (c: ExecutableCheck) => CheckStrength;
 }): Verdict & { decision: VerdictDecision; reviewReason?: string } {
+  const strengthOf = i.strengthOf ?? ((c: ExecutableCheck) => checkStrength(c));
   for (const c of i.checks)
     assertProvenance('check', c.checkId, c.status, c.evidenceIds, i.evidence);
   for (const r of i.rubric)
@@ -127,12 +141,13 @@ export function buildVerdict(i: {
   );
 
   // A missing outcome is unverifiable; a non-finite or out-of-range score makes its item unverifiable.
+  const strengthById = new Map(i.spec.checks.map((c) => [c.id, strengthOf(c)]));
   const checks: CheckOutcome[] = i.spec.checks.map(
     (c) =>
       checkMatch.byId.get(c.id) ?? {
         checkId: c.id,
         status: 'unverifiable',
-        strength: checkStrength(c),
+        strength: strengthById.get(c.id) ?? 'weak',
         detail: 'missing outcome',
         evidenceIds: [],
       },
@@ -154,7 +169,7 @@ export function buildVerdict(i: {
 
   const flags = [...i.flags];
   // R9: no strong check in the locked spec; the approval screen shows a banner.
-  const weakSpec = !i.spec.checks.some((c) => checkStrength(c) === 'strong');
+  const weakSpec = ![...strengthById.values()].includes('strong');
   if (weakSpec && !flags.includes('weak_spec')) flags.push('weak_spec');
 
   const score = weightedScore(
@@ -165,7 +180,6 @@ export function buildVerdict(i: {
     rubric.length === 0 ? 1 : 0,
   );
 
-  const strengthById = new Map(i.spec.checks.map((c) => [c.id, checkStrength(c)]));
   const perCriterion: CriterionResult[] = [
     ...checks.map(
       (c): CriterionResult => ({
@@ -212,6 +226,9 @@ export function buildVerdict(i: {
 
   const tampered = TAMPER_FLAGS.find((f) => flags.includes(f));
   if (tampered) return out('review', tampered);
+  // Rule 1b: same place in the order as the tamper flags, so a standard mission reviews exactly what it did before.
+  const infraChanged = INFRA_REVIEW_FLAGS.find((f) => flags.includes(f));
+  if (infraChanged) return out('review', infraChanged);
 
   const missingCheck = checkMatch.missing[0];
   if (missingCheck !== undefined) return out('review', `missing outcome ${missingCheck}`);

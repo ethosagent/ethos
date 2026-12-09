@@ -52,6 +52,7 @@ const PLAIN_PALETTE = { reset: '', dim: '', green: '', red: '', yellow: '' };
 export function makeTuiSlashCommands(
   initialLoader: PluginSlashSource | undefined,
   initialGoals?: LoopGoals,
+  initialMissions?: TuiSlashCommands,
 ): TuiSlashCommands & {
   /** Serve the commands of a new runtime's plugin loader — and, when passed,
    *  its goal store/executor pair — the chat `/model` switch calls it, since
@@ -62,13 +63,15 @@ export function makeTuiSlashCommands(
 } {
   let pluginLoader = initialLoader;
   let goals = initialGoals;
+  const missions = initialMissions;
   return {
     rebind: (loader, nextGoals) => {
       pluginLoader = loader;
       if (nextGoals) goals = nextGoals;
     },
-    list: () => pluginLoader?.getAllSlashCommands() ?? [],
+    list: () => [...(pluginLoader?.getAllSlashCommands() ?? []), ...(missions?.list() ?? [])],
     dispatch: async (name, args, ctx) => {
+      if (name === 'missions' && missions) return missions.dispatch(name, args, ctx);
       const activeGoals = goals;
       if (activeGoals && (name === 'goal' || name === 'goals')) {
         const chunks: string[] = [];

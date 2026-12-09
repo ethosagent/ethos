@@ -28,19 +28,30 @@ export interface UsageScopeLink {
   open: boolean;
   /** Charge a `turn_utility` call's cost to the opener (session budget + a `usage` event). */
   readonly charge?: (usd: number) => void;
+  /**
+   * Told the cost of EVERY metered call made inside the scope (any source class), while it is open.
+   * Unlike `charge` it never bills a session: the opener records the spend itself (the goal runner
+   * writes a judge call's cost onto the goal, `goal-cost.ts` `judgeScope`).
+   */
+  readonly onSpend?: (usd: number) => void;
 }
 
 const scope = new AsyncLocalStorage<UsageScopeLink>();
 
 /** Run `fn` with `attribution` (and `charge`, while open) as its usage scope. */
 export async function withUsageScope<T>(
-  opts: { attribution: UsageAttribution; charge?: (usd: number) => void },
+  opts: {
+    attribution: UsageAttribution;
+    charge?: (usd: number) => void;
+    onSpend?: (usd: number) => void;
+  },
   fn: () => Promise<T>,
 ): Promise<T> {
   const link: UsageScopeLink = {
     attribution: opts.attribution,
     open: true,
     ...(opts.charge ? { charge: opts.charge } : {}),
+    ...(opts.onSpend ? { onSpend: opts.onSpend } : {}),
   };
   try {
     return await scope.run(link, fn);

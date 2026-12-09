@@ -40,6 +40,16 @@ const JSON_EXEMPT: Record<string, string> = {
   serve: 'long-running HTTP server',
   setup: 'interactive wizard',
   zero: 'has its own `--format json`',
+  'missions-event':
+    'internal helper of `ethos missions` (event), split out of missions.ts; --json is handled in missions.ts',
+  'missions-preflight':
+    'internal helper of `ethos missions` (preflight), split out of missions.ts; --json is handled in missions.ts',
+  'missions-questions':
+    'internal helper of `ethos missions`, split out of missions.ts; --json is handled in missions.ts',
+  'missions-watch':
+    'internal helper of `ethos missions` (watch), split out of missions.ts; `watch --once --json` is handled in missions.ts',
+  'missions-undo':
+    'internal helper of `ethos missions` (undo, promote, demote), split out of missions.ts; --json is handled in missions.ts',
   'serve-a2a-options': 'internal types of serve, no CLI output',
   'serve-a2a-runner': 'internal helper of serve (long-running)',
   'serve-acp': 'internal helper of serve, no CLI output',
@@ -53,6 +63,7 @@ const JSON_EXEMPT: Record<string, string> = {
   _shared: 'constants shared by serve, gateway and boot, no CLI output',
   'cron-turn': 'internal cron turn runner, no CLI output',
   'cache-attribution': 'internal library, no CLI output',
+  'doctor-chain': DOCTOR_SPLIT,
   'doctor-decisions': DOCTOR_SPLIT,
   'doctor-reports': DOCTOR_SPLIT,
   'doctor-sandbox': DOCTOR_SPLIT,

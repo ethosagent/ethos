@@ -97,6 +97,7 @@ import {
   readVoiceTuning,
   VOICE_TUNING,
 } from './config/voice-tuning';
+import { setWebhookTurnKeys } from './config/webhook-turn-keys';
 
 export type { ConfigGetResult } from './config/get-result';
 export type {
@@ -1156,12 +1157,7 @@ export class ConfigService {
           currentPassthrough[`webhooks.${hookId}.secret`] ??
           randomBytes(24).toString('base64url');
         passthroughPatch[`webhooks.${hookId}.secret`] = secret;
-        if (hook.sessionKey) set(`webhooks.${hookId}.sessionKey`, hook.sessionKey);
-        if (hook.prefilter) set(`webhooks.${hookId}.prefilter`, hook.prefilter);
-        if (hook.prefilterTimeoutSeconds !== undefined) {
-          set(`webhooks.${hookId}.prefilterTimeoutSeconds`, hook.prefilterTimeoutSeconds);
-        }
-        if (hook.mode) set(`webhooks.${hookId}.mode`, hook.mode);
+        setWebhookTurnKeys(hookId, hook, currentPassthrough, set);
       }
     }
     // Required-together checks, run against the block as it will be ON DISK

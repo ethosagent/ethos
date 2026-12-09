@@ -32,15 +32,24 @@
 //   - an image without a digest is a config error .................................. parse time (packages/config
 //       `buildGoalVerifierConfig`); a MISSING image is the degrade above, not an error.
 //   - no check ever runs on a worker's own posture claim ........................... `workerSandboxed` is
-//       `posture.backend` docker or ssh; local, sandbox and none are unsandboxed.
+//       `posture.backend` docker or ssh; local, sandbox and none are unsandboxed. The ONE addition is a
+//       mission goal (G-MSN-VERIFY): `missionSandboxed` is true only when the goal's exec is contained in
+//       the mission box AND this verify call materialized its committed HEAD (`createMissionWorkspaces`,
+//       mission-verified-sha.ts); the `sandbox` posture is never sandboxed by itself. Pinned by
+//       "a mission goal adds sandboxed only through missionSandboxed" and mission-verify-merge-e2e.test.ts.
+//   - a mission goal's checks run on the commit they stamp ........................ `workdirFor` is the goal's
+//       verify dir (`materializeGoalCommit`), `buildLock` prepares it first (`prepareWorkspace`) and
+//       `withMissionWorkspace` stamps the materialized sha only; a dirty tree is a retry. Pinned by
+//       mission-verify-workspace.test.ts, mission-git-merge-loop.test.ts and mission-verify-merge-e2e.test.ts.
 //
 // Limitations (no enforcer):
 //   - A goal parked in `needs_review` (or `awaiting_approval`) does not park its cloud workspace: `workspaceEventFor`
 //     (extensions/goal-runner/src/workspace-port.ts) maps neither status to a `GoalWorkspacePort` call, so the
 //     workspace keeps whatever lifecycle it had until the goal ends. The fix is in goal-runner, not in this
 //     composition (a new `GoalParkReason` and a `createSandboxGoalPort` branch); left for a follow-up.
-//   - `alreadyPassing` (the baseline run of the checks) is not produced: nothing in the verifier runs checks
-//     before attempt 1, so the approval card never warns "already passing". Left undefined on purpose.
+//   - `alreadyPassing` is not produced: the verifier runs a check before attempt 1 only AFTER the lock, and only
+//     a check strong only through fail_to_pass (`runBaselineChecks`, goal-verifier verifier.ts; one that already
+//     passes is weak at verify), so the approval card never warns "already passing". Left undefined on purpose.
 //   - The panel is built once, from the worker families of the default personality plus the personalities
 //     `goals.verifier.personalities` lists (a union: it can only exclude MORE judge candidates).
 //   - Config is read once at compose: flipping `goals.verifier.mode` needs a restart.
@@ -105,7 +114,12 @@ export interface ReviewRunner {
   /** `GoalRunner.finishReview`: the new status; null when the goal was not in review; 'unsupported' when the store cannot decide a review. */
   finishReview(
     id: string,
-    d: { kind: 'accept' | 'reject' | 'exhaust'; note: string },
+    d: {
+      kind: 'accept' | 'reject' | 'exhaust';
+      note: string;
+      actor?: string;
+      via?: 'web' | 'cli' | 'mission_yolo';
+    },
   ): GoalStatus | null | 'unsupported';
 }
 
@@ -127,7 +141,15 @@ export interface GoalVerificationInput {
   /** What the "same family" judge slot is labelled. */
   primaryWorkerFamily?(personalityId: string): ModelFamily;
   executionPostureFor(personalityId: string): ExecutionPosture | undefined;
-  workdirFor(personalityId: string): string;
+  /** The workdir the checks of `goal` run in: the personality's, or a mission goal's verify dir while materialized. */
+  workdirFor(goal: Pick<Goal, 'id' | 'personalityId'>): string;
+  /** A mission goal whose exec is contained and whose commit this call materialized (`workerSandboxed`). */
+  missionSandboxed?(goal: Pick<Goal, 'id' | 'personalityId'>): boolean;
+  /**
+   * Called first by `buildLock` (the human-approval path), so the lock reads the same workdir the baseline will.
+   * It may answer a release that `buildLock` runs in a `finally`, so the preparation does not outlive the build.
+   */
+  prepareWorkspace?(goal: Goal): Promise<(() => void) | undefined>;
   secrets: SecretsResolver;
   logger: Logger;
   /** The goal runner, late-bound. */
@@ -137,6 +159,8 @@ export interface GoalVerificationInput {
   /** Test seams. */
   sandbox?: CheckSandbox;
   fetch?: typeof safeFetch;
+  /** `GoalVerifierDeps.fetchFor`: a mission goal's `http` checks run through its `missionFetch`. */
+  fetchFor?: (goal: Goal) => typeof safeFetch | null;
   evidenceLockWaitMs?: number;
 }
 
@@ -158,6 +182,8 @@ export interface GoalVerification {
   creatorSkipReason(g: CreatorGoalLimits): CreatorSkipReason | null;
   /** Docker reachable now. */
   dockerAvailable(): Promise<boolean>;
+  /** Which of `paths` exist in the goal's workspace now; null when it cannot be read (`goal_propose_checks`' `existingFiles`). */
+  existingFiles(goal: Goal, paths: readonly string[]): Promise<ReadonlySet<string> | null>;
   /** Set when the daemon cannot enforce a disk cap; surfaces show it beside the checks. */
   diskCapNote(): Promise<string | null>;
   /** SQL drivers the deployment has an image for (`validateCheckSpec`). */
@@ -165,6 +191,11 @@ export interface GoalVerification {
   channelApprovers(platform: string): ReadonlySet<string>;
   /** The judge slots the panel was built with; `[]` when no judge is configured. */
   judgeSlots: readonly JudgeSlot[];
+  /**
+   * True when at least one judge can vote: a cross slot exists, or `sameFamily` is `allow`. The same-family slot is
+   * always in `judgeSlots` yet under `review` it never decides alone (extensions/goal-verifier `createJudgePanel`).
+   */
+  judgeCanVote: boolean;
   /** Every panel warning raised at compose time, the same ones logged; `goals.verifierStatus` shows these as is. */
   panelWarnings: readonly PanelWarning[];
 }
@@ -223,8 +254,10 @@ function unavailableSandbox(why: string): CheckSandbox {
   };
 }
 
-export const workerSandboxed = (p: ExecutionPosture | undefined): boolean =>
-  p?.backend === 'docker' || p?.backend === 'ssh';
+export const workerSandboxed = (
+  p: ExecutionPosture | undefined,
+  missionSandboxed = false,
+): boolean => p?.backend === 'docker' || p?.backend === 'ssh' || missionSandboxed;
 
 /** Wraps `DockerCheckSandbox`, built on first use so compose stays cheap and the quota probe waits for a reachable daemon. */
 class LazyDockerSandbox implements CheckSandbox {
@@ -440,8 +473,16 @@ export async function createGoalVerification(
     new Set(settings.channelApprovers[platform] ?? []);
 
   const buildLock = async (goal: Goal, draft: GoalCheckDraft): Promise<BuiltLock> => {
+    const release = await i.prepareWorkspace?.(goal);
+    try {
+      return await buildLockIn(goal, draft);
+    } finally {
+      release?.();
+    }
+  };
+  const buildLockIn = async (goal: Goal, draft: GoalCheckDraft): Promise<BuiltLock> => {
     const signal = AbortSignal.timeout(LOCK_BUILD_MS);
-    const ws = i.workdirFor(goal.personalityId);
+    const ws = i.workdirFor(goal);
     const paths = [
       ...new Set(
         draft.spec.checks.flatMap((c) =>
@@ -455,6 +496,12 @@ export async function createGoalVerification(
       const read = await sandbox.readFiles(ws, chunk, signal);
       for (const p of chunk) {
         const f = read.find((r) => r.path === p);
+        if (f && 'error' in f && f.error === 'missing') {
+          throw new ReviewServiceError(
+            'lock_mismatch',
+            `locked file ${p} does not exist in the workspace, so these checks cannot be locked; reject the checks so the goal drafts them again without it`,
+          );
+        }
         if (!f || 'error' in f) {
           throw new ReviewServiceError(
             'lock_mismatch',
@@ -481,6 +528,34 @@ export async function createGoalVerification(
     return { ...built, files };
   };
 
+  // The draft-time twin of `buildLockIn`'s read (goal_propose_checks drops what does not exist yet). Only a path the
+  // sandbox reports `missing` is absent; any other failure keeps the path, and an unusable sandbox answers null.
+  const existingFiles = async (
+    goal: Goal,
+    paths: readonly string[],
+  ): Promise<ReadonlySet<string> | null> => {
+    let release: (() => void) | undefined;
+    try {
+      release = await i.prepareWorkspace?.(goal);
+      const signal = AbortSignal.timeout(LOCK_BUILD_MS);
+      const ws = i.workdirFor(goal);
+      const present = new Set<string>();
+      for (let at = 0; at < paths.length; at += 100) {
+        const chunk = paths.slice(at, at + 100);
+        const read = await sandbox.readFiles(ws, chunk, signal);
+        for (const p of chunk) {
+          const f = read.find((r) => r.path === p);
+          if (!(f && 'error' in f && f.error === 'missing')) present.add(p);
+        }
+      }
+      return present;
+    } catch {
+      return null;
+    } finally {
+      release?.();
+    }
+  };
+
   const review = new GoalReviewService({
     store: i.goalStore,
     runner: {
@@ -500,10 +575,15 @@ export async function createGoalVerification(
     panel,
     secrets: i.secrets,
     fetch: i.fetch ?? safeFetch,
+    ...(i.fetchFor ? { fetchFor: i.fetchFor } : {}),
     review: { autoLock: (goalId) => review.autoLock(goalId) },
     autoApprove: settings.autoApprove,
     workspaceFor: i.workdirFor,
-    workerSandboxed: (personalityId) => workerSandboxed(i.executionPostureFor(personalityId)),
+    workerSandboxed: (goal) =>
+      workerSandboxed(
+        i.executionPostureFor(goal.personalityId),
+        i.missionSandboxed?.(goal) === true,
+      ),
     mode: settings.mode,
     smallGoalUsd: settings.smallGoalUsd,
     skipOrigins: settings.skipOrigins,
@@ -522,10 +602,12 @@ export async function createGoalVerification(
     settings,
     ...creatorFace(settings),
     dockerAvailable: () => sandbox.isAvailable(),
+    existingFiles,
     diskCapNote: async () => (lazy ? lazy.diskCapNote() : null),
     configuredDrivers: () => new Set(Object.keys(settings.images.byDriver)),
     channelApprovers,
     judgeSlots: panel.slots,
+    judgeCanVote: cross !== null || settings.judge.sameFamily === 'allow',
     panelWarnings,
   };
 }

@@ -21,7 +21,7 @@ import type {
   PersonalityConfig,
   PersonalityRegistry,
 } from '@ethosagent/types';
-import { createDangerPredicate, type DangerPredicate } from './danger-predicate';
+import { createDangerPredicate, type DangerPredicate, type MissionAsk } from './danger-predicate';
 import { createSmartApprover, type SmartApproverDecisionSite } from './smart-approver';
 import { type SpokenConfirmationRecord, withSpokenConfirmation } from './spoken-confirmation';
 import type { UsageMeter } from './usage-meter';
@@ -110,6 +110,16 @@ export interface CreateApprovalDangerPredicateOptions {
    */
   allowAutoApproveDangerousTools?: boolean;
   /**
+   * Forwarded to `createDangerPredicate` (see `CreateDangerPredicateOptions.missionAsk`): answers a
+   * call that would be asked, on a mission turn. Set only by `wireUnattendedApprovalGate` (trusted
+   * turns); never by a surface a remote sender reaches. Pinned by
+   * `__tests__/danger-predicate-mission-ask.test.ts` and
+   * `apps/ethos/src/__tests__/unattended-approval-gate-mission-ask.test.ts`.
+   */
+  missionAsk?: MissionAsk;
+  /** Forwarded to `createDangerPredicate` — see `CreateDangerPredicateOptions.onSmartDeny`. */
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
+  /**
    * The smart reviewer's decision site (plan decision-provider-jev §8.2) —
    * `CreateAgentLoopResult.approverDecision` of the build whose loops these
    * are, so the approver shares that build's one provider handle. Absent → the
@@ -189,6 +199,8 @@ export function createApprovalDangerPredicate(
       ...(opts.allowAutoApproveDangerousTools === true
         ? { allowAutoApproveDangerousTools: true }
         : {}),
+      ...(opts.missionAsk ? { missionAsk: opts.missionAsk } : {}),
+      ...(opts.onSmartDeny ? { onSmartDeny: opts.onSmartDeny } : {}),
       getPersonality: (payload): PersonalityConfig | undefined => {
         const id = activeBySession.get(payload.sessionId);
         // Unknown session (no `session_start` seen) → no personality, which is

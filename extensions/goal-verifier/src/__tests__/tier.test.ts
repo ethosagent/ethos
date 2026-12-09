@@ -1,6 +1,6 @@
 import type { ExecutableCheck, SecretRefString, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { classifyTier, T2_TRIGGERS } from '../tier';
+import { classifyTier, missionPrivateNetworkRefusal, T2_TRIGGERS } from '../tier';
 
 const ref = (name: string): SecretRefString => `\${secrets:${name}}`;
 const spec = (...checks: ExecutableCheck[]): VerifierSpec => ({
@@ -88,6 +88,16 @@ describe('classifyTier', () => {
   it('tier is the max over checks', () => {
     expect(classifyTier(spec(file, cmd({ network: 'egress' }), file))).toBe('T1');
     expect(classifyTier(spec(http(), file, { ...file, id: 'g', timeoutSec: 600 }))).toBe('T2');
+  });
+});
+
+describe('missionPrivateNetworkRefusal', () => {
+  it('names mission_private_network_use_grant for a spec with an allowPrivateNetwork check, else null', () => {
+    expect(missionPrivateNetworkRefusal(spec(http({ allowPrivateNetwork: true })))).toMatch(
+      /^mission_private_network_use_grant: .*grant\.network\.allow/,
+    );
+    expect(missionPrivateNetworkRefusal(spec(http({ allowPrivateNetwork: false })))).toBeNull();
+    expect(missionPrivateNetworkRefusal(spec(http(), file))).toBeNull();
   });
 });
 

@@ -53,7 +53,12 @@ const STATUS_TONE: Record<string, string> = {
 
 const BANNERS: Record<string, string> = {
   test_infra_changed:
-    'Test infrastructure changed during the work (test runner, config or scripts). Read the checks with care.',
+    'A locked file changed, or a changed path could not be read. The result was not trusted.',
+  deps_changed: 'Dependencies or a lockfile changed during the work. Check what was added.',
+  runner_config_changed:
+    'Test runner, config or scripts changed during the work. Read the checks with care.',
+  locked_tests_unseen: 'A locked test file ran no test case in the report.',
+  infra_changed: 'Build or test tooling changed; no locked file depends on it.',
   lock_violation:
     'A locked file or the baseline no longer matches the lock. The result was not trusted.',
 };

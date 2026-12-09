@@ -214,6 +214,30 @@ export function egressPlan(
   return allowPlan(narrowed, flag, deny, dFlag);
 }
 
+/** The `reason` that marks an owner opt-in open plan (`ownerOpenEgress`); `isOwnerOpenEgress` compares it. */
+const OWNER_OPEN_REASON =
+  'owner opt-in (workspace.network: open): the box has the default network, the cloud metadata floor is NOT enforced';
+
+/**
+ * G-MSN-WSNET (ADR 0017): the ONE named way to an open network on a provider that cannot deny the
+ * metadata floor. `egressPlan` never returns it (`egress-owner-open.test.ts`), so no personality policy
+ * or ceiling reaches it; only wiring's `workspace.network` decision for one mission's docker box does.
+ * `honoured: false` because the floor is not enforced.
+ */
+export function ownerOpenEgress(): EgressPlan {
+  return { mode: 'open', deny: [], honoured: false, reason: OWNER_OPEN_REASON };
+}
+
+/** True only for a plan `ownerOpenEgress` made: the docker provider maps this marker, and no other open plan, to the bridge. */
+export function isOwnerOpenEgress(plan: EgressPlan): boolean {
+  return (
+    plan.mode === 'open' &&
+    !plan.honoured &&
+    (plan.deny ?? []).length === 0 &&
+    plan.reason === OWNER_OPEN_REASON
+  );
+}
+
 /**
  * Whether the operator opted a provider whose egress cannot be enforced into running anyway
  * (`execution.sandbox.providers.<name>.acceptUnfilteredEgress: true`; agentcore on a PUBLIC or VPC

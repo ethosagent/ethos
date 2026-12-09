@@ -17,6 +17,7 @@ import {
   InitiativeSettingsSchema,
   initiativesDbPath,
   SQLiteInitiativeStore,
+  writeConstitutionBlockLocked,
 } from '@ethosagent/wiring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -59,6 +60,12 @@ initiatives:
   enabled: true
   maxUsdPerDayPerPersonality: 4
 `;
+
+// Pass-through spy: lets one test make the constitution writer answer a held lock.
+vi.mock('@ethosagent/wiring', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ethosagent/wiring')>();
+  return { ...actual, writeConstitutionBlockLocked: vi.fn(actual.writeConstitutionBlockLocked) };
+});
 
 describe('initiatives RPC', () => {
   let dataDir: string;
@@ -279,6 +286,20 @@ describe('initiatives RPC', () => {
       as(),
     );
     expect(res.status).toBe(400);
+    expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
+  });
+
+  it('constitution save while another process holds constitution.yaml.lock is a retryable 503 DB_BUSY', async () => {
+    vi.mocked(writeConstitutionBlockLocked).mockResolvedValueOnce({
+      ok: false,
+      busy: true,
+      error: 'Another Ethos process is saving constitution.yaml (pid 1).',
+    });
+    const res = await call('constitution/initiativesSave', { initiatives: FULL_BLOCK }, as());
+    expect(res.status).toBe(503);
+    expect(await bodyAs(res, z.object({ code: z.string() }))).toEqual(
+      expect.objectContaining({ code: 'DB_BUSY' }),
+    );
     expect(existsSync(join(dataDir, 'constitution.yaml'))).toBe(false);
   });
 

@@ -3,6 +3,7 @@
 
 import { privateChatSetFrom } from '@ethosagent/core';
 import { describe, expect, it } from 'vitest';
+import { createGoalAttempt } from '../goal-attempt';
 import { goalRoomAudience, goalToolsetExclude } from '../goal-audience';
 
 describe('goalRoomAudience', () => {
@@ -38,6 +39,81 @@ describe('goalRoomAudience', () => {
   it('anything unrecognised is shared', () => {
     expect(goalRoomAudience('')).toBe('shared');
     expect(goalRoomAudience('mystery')).toBe('shared');
+  });
+});
+
+// MSN-002: a mission goal attempt (origin `mission:<id>`) reads no personality memory, whatever
+// its audience derives to. Enforcer: `createGoalAttempt` (../goal-attempt.ts) sets skipMemoryPrefetch.
+describe('createGoalAttempt skipMemoryPrefetch', () => {
+  const run = (origin: string): Record<string, unknown> => {
+    let seen: Record<string, unknown> = {};
+    const attempt = createGoalAttempt({
+      loop: {
+        run: (_t, opts) => {
+          seen = { ...opts };
+          return (async function* () {})();
+        },
+      },
+      personalities: { get: () => undefined },
+      privateChats: privateChatSetFrom({}),
+      toolset: (_o, base) => base,
+    });
+    attempt('goal:g1', 'go', { origin, abortSignal: new AbortController().signal });
+    return seen;
+  };
+
+  it('is set for a mission origin', () => {
+    expect(run('mission:m1').skipMemoryPrefetch).toBe(true);
+  });
+
+  it('is not set for a web origin', () => {
+    expect(run('web').skipMemoryPrefetch).toBeUndefined();
+  });
+
+  // A mission's repo is the box, not the host cwd: no host AGENTS.md / CLAUDE.md in the prompt.
+  // Enforcer: `createGoalAttempt` sets skipProjectContext; core skips the file-context injector.
+  it('skips the host project context for a mission origin only', () => {
+    expect(run('mission:m1').skipProjectContext).toBe(true);
+    expect(run('web').skipProjectContext).toBeUndefined();
+  });
+});
+
+// Security review L3: "a mission goal's toolset never lists the host file tools" must hold for a
+// personality that declares no toolset too. Enforcer: `createGoalAttempt` passes them as `toolsetExclude`.
+describe('createGoalAttempt host file tools for a mission goal', () => {
+  const HOST_FS = ['read_file', 'write_file', 'patch_file', 'search_files', 'world_export'];
+  const run = (origin: string, toolset: string[] | undefined): Record<string, unknown> => {
+    let seen: Record<string, unknown> = {};
+    const attempt = createGoalAttempt({
+      loop: {
+        run: (_t, opts) => {
+          seen = { ...opts };
+          return (async function* () {})();
+        },
+      },
+      personalities: { get: () => ({ id: 'p1', toolset }) as never },
+      privateChats: privateChatSetFrom({}),
+      toolset: (o, base) => (o?.startsWith('mission:') ? [...(base ?? []), 'git_push'] : base),
+    });
+    attempt('goal:g1', 'go', {
+      origin,
+      personalityId: 'p1',
+      abortSignal: new AbortController().signal,
+    });
+    return seen;
+  };
+
+  it('excludes them when the personality declares no toolset', () => {
+    expect(run('mission:m1', undefined).toolsetExclude).toEqual(expect.arrayContaining(HOST_FS));
+  });
+
+  it('excludes them when it declares one, and keeps the channel exclusions', () => {
+    const seen = run('mission:m1', ['read_file', 'terminal']);
+    expect(seen.toolsetExclude).toEqual(expect.arrayContaining([...HOST_FS, 'emit_card']));
+  });
+
+  it('leaves a non-mission goal alone', () => {
+    expect(run('web', undefined).toolsetExclude).toBeUndefined();
   });
 });
 

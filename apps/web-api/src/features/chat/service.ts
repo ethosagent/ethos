@@ -14,22 +14,21 @@ import { familyRootKey, incognitoSessionMetadata, isIncognitoSession } from '@et
 import type { SystemEventBus } from '../../services/system-event-bus';
 import { gateStructuredCard } from './card-gate';
 import type { ChatRepository } from './repository';
+import { assertConversationSession } from './runner-session-guard';
 import type { TeamLoopRegistry } from './team-loops';
 
 // Chat orchestrator. The one place that touches `AgentBridge` per the spec
 // (architecture rule #6). Three jobs:
 //
-//   1. Resolve / pre-create a session row before kicking off the bridge —
-//      so `chat.send` returns the `sessionId` the SSE consumer subscribes to.
-//   2. Maintain ONE bridge per session (re-used across multiple `send`s on
-//      the same session — the bridge has its own FIFO queue for concurrent
-//      sends per finding 1.3).
-//   3. Translate bridge events into wire-format `SseEvent`s, append to the
-//      `SessionStreamBuffer` (for replay), and emit live to the SSE
-//      handler via an internal event emitter.
+//   1. Resolve / pre-create a session row before kicking off the bridge — so `chat.send` returns
+//      the `sessionId` the SSE consumer subscribes to.
+//   2. Maintain ONE bridge per session (re-used across multiple `send`s on the same session — the
+//      bridge has its own FIFO queue for concurrent sends per finding 1.3).
+//   3. Translate bridge events into wire-format `SseEvent`s, append to the `SessionStreamBuffer`
+//      (for replay), and emit live to the SSE handler via an internal event emitter.
 //
-// Bridges are reaped automatically once `SessionStreamBuffer.disconnect`
-// fires its 5-minute timer — see TODO below.
+// Bridges are reaped automatically once `SessionStreamBuffer.disconnect` fires its 5-minute timer
+// — see TODO below.
 
 export interface ChatDefaults {
   /** Used when creating a new session row for an unkeyed `chat.send`. */
@@ -225,6 +224,7 @@ export class ChatService {
           ...(input.incognito ? { metadata: incognitoSessionMetadata() } : {}),
         });
 
+    assertConversationSession(session.key);
     this.sessionPersonalityIds.set(session.id, session.personalityId ?? null);
 
     if (!this.firstUserMessages.has(session.id)) {

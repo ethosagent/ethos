@@ -94,6 +94,21 @@ describe('usage scope', () => {
     expect(charges).toEqual([0.5]);
   });
 
+  it('onSpend hears a metered call made while the scope is open, and not after it closed', async () => {
+    const { provider } = setup();
+    const heard: number[] = [];
+    let escaped: Promise<void> = Promise.resolve();
+    await withUsageScope(
+      { attribution: { sessionId: 's1' }, onSpend: (usd) => heard.push(usd) },
+      async () => {
+        await drain(provider);
+        escaped = new Promise((r) => setTimeout(r, 5)).then(() => drain(provider));
+      },
+    );
+    await escaped;
+    expect(heard).toEqual([0.5]);
+  });
+
   it('work that outlives the scope keeps the attribution but is not charged', async () => {
     const { rows, provider } = setup();
     const charges: number[] = [];

@@ -390,6 +390,8 @@ const STATE_DIR_DENY_ENTRIES: ReadonlyArray<string> = [
   ...sqliteFiles('initiatives.db'),
   ...sqliteFiles('goals.db'),
   'goals',
+  ...sqliteFiles('missions.db'),
+  'missions',
   'learning',
   'channels',
   'worlds',

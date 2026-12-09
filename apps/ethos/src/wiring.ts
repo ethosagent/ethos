@@ -21,7 +21,13 @@ import {
   MergedSecretsResolver,
 } from '@ethosagent/storage-fs';
 import { hasLiveTeamProcesses, parseTeamManifest, teamsDir } from '@ethosagent/team-supervisor';
-import type { LLMProvider, SecretsResolver, Storage, TeamManifest } from '@ethosagent/types';
+import type {
+  LLMProvider,
+  PersonalityRegistry,
+  SecretsResolver,
+  Storage,
+  TeamManifest,
+} from '@ethosagent/types';
 import { RETENTION_DEFAULTS } from '@ethosagent/types';
 import {
   type CreateAgentLoopResult,
@@ -248,6 +254,11 @@ export function buildSystemTaskHandlers(config: EthosConfig): Record<string, Sys
     'initiative-tick': async () => {
       const { runInitiativeTickOnce } = await import('./lib/initiative-tick');
       return { output: await runInitiativeTickOnce(config) };
+    },
+    // Cron grants nothing here either: no prompt, no toolset (packages/wiring/src/compose-missions.ts).
+    'mission-tick': async () => {
+      const { runMissionTickOnce } = await import('./lib/mission-tick');
+      return { output: await runMissionTickOnce(config) };
     },
     'weekly-digest': async () => {
       const { runDigestOnce } = await import('./commands/digest');
@@ -622,6 +633,17 @@ export async function createLearningReplayer(
       ? { autoApproveOverride: opts.autoApproveOverride }
       : {}),
   });
+}
+
+/** The built-in and user personalities, loaded for a command that does not build a loop (`ethos missions`). */
+export async function loadPersonalityRegistry(): Promise<PersonalityRegistry> {
+  const { createPersonalityRegistry } = await import('@ethosagent/personalities');
+  const registry = await createPersonalityRegistry({
+    storage: getStorage(),
+    userPersonalitiesDir: ethosDir(),
+  });
+  await registry.loadFromDirectory(join(ethosDir(), 'personalities'));
+  return registry;
 }
 
 /**

@@ -1,6 +1,13 @@
 import type { EvidenceRow, ExecutableCheck, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { buildVerdict, type CheckOutcome, levelFor, type RubricOutcome } from '../verdict';
+import {
+  buildVerdict,
+  type CheckOutcome,
+  INFRA_REVIEW_FLAGS,
+  levelFor,
+  type RubricOutcome,
+  TAMPER_FLAGS,
+} from '../verdict';
 
 const strongCmd: ExecutableCheck = {
   id: 'c1',
@@ -144,6 +151,18 @@ describe('decision rules', () => {
     const v = build({ checks: [check({ status: 'fail' })], flags: ['test_infra_changed'] });
     expect(v.decision).toBe('review');
     expect(v.reviewReason).toBe('test_infra_changed');
+  });
+  it('INFRA_REVIEW_FLAGS: rule 1b still reviews in standard mode, after tamper', () => {
+    for (const f of INFRA_REVIEW_FLAGS) {
+      const v = build({ checks: [check({ status: 'fail' })], flags: [f] });
+      expect(v.decision).toBe('review');
+      expect(v.reviewReason).toBe(f);
+    }
+    const both = build({ flags: ['runner_config_changed', 'test_infra_changed'] });
+    expect(both.reviewReason).toBe('test_infra_changed');
+    expect(TAMPER_FLAGS as readonly string[]).not.toContain('deps_changed');
+    // Informational: locked_tests_unseen alone decides nothing.
+    expect(build({ flags: ['locked_tests_unseen'] }).decision).toBe('converged');
   });
   it('rule 1 outranks rule 2', () => {
     const v = build({

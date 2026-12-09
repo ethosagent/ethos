@@ -4,6 +4,7 @@ import { ReviewGoalStore } from '@ethosagent/goal-store/review';
 import type { AgentEvent, Goal, GoalAwaitingHumanPayload } from '@ethosagent/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GoalRunner, type GoalRunnerConfig } from '../index';
+import { GOAL_DRAFTING_PARAGRAPH } from '../prompts';
 import type { GoalApprovalDecision, GoalVerifierPort } from '../verifier-port';
 import { passJudge } from './helpers/judges';
 
@@ -184,7 +185,7 @@ describe('GoalRunner approval park', () => {
     await r.startGoal(goal.id);
     await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
     await r.resumeAfterApproval(goal.id);
-    await waitFor(() => attempts.length === 1, 'attempt 1');
+    await waitFor(() => attempts.length >= 1, 'attempt 1');
 
     const msg = attempts[0]?.firstMessage ?? '';
     expect(msg).toContain('- unit tests pass');
@@ -195,6 +196,83 @@ describe('GoalRunner approval park', () => {
     // Appended after the existing prefix (goal text, then plan), never before it.
     expect(msg.startsWith('Goal: Do the thing')).toBe(true);
     expect(msg.indexOf('## Plan')).toBeLessThan(msg.indexOf('- unit tests pass'));
+  });
+
+  // Owner decision 2026-12-09: fail_to_pass plus a locked test file is strong (checkStrength, goal-verifier spec.ts).
+  it('tells the drafter every way a check is strong', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('At least one check must be STRONG');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'a test or command check with `baseline: fail_to_pass` that locks at least one existing test file in lockFiles',
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('strong only if it fails there');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('a test check with a JUnit report');
+    // Live g_a93bc9c5e07e406e: no agent knew the report must be written to /out/junit.xml.
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'run command must itself write the report to /out/junit.xml',
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('JEST_JUNIT_OUTPUT_FILE=/out/junit.xml');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('--outputFile.junit=/out/junit.xml');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('a command check with a stdout matcher');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('an http check with expectStatus');
+    expect(GOAL_DRAFTING_PARAGRAPH).not.toContain('prefer a JUnit report over bare exit codes');
+  });
+
+  it('tells the planner the plan describes the work after approval, never a wait step', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('the plan describes the work AFTER approval');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('never a step that waits for approval');
+  });
+
+  // Live: a planner whose commands were refused ended without proposing checks; the goal had nothing to lock.
+  it('tells the planner it MUST propose checks before it ends', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'You MUST call `goal_propose_checks` before you end this turn',
+    );
+  });
+
+  // Live: a drafted `stdout contains "# fail 0"` rejected correct code that node 24 reported as
+  // `ℹ fail 0`; checks that ran `npm install` passed a lock file CI's `npm ci` rejected. The
+  // deterministic lints are goal-verifier drafted-check-lint.ts; this pins the drafter's rules.
+  it('tells the drafter to judge a test run by exit code, not reporter text, and to install from the lockfile', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      "Judge a test run by its exit code or its JUnit report, never by the test reporter's summary text",
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`# fail 0`');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('Match output only for what the goal itself says');
+    expect(GOAL_DRAFTING_PARAGRAPH).not.toContain('prefer checks that match output');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`npm ci` (package-lock.json)');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`pnpm install --frozen-lockfile` (pnpm-lock.yaml)');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('`yarn install --frozen-lockfile` (yarn.lock)');
+  });
+
+  // Live g_5fc84b9377b24b38: `playwright install --with-deps` asked for root in the non-root box and the tests
+  // never ran. The deterministic lint is goal-verifier `dropRootOnlySetup`; this pins the drafter's rule.
+  it('tells the drafter the sandbox has no root and never to use --with-deps, apt-get or sudo', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('The check sandbox runs without root');
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      "the Playwright image already has the browsers' system dependencies",
+    );
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain('never use `--with-deps`, `apt-get` or `sudo`');
+  });
+
+  it('tells the attempt the checks are approved and to start now, with one Plan heading', async () => {
+    const p = port({ outcome: 'park' }, { approvedCheckDescriptions: () => ['unit tests pass'] });
+    const goal = make();
+    const r = runner(p, {
+      runPlan: async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: 'done', text: '## Plan\n1. Wait for approval.\n2. Fix it.', turnCount: 1 };
+      },
+    });
+    await r.startGoal(goal.id);
+    await waitFor(() => store.get(goal.id)?.status === 'awaiting_approval', 'awaiting_approval');
+    await r.resumeAfterApproval(goal.id);
+    await waitFor(() => attempts.length >= 1, 'attempt 1');
+
+    const msg = attempts[0]?.firstMessage ?? '';
+    expect(msg).toContain(
+      'These checks are approved and locked. Approval is done: start the work now, skip any plan step that waits for approval, and call goal_complete when finished.',
+    );
+    expect(msg.match(/## Plan/g)).toHaveLength(1);
+    expect(msg.indexOf('Approval is done')).toBeGreaterThan(msg.indexOf('- unit tests pass'));
   });
 
   it('auto_approve locks and runs attempt 1 without ever parking or raising a human card', async () => {

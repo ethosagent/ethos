@@ -2,6 +2,7 @@ import type { SQLiteGoalStore } from '@ethosagent/goal-store';
 import type { ExecutableCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../canonical';
+import { JUNIT_REPORT_PATH } from '../docker-sandbox-scripts';
 import { parseListing } from '../manifest-listing';
 import {
   baselined,
@@ -72,7 +73,7 @@ describe('createGoalVerifier', () => {
       const cr = r.perCriterion.find((c) => c.id === 'c1');
       expect(cr?.status).toBe('fail');
       expect(cr?.gap).toContain('build prints ok');
-      expect(cr?.gap).toContain('exit code 1, expected 0');
+      expect(cr?.gap).toContain('exit code must be 0 but was 1');
       expect(cr?.gap).not.toContain('AKIAIOSFODNN7EXAMPLE');
       expect(cr?.gap?.length).toBeLessThan(1000);
       expect(cr?.evidenceIds?.length).toBeGreaterThan(0);
@@ -285,6 +286,13 @@ describe('createGoalVerifier', () => {
         expect(r.decision).toBe('retry');
         expect(r.perCriterion[0]?.status).toBe('fail');
         expect(r.perCriterion[0]?.evidence).toContain('junit report is missing');
+        // The reason says where the report had to be, and how for jest and vitest (live g_a93bc9c5e07e406e).
+        expect(r.perCriterion[0]?.evidence).toContain(`must write it to ${JUNIT_REPORT_PATH}`);
+        expect(r.perCriterion[0]?.evidence).toContain(
+          `JEST_JUNIT_OUTPUT_FILE=${JUNIT_REPORT_PATH}`,
+        );
+        expect(r.perCriterion[0]?.evidence).toContain(`--outputFile.junit=${JUNIT_REPORT_PATH}`);
+        expect(r.perCriterion[0]?.gap).toContain(JUNIT_REPORT_PATH);
       });
 
       it('P25 an unparseable junit report is a FAIL that names why', async () => {

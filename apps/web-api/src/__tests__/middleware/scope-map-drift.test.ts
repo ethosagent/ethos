@@ -52,6 +52,37 @@ describe('SCOPE_MAP drift — router methods ⊆ SCOPE_MAP per mapped namespace'
   }
 });
 
+// plan missions Task 5.5: the exact split. A key may read and make the four narrow taps; every
+// method that creates, starts, widens or reconfigures stays cookie-only.
+describe('SCOPE_MAP.missions — read, four taps, rest cookie-only', () => {
+  const pick = (scope: string) =>
+    Object.entries(SCOPE_MAP.missions ?? {})
+      .filter(([, s]) => s === scope)
+      .map(([m]) => m)
+      .sort();
+
+  it('missions:read covers the six reads', () => {
+    expect(pick('missions:read')).toEqual([
+      'get',
+      'list',
+      'live',
+      'questions',
+      'reports',
+      'timeline',
+    ]);
+  });
+
+  it('missions:write covers answer, pause, resume and undo only', () => {
+    expect(pick('missions:write')).toEqual(['answerQuestion', 'pause', 'resume', 'undo']);
+  });
+
+  it('charterSave (the widen path), activate, stop and the settings stay cookie-only', () => {
+    for (const m of ['charterSave', 'activate', 'stop', 'settingsSave', 'promote', 'resumeClass']) {
+      expect(SCOPE_MAP.missions?.[m]).toBe(COOKIE_ONLY);
+    }
+  });
+});
+
 // Mount-posture drift gate (S8, plan openclaw-2026.9.6-gaps). SCOPE_MAP only
 // governs `/rpc`; a route mounted anywhere else gets whatever middleware its
 // prefix happens to have, and `/auth/codex` was mounted with none. Every route

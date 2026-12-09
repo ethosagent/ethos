@@ -182,6 +182,8 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + ReviewGoalStore', ()
       },
       runAttempt: async function* (_key, first): AsyncGenerator<AgentEvent> {
         messages.push(first);
+        // A tool call: an attempt that runs none did no work and is not verified (goal-runner no-work.ts).
+        yield { type: 'tool_start', toolCallId: 't1', toolName: 'write_file', args: {} };
         yield { type: 'done', text: 'out', turnCount: 1 };
       },
     });
@@ -202,7 +204,7 @@ describe('GoalRunner + createGoalVerifier + EvidenceStore + ReviewGoalStore', ()
     expect(messages).toHaveLength(2);
     expect(messages[1]).toContain('## Failing checks');
     expect(messages[1]).toContain('Cannot find name x in build.ts');
-    expect(messages[1]).toContain('exit code 1, expected 0');
+    expect(messages[1]).toContain('exit code must be 0 but was 1');
     const types = store.getEvents(goal.id).map((e) => e.eventType);
     expect(types.filter((t) => t === 'verify_start')).toHaveLength(2);
     expect(types.filter((t) => t === 'verify_done')).toHaveLength(2);

@@ -572,6 +572,7 @@ export function serializeConfigLines(config: EthosConfig): string[] {
       // same thing, and the parser rejects any other spelling on the way back.
       if (hook.deliverOnly === true) lines.push(`webhooks.${hookId}.deliverOnly: true`);
       if (hook.private === true) lines.push(`webhooks.${hookId}.private: true`);
+      if (hook.mission) lines.push(`webhooks.${hookId}.mission: ${hook.mission}`);
       for (const [i, target] of (hook.deliver ?? []).entries()) {
         const key = `webhooks.${hookId}.deliver.${i}`;
         lines.push(`${key}.type: ${target.type}`);

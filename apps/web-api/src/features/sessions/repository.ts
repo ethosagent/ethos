@@ -13,6 +13,8 @@ import {
   forkSession,
   forkSessionKey,
   isIncognitoSession,
+  isMissionSessionKey,
+  MISSION_SESSION_KEY_PREFIX,
   type RewindPoint,
   type RewindTarget,
   rewindSession,
@@ -100,6 +102,10 @@ export class SessionsRepository {
       const sessions = (await Promise.all(matchedIds.map((id) => this.store.getSession(id))))
         .filter((s): s is Session => s !== null)
         .filter((s) => !s.key.startsWith('goal:'))
+        // Mission report turns are not conversations (isMissionSessionKey,
+        // packages/core/src/chat-audience.ts); pinned by
+        // apps/web-api/src/__tests__/sessions-hide-mission.test.ts.
+        .filter((s) => !isMissionSessionKey(s.key))
         // D11: incognito transcripts are not searchable (they stay in the plain list).
         .filter((s) => !isIncognitoSession(s))
         .filter((s) => opts.platform === undefined || s.platform === opts.platform)
@@ -113,7 +119,10 @@ export class SessionsRepository {
     const filter: SessionFilter & { excludeKeyPrefixes?: string[] } = {
       limit: opts.limit + 1,
       offset,
-      excludeKeyPrefixes: ['goal:'],
+      // Mission report turns are not conversations (isMissionSessionKey,
+      // packages/core/src/chat-audience.ts); pinned by
+      // apps/web-api/src/__tests__/sessions-hide-mission.test.ts.
+      excludeKeyPrefixes: ['goal:', MISSION_SESSION_KEY_PREFIX],
     };
     if (opts.personalityId) filter.personalityId = opts.personalityId;
     if (opts.platform) filter.platform = opts.platform;

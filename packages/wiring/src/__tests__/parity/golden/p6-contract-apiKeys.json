@@ -31,7 +31,9 @@
                   "events:subscribe",
                   "metrics:read",
                   "cron",
-                  "node:host"
+                  "node:host",
+                  "missions:read",
+                  "missions:write"
                 ],
                 "type": "string"
               },
@@ -114,7 +116,9 @@
                       "events:subscribe",
                       "metrics:read",
                       "cron",
-                      "node:host"
+                      "node:host",
+                      "missions:read",
+                      "missions:write"
                     ],
                     "type": "string"
                   },
@@ -229,7 +233,9 @@
                         "events:subscribe",
                         "metrics:read",
                         "cron",
-                        "node:host"
+                        "node:host",
+                        "missions:read",
+                        "missions:write"
                       ],
                       "type": "string"
                     },

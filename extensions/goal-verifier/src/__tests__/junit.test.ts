@@ -3,7 +3,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
-import { type JUnitSummary, judgeTestReport, parseJUnit } from '../junit';
+import {
+  isTestFilePath,
+  type JUnitSummary,
+  judgeTestReport,
+  lockedTestCoverage,
+  parseJUnit,
+} from '../junit';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'junit');
 const fixture = (n: string) => readFileSync(join(dir, n), 'utf8');
@@ -33,6 +39,7 @@ describe('parseJUnit fixtures', () => {
       name: 'users > creates a user',
       classname: 'src/users.test.ts',
       status: 'pass',
+      suite: 'src/users.test.ts',
     });
     expect(s.cases[1]?.name).toBe('users > rejects "empty" name');
   });
@@ -398,5 +405,51 @@ describe('judgeTestReport', () => {
       pass: false,
       strength: 'weak',
     });
+  });
+});
+
+describe('locked test attribution', () => {
+  it('a file attribute (testcase or suite) attributes cases; a locked file with none is unseen', () => {
+    const s = parsed(
+      '<testsuites><testsuite name="a" file="/work/tests/a.test.ts"><testcase name="x" classname="A"/></testsuite></testsuites>',
+    );
+    expect(s.cases[0]?.file).toBe('/work/tests/a.test.ts');
+    expect(lockedTestCoverage(['tests/a.test.ts', 'tests/b.test.ts'], s.cases)).toEqual({
+      attributed: true,
+      unseen: ['tests/b.test.ts'],
+    });
+  });
+  it('a pytest classname matches the dotted module, the vitest suite the path', () => {
+    expect(lockedTestCoverage(['tests/test_api.py'], parsed(fixture('pytest.xml')).cases)).toEqual({
+      attributed: true,
+      unseen: [],
+    });
+    expect(
+      lockedTestCoverage(
+        ['src/users.test.ts', 'src/other.test.ts'],
+        parsed(fixture('vitest.xml')).cases,
+      ),
+    ).toEqual({ attributed: true, unseen: ['src/other.test.ts'] });
+  });
+  it('nothing attributable is unknown, never unseen', () => {
+    const s = parsed('<testsuite tests="1"><testcase name="a" classname="x"/></testsuite>');
+    expect(lockedTestCoverage(['tests/a.test.ts'], s.cases)).toEqual({
+      attributed: false,
+      unseen: [],
+    });
+  });
+  it('isTestFilePath knows test files from config and source', () => {
+    for (const p of [
+      'a.test.ts',
+      'src/x.spec.tsx',
+      'tests/test_a.py',
+      'pkg/a_test.go',
+      'src/__tests__/a.ts',
+    ]) {
+      expect(isTestFilePath(p), p).toBe(true);
+    }
+    for (const p of ['vitest.config.ts', 'src/a.ts', 'conftest.py', 'README.md']) {
+      expect(isTestFilePath(p), p).toBe(false);
+    }
   });
 });

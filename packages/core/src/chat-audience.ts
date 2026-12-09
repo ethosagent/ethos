@@ -185,6 +185,23 @@ export function isSharedSession(
   return keyShapeShared(session.key, privateChats);
 }
 
+/** Key prefix of mission-owned turns (`mission:<id>:report:<row>:a<n>`); `MissionReporter` writes them. */
+export const MISSION_SESSION_KEY_PREFIX = 'mission:';
+
+/** True for a mission-owned session key (`MISSION_SESSION_KEY_PREFIX`). */
+export function isMissionSessionKey(key: string): boolean {
+  return key.startsWith(MISSION_SESSION_KEY_PREFIX);
+}
+
+/**
+ * What a reader says when it refuses a mission session (`isMissionSessionKey`): the turn is a runner-written
+ * report, not a conversation, so "shared room" would be wrong. Pinned by
+ * `extensions/tools-debug/src/__tests__/get-session-events.test.ts` and
+ * `apps/ethos/src/commands/__tests__/eval-draft.test.ts`.
+ */
+export const MISSION_SESSION_REFUSAL =
+  'That session is a mission report turn written by the mission runner, not a conversation; it is not readable as one.';
+
 /**
  * True when a post-turn process must treat this session's conversation as NOT
  * the owner's: it is shared (`isSharedSession`), or a turn in it ran with
@@ -200,6 +217,9 @@ export function turnWasShared(
   session: Pick<Session, 'key' | 'metadata'>,
   privateChats?: PrivateChatSet,
 ): boolean {
+  // A mission's report turn is runner-written facts, not the owner's conversation: every learner that
+  // gates on this helper skips it (`chat-audience.test.ts`, "a mission session").
+  if (isMissionSessionKey(session.key)) return true;
   if (isIncognitoSession(session)) return true;
   if (session.metadata?.[PERSONALITY_MEMORY_WITHHELD_METADATA_KEY] === true) return true;
   return isSharedSession(session, privateChats);

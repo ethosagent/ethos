@@ -126,6 +126,51 @@ export const INCOGNITO_READMITTED_TOOLS: readonly string[] = [
 ];
 
 /**
+ * The exec tools a native mission goal attempt gets back (ADR 0015, G-MSN-EXEC): a mission goal runs
+ * `'shared'` (`goalRoomAudience`), but its shell runs in the mission's box, not on the host. Never a
+ * `process_*` tool: they read the dataDir-wide HOST process registry. Every entry is also in
+ * {@link SHARED_AUDIENCE_EXCLUDED_TOOLS}; re-admitted only when {@link admitsMissionContainedExec}
+ * holds. The mission grant gate holds the same four names (`CONTAINED_EXEC_TOOLS`,
+ * extensions/mission-runner/src/act/grant-gate.ts); `mission-exec-census.test.ts` pins them equal.
+ */
+export const MISSION_CONTAINED_EXEC_TOOLS: readonly string[] = [
+  'terminal',
+  'run_code',
+  'run_tests',
+  'lint',
+];
+
+/**
+ * A native mission goal turn's session key: an attempt (`goal:<id>:attempt-<n>`) or the goal's planning
+ * turn (`goal:<id>:plan`), which looks at the repo in the box before it plans. A `:sub:` or `:job:`
+ * child never matches, nor does `plan-evil` or `planX`.
+ */
+const MISSION_GOAL_ATTEMPT_KEY = /^goal:[^:]+:(?:attempt-\d+|plan)$/;
+
+/**
+ * Whether a turn may drop {@link MISSION_CONTAINED_EXEC_TOOLS} from its shared exclusion list: ALL
+ * of the typed flag `'mission-goal'`, a `'shared'` audience, no incognito lineage (the stamp, the
+ * request or an ancestor), `skipMemoryPrefetch` (a mission goal turn never reads personality
+ * memory) and a goal attempt session key. The flag alone is never enough. Called once, by
+ * `setupTurn`; pinned by `__tests__/mission-exec-readmit.test.ts`.
+ */
+export function admitsMissionContainedExec(o: {
+  flag: 'mission-goal' | undefined;
+  roomAudience: TurnAudience;
+  incognitoLineage: boolean;
+  skipMemoryPrefetch: boolean | undefined;
+  sessionKey: string;
+}): boolean {
+  return (
+    o.flag === 'mission-goal' &&
+    o.roomAudience === 'shared' &&
+    !o.incognitoLineage &&
+    o.skipMemoryPrefetch === true &&
+    MISSION_GOAL_ATTEMPT_KEY.test(o.sessionKey)
+  );
+}
+
+/**
  * The running turn's audience: `'shared'` when the caller asked for it OR the
  * session already carries the sticky stamp; otherwise `'private'`. Absent
  * `requested` means private (D3). The only place the "shared only narrows" rule
@@ -172,16 +217,18 @@ export function withPersonalityMemoryWithheld(
  * With `readmit` (an incognito turn), the union skips
  * {@link INCOGNITO_READMITTED_TOOLS}; a caller-supplied `excludeTools` naming
  * one of them keeps it. `readmit` AND `readmitReads` (an incognito turn that opted in)
- * also skip {@link INCOGNITO_READ_READMITTABLE_TOOLS}.
+ * also skip {@link INCOGNITO_READ_READMITTABLE_TOOLS}. `readmitContainedExec` (a mission goal
+ * attempt that passed {@link admitsMissionContainedExec}) skips {@link MISSION_CONTAINED_EXEC_TOOLS}.
  */
 export function withSharedAudienceExclusions(
   audience: TurnAudience,
   excludeTools: string[] | undefined,
   readmit = false,
   readmitReads = false,
+  readmitContainedExec = false,
 ): string[] | undefined {
   if (audience !== 'shared') return excludeTools;
-  const shared = excludedFor(readmit, readmitReads);
+  const shared = excludedFor(readmit, readmitReads, readmitContainedExec);
   return [...new Set([...(excludeTools ?? []), ...shared])];
 }
 
@@ -263,10 +310,15 @@ export const INCOGNITO_READ_READMITTABLE_TOOLS: readonly string[] = [
 ];
 
 /** The exclusion list a shared turn unions in, minus whatever the incognito owner is re-admitted. */
-function excludedFor(readmit: boolean, readmitReads: boolean): readonly string[] {
+function excludedFor(
+  readmit: boolean,
+  readmitReads: boolean,
+  readmitContainedExec: boolean,
+): readonly string[] {
   return SHARED_AUDIENCE_EXCLUDED_TOOLS.filter(
     (t) =>
       !(readmit && INCOGNITO_READMITTED_TOOLS.includes(t)) &&
-      !(readmit && readmitReads && INCOGNITO_READ_READMITTABLE_TOOLS.includes(t)),
+      !(readmit && readmitReads && INCOGNITO_READ_READMITTABLE_TOOLS.includes(t)) &&
+      !(readmitContainedExec && MISSION_CONTAINED_EXEC_TOOLS.includes(t)),
   );
 }

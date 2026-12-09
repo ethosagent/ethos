@@ -92,7 +92,7 @@ register_anchors:
     - { path: packages/safety/injection/src/wrap.ts, line: 35, contains: "export function wrapUntrusted" }
     - { path: packages/safety/injection/src/classifier.ts, line: 60, contains: "export function createLLMClassifier" }
     - { path: packages/safety/injection/src/downgrade.ts, line: 36, contains: "export function resolveDowngradedTools" }
-    - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 444, contains: "deps.safety.injection.prelude" }
+    - { path: packages/core/src/agent-loop/stages/context-assembly.ts, line: 452, contains: "deps.safety.injection.prelude" }
     - { path: packages/core/src/agent-loop.ts, line: 758, contains: "= resolveRunDowngrade(" }
     - { path: packages/core/src/agent-loop/stages/tool-processing.ts, line: 771, contains: "handleUntrustedResult(" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 31, contains: "export async function handleUntrustedResult" }
@@ -101,8 +101,8 @@ register_anchors:
     - { path: packages/wiring/src/decision-site.ts, line: 231, contains: "export async function runDecisionSite" }
     - { path: packages/core/src/agent-loop/result-defense.ts, line: 91, contains: "const containsInstructions = tier1Hit ||" }
     - { path: extensions/tools-delegation/src/index.ts, line: 993, contains: "function meshTaintParams(" }
-    - { path: apps/acp-server/src/index.ts, line: 516, contains: "p.untrustedOrigin === true," }
-    - { path: apps/acp-server/src/index.ts, line: 755, contains: "p.untrustedOrigin === true ?" }
+    - { path: apps/acp-server/src/index.ts, line: 526, contains: "p.untrustedOrigin === true," }
+    - { path: apps/acp-server/src/index.ts, line: 771, contains: "p.untrustedOrigin === true ?" }
     - { path: apps/ethos/src/commands/serve-a2a-runner.ts, line: 106, contains: "untrustedOrigin: true," }
 
   G-SEC:
@@ -121,15 +121,15 @@ register_anchors:
     - { path: packages/surface-kit/src/approval-args.ts, line: 42, contains: "export function formatApprovalArgs" }
 
   G-APP:
-    - { path: packages/wiring/src/danger-predicate.ts, line: 502, contains: "mode === 'smart' && opts.smartApprove" }
-    - { path: packages/wiring/src/danger-predicate.ts, line: 432, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 540, contains: "mode === 'smart' && opts.smartApprove" }
+    - { path: packages/wiring/src/danger-predicate.ts, line: 468, contains: "SMART_MODE_CONSEQUENTIAL_TOOLS" }
     - { path: packages/wiring/src/smart-approver.ts, line: 311, contains: "reviewer gave no usable verdict" }
     - { path: packages/wiring/src/smart-approver.ts, line: 319, contains: "reviewer error (fail-closed)" }
     - { path: packages/wiring/src/smart-approver.ts, line: 150, contains: "export function approverVerdictFrom" }
     - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 87, contains: "export async function enforceBeforeToolCall" }
     - { path: packages/core/src/agent-loop/stages/per-call-enforcement.ts, line: 91, contains: "const denied = checkDenyRules(" }
     - { path: packages/core/src/hook-registry.ts, line: 94, contains: "async fireModifying" }
-    - { path: packages/wiring/src/approval-seams.ts, line: 151, contains: "export function createApprovalDangerPredicate" }
+    - { path: packages/wiring/src/approval-seams.ts, line: 161, contains: "export function createApprovalDangerPredicate" }
     - { path: packages/core/src/agent-loop/approval-posture.ts, line: 38, contains: "export function createApprovalPostureGuard" }
 
   G-EXEC:
@@ -153,7 +153,7 @@ register_anchors:
     - { path: packages/safety/watcher/src/rules.ts, line: 193, contains: "export function isExfilShapedTool" }
     - { path: packages/safety/watcher/src/rules.ts, line: 202, contains: "export function suspiciousSequenceRule" }
     - { path: packages/safety/watcher/src/rules.ts, line: 246, contains: "export function defaultRules" }
-    - { path: packages/wiring/src/build-agent-loop.ts, line: 639, contains: "defaultRules: watcherDefaultRules" }
+    - { path: packages/wiring/src/build-agent-loop.ts, line: 640, contains: "defaultRules: watcherDefaultRules" }
 
   G-CHAN:
     - { path: packages/safety/channel/src/channel-filter.ts, line: 136, contains: "export function checkMessage" }
@@ -170,11 +170,11 @@ register_anchors:
   # and G-FS and a kernel path is cited by exactly one row, so the register
   # names them in prose without a line anchor.
   G-MEM:
-    - { path: packages/core/src/agent-loop/audience.ts, line: 134, contains: "export function resolveTurnAudience" }
-    - { path: packages/core/src/agent-loop/audience.ts, line: 237, contains: "export function sharedTurnDenyFor" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 178, contains: "resolveTurnAudience(requestedAudience" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 299, contains: "sharedTurnDenyFor(" }
-    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 547, contains: "withSharedAudienceExclusions(" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 179, contains: "export function resolveTurnAudience" }
+    - { path: packages/core/src/agent-loop/audience.ts, line: 284, contains: "export function sharedTurnDenyFor" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 181, contains: "resolveTurnAudience(requestedAudience" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 302, contains: "sharedTurnDenyFor(" }
+    - { path: packages/core/src/agent-loop/stages/turn-setup.ts, line: 550, contains: "withSharedAudienceExclusions(" }
     - { path: packages/core/src/agent-loop/turn-end.ts, line: 354, contains: "memoryFlushForbidden(ctx.roomAudience" }
     - { path: packages/types/src/memory-paths.ts, line: 150, contains: "export function isPrivateMemoryPath" }
     - { path: packages/types/src/memory-paths.ts, line: 240, contains: "export function sharedTurnPathDeny" }
@@ -201,9 +201,168 @@ register_anchors:
     - { path: extensions/initiative-runner/src/sources.ts, line: 52, contains: "export function checkSources" }
     - { path: packages/types/src/personality-definition.ts, line: 75, contains: "'initiatives/'" }
 
+  G-MSN-GRANT:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 255, contains: "export async function decideMissionCall" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 339, contains: "export function createMissionGrantGate" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 180, contains: "export const STATIC_TOOL_META" }
+    - { path: extensions/mission-runner/src/act/tool-meta.ts, line: 221, contains: "'private_read'" }
+
+  G-MSN-SESSION:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 30, contains: "export class UnresolvedSessionError" }
+
+  G-MSN-LEVEL:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 55, contains: "export const LEVEL_ACTION_CLASSES" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 358, contains: "export const MAX_AVAILABLE_LEVEL" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 367, contains: "export function checkCharterAgainstConstitution" }
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+
+  G-MSN-ACTIVE:
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 175, contains: "export const MISSIONS_DISABLED" }
+
+  G-MSN-IRREV:
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 133, contains: "export function grantCovers" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 201, contains: "class: 'payment'" }
+
+  G-MSN-HARDLINE:
+    - { path: extensions/mission-runner/src/yolo.ts, line: 121, contains: "export class MissionAutoDecider" }
+
+  G-MSN-YOLO:
+    - { path: extensions/mission-runner/src/yolo-active.ts, line: 4, contains: "export const yoloActive" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 121, contains: "export class MissionAutoDecider" }
+    - { path: extensions/mission-runner/src/yolo.ts, line: 212, contains: "#allow(d: AutoDecision)" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 294, contains: "async ask(input: AskInput)" }
+    - { path: extensions/mission-runner/src/charter.ts, line: 377, contains: "'yolo_not_allowed'" }
+
+  G-MSN-APPROVE:
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 656, contains: "takeApproval(missionId: string" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 305, contains: "const tooLong" }
+    - { path: extensions/mission-runner/src/tell/questions.ts, line: 216, contains: "const seesFullText" }
+    - { path: extensions/mission-runner/src/act/approval-text.ts, line: 15, contains: "export const argsShaOf" }
+    - { path: extensions/mission-runner/src/act/approval-text.ts, line: 26, contains: "const argText" }
+
+  G-MSN-OWNER:
+    - { path: extensions/mission-runner/src/actor.ts, line: 43, contains: "export function isOwnerActor" }
+    - { path: extensions/mission-runner/src/state-machine.ts, line: 158, contains: "function mayLeave" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 166, contains: "save(input: SaveCharterInput)" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
+
+  G-MSN-CHARTER:
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 172, contains: "private async saveLocked(input: SaveCharterInput)" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 479, contains: "async load(missionId: string)" }
+    - { path: extensions/mission-runner/src/charter-service.ts, line: 500, contains: "async revalidate(missionId: string" }
+
+  G-MSN-SURFACE:
+    - { path: apps/web-api/src/middleware/dual-auth.ts, line: 132, contains: "missions: {" }
+    - { path: apps/web-api/src/rpc/missions.ts, line: 11, contains: "function requireAdminSession" }
+    - { path: apps/web-api/src/rpc/missions-via.ts, line: 5, contains: "export function viaOf" }
+    - { path: apps/mcp-server/src/tools/missions.ts, line: 124, contains: "export async function callMissionTool" }
+    - { path: apps/mcp-server/src/missions-port.ts, line: 164, contains: "resume: async" }
+    - { path: apps/acp-server/src/missions.ts, line: 61, contains: "export async function handleMissionsRpc" }
+
+  G-MSN-TAP:
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 65, contains: "export function createMissionTapHandler" }
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 69, contains: "deps.ownerTarget(platform)" }
+    - { path: apps/ethos/src/lib/mission-wiring.ts, line: 122, contains: "case 'undo'" }
+
+  G-MSN-LEDGER:
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 221, contains: "async record(input: RecordInput)" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 329, contains: "#settle(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 514, contains: "async reconcile(" }
+    - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
+
+  G-MSN-BUDGET:
+    - { path: extensions/mission-runner/src/act/budget.ts, line: 257, contains: "async reserve(input: ReserveInput)" }
+    - { path: extensions/mission-store/src/reservations.ts, line: 69, contains: "export function reserveBudgetRow" }
+
+  G-MSN-WAKE:
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 222, contains: "async enqueue(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 237, contains: "findEventByRef(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 361, contains: "async claim(" }
+    - { path: extensions/mission-runner/src/act/wake-queue.ts, line: 37, contains: "export const MAX_PENDING_EVENT_WAKES" }
+
+  G-MSN-HOOK:
+    - { path: packages/config/src/builders/webhooks.ts, line: 227, contains: "mission requires hmac.secret" }
+    - { path: apps/ethos/src/webhook-hmac.ts, line: 24, contains: "export function hmacValid" }
+    - { path: apps/ethos/src/webhook-body.ts, line: 21, contains: "export function readBody" }
+    - { path: apps/ethos/src/webhook-server.ts, line: 510, contains: "MISSION_BODY_MAX_BYTES" }
+    - { path: apps/ethos/src/webhook-mission.ts, line: 74, contains: "export async function routeMissionWebhook" }
+    - { path: apps/ethos/src/webhook-mission.ts, line: 96, contains: "createHash('sha256')" }
+
+  G-MSN-POSTURE:
+    - { path: extensions/mission-runner/src/act/posture.ts, line: 46, contains: "export async function assertMissionPosture" }
+    - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
+
+  G-MSN-NET:
+    - { path: extensions/mission-runner/src/act/network.ts, line: 232, contains: "export async function missionFetch" }
+    - { path: extensions/mission-runner/src/act/network.ts, line: 368, contains: "export function bindMissionFetch" }
+
+  G-MSN-BREAKER:
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 295, contains: "export function isClassPaused" }
+    - { path: extensions/mission-runner/src/act/circuit-breaker.ts, line: 398, contains: "#autoResume(mission: Mission" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 290, contains: "class_paused_by_breaker" }
+
+  G-MSN-ACP:
+    - { path: extensions/mission-runner/src/act/acp-gate.ts, line: 76, contains: "export function createMissionAcpGate" }
+
+  G-MSN-GITREPO:
+    - { path: extensions/tools-missions/src/git.ts, line: 303, contains: "await deps.bundleOf(" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 150, contains: "export function createBundleTransfer" }
+    - { path: packages/wiring/src/mission-git-transfer.ts, line: 93, contains: "const DEFAULT_EXCLUDES" }
+
+  G-MSN-GITHOST:
+    - { path: packages/wiring/src/mission-host-git.ts, line: 244, contains: "export function createHostGitExec" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 77, contains: "function remoteAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 148, contains: "function stagingAllowed" }
+    - { path: packages/wiring/src/mission-host-git.ts, line: 213, contains: "function verifyAllowed" }
+
+  G-MSN-CI:
+    - { path: extensions/tools-missions/src/git-merge-probe.ts, line: 66, contains: "export function createGitNotesCi" }
+
+  G-MSN-EXEC:
+    - { path: packages/wiring/src/mission-act-binding.ts, line: 394, contains: "containedExec: true" }
+    - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 373, contains: "code: 'exec_not_contained'" }
+
+  G-MSN-VERIFY:
+    - { path: packages/wiring/src/mission-verify-workspace.ts, line: 127, contains: "export function createMaterializer" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 368, contains: "export function withMissionWorkspace" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 239, contains: "export function defaultVerificationOf" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 81, contains: "export function autoAcceptedAt" }
+    - { path: packages/wiring/src/mission-verified-sha.ts, line: 123, contains: "export function landableAt" }
+    - { path: packages/wiring/src/mission-review-facts.ts, line: 45, contains: "export function reviewFactsOf" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 257, contains: "export function autoLandable" }
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 145, contains: "export function yoloReviewPolicy" }
+    - { path: extensions/goal-verifier/src/verifier.ts, line: 544, contains: "const anchored = ctx.lock.payload.lockedFiles.some((f) => !isPlainDoc(f.path));" }
+    - { path: packages/wiring/src/goal-verification.ts, line: 257, contains: "export const workerSandboxed" }
+    - { path: extensions/tools-missions/src/verified-gate.ts, line: 42, contains: "async function verifiedRefusal" }
+  G-MSN-LOCK:
+    - { path: extensions/mission-runner/src/act/activation.ts, line: 24, contains: "export function signedActivation" }
+    - { path: extensions/mission-runner/src/act/versions.ts, line: 220, contains: "export class MissionVersions" }
+  G-MSN-THINK:
+    - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
+    - { path: extensions/mission-runner/src/think/version-plan.ts, line: 77, contains: "export function parseVersionPlan" }
+  G-MSN-LAND:
+    - { path: extensions/mission-runner/src/act/land.ts, line: 138, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 194, contains: "const names = [base" }
+  G-MSN-GOALAPPROVE:
+    - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 300, contains: "export class MissionGoalApprover" }
+  G-MSN-BLOCKED:
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 320, contains: "export function noteBlocked" }
+  G-MSN-WSFOLDER:
+    - { path: packages/wiring/src/mission-workspace-folder.ts, line: 431, contains: "export function vetWorkspaceFolder" }
+    - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }
+  G-MSN-WSNET:
+    - { path: extensions/mission-runner/src/charter.ts, line: 659, contains: "export function changedOwnerOnlyFields" }
+    - { path: extensions/execution-sandbox/src/egress.ts, line: 227, contains: "export function ownerOpenEgress" }
+    - { path: extensions/execution-docker-box/src/args.ts, line: 123, contains: "export function networkFor" }
+    - { path: packages/wiring/src/mission-workspace-network.ts, line: 36, contains: "export function networkRestrictionOf" }
+    - { path: packages/wiring/src/mission-workspace-network.ts, line: 71, contains: "export function createNetworkOpenFor" }
+
 # ---- Security tiers -------------------------------------------------------
 # Every workspace package under packages/, packages/safety/, extensions/, and
-# apps/ carries a tier. 173 packages: 11 at Tier 0, 39 at Tier 1, 123 at Tier 2.
+# apps/ carries a tier. 177 packages: 11 at Tier 0, 41 at Tier 1, 125 at Tier 2.
 #
 # The tier bounds what we promise to be CORRECT, not what we promise to LOOK
 # AT. Triage reads the guarantee register first and the tier second — a Tier 2
@@ -326,6 +485,7 @@ tiers:
     # Only these files are kernel. The rest of packages/wiring is Tier 1 by
     # default — it carries no named guarantee from the register.
     kernel_paths:
+      - packages/wiring/src/mission-think-turn.ts
       - packages/wiring/src/build-agent-loop.ts
       - packages/wiring/src/danger-predicate.ts
       - packages/wiring/src/approval-seams.ts
@@ -335,6 +495,15 @@ tiers:
       - packages/wiring/src/resolve-execution-posture.ts
       - packages/wiring/src/skill-passthrough.ts
       - packages/wiring/src/initiatives.ts
+      - packages/wiring/src/mission-host-git.ts
+      - packages/wiring/src/mission-git-transfer.ts
+      - packages/wiring/src/mission-workspace-folder.ts
+      - packages/wiring/src/mission-workspace-network.ts
+      - packages/wiring/src/mission-act-binding.ts
+      - packages/wiring/src/mission-verify-workspace.ts
+      - packages/wiring/src/mission-review-facts.ts
+      - packages/wiring/src/mission-verified-sha.ts
+      - packages/wiring/src/goal-verification.ts
 
   # ---------------------------------------------------------------------------
   # Tier 1 — guarded surfaces. Not the kernel; they sit ON a trust boundary.
@@ -494,6 +663,15 @@ tiers:
     package: "@ethosagent/execution-fly-machines"
     tier: 1
     assigned: 2026-11-29
+
+  # Tier 1 like the other sandbox providers: it runs a mission's box on the
+  # owner's own Docker daemon through the docker CLI, so it sits on the same
+  # isolation boundary execution-docker does. Proposed tier, pending the
+  # maintainer's confirmation.
+  extensions/execution-docker-box:
+    package: "@ethosagent/execution-docker-box"
+    tier: 1
+    assigned: 2026-12-07
 
   # Tier 1: sits on a trust boundary. The laptop runs what a remote server
   # asks, and NodeGuard (src/node-guard.ts) is its admission check — tool,
@@ -847,6 +1025,16 @@ tiers:
     tier: 2
     assigned: 2026-11-27
 
+  extensions/mission-store:
+    package: "@ethosagent/mission-store"
+    tier: 2
+    assigned: 2026-12-06
+
+  extensions/mission-runner:
+    package: "@ethosagent/mission-runner"
+    tier: 2
+    assigned: 2026-12-06
+
   extensions/job-runner:
     package: "@ethosagent/job-runner"
     tier: 2
@@ -1185,6 +1373,11 @@ tiers:
     package: "@ethosagent/tools-todo"
     tier: 2
     assigned: 2026-08-12
+
+  extensions/tools-missions:
+    package: "@ethosagent/tools-missions"
+    tier: 1
+    assigned: 2026-12-07
 
   extensions/tools-ui:
     package: "@ethosagent/tools-ui"

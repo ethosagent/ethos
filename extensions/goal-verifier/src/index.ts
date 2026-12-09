@@ -9,10 +9,18 @@ export {
   buildUtilityArgs,
   checkContainerName,
   DockerCheckSandbox,
+  JUNIT_REPORT_PATH,
   OUT_DIR,
   SandboxInspectionError,
   WORK_DIR,
 } from './docker-sandbox';
+export {
+  dropReporterOutputMatchers,
+  dropRootOnlySetup,
+  INSTALL_LOCKFILES,
+  junitReportWarnings,
+  strictLockfileInstalls,
+} from './drafted-check-lint';
 export type {
   EvidenceBlobStore,
   EvidencePruneResult,
@@ -33,6 +41,7 @@ export type { JudgeCandidate, JudgePick, ModelFamily } from './family';
 export { modelFamily, pickCrossFamilyJudge } from './family';
 export type { HttpCheckDeps, HttpCheckResult } from './http-check';
 export { runHttpCheck } from './http-check';
+export { grantInstallNetwork, installsDependencies } from './install-network';
 export type { JUnitSummary } from './junit';
 export { judgeTestReport, parseJUnit } from './junit';
 export { buildLockPayload, LockViolationError, verifyLock } from './lock';
@@ -90,14 +99,18 @@ export {
 export { compileSqlCheck, SQL_DSN_ENV } from './sql-check';
 export { terminalGoals } from './terminal-goals';
 export {
+  DEPS_GLOBS,
   detectTestInfraChanges,
+  type InfraClass,
+  type InfraReason,
   packageManifestChanges,
+  RUNNER_GLOBS,
   TEST_INFRA_GLOBS,
   TEST_INFRA_SEGMENTS,
 } from './test-infra';
-export { classifyTier, T2_TRIGGERS } from './tier';
+export { classifyTier, missionPrivateNetworkRefusal, T2_TRIGGERS } from './tier';
 export type { CheckOutcome, RubricOutcome, VerdictDecision } from './verdict';
-export { buildVerdict, levelFor } from './verdict';
+export { buildVerdict, INFRA_REVIEW_FLAGS, levelFor, TAMPER_FLAGS } from './verdict';
 export type {
   GoalVerifier,
   GoalVerifierApproval,

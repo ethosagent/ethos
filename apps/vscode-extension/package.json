@@ -44,6 +44,18 @@
         "command": "ethos.abort",
         "title": "Ethos: Abort Current Turn",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "ethos.answerMission",
+        "title": "Ethos: Answer Mission Question"
+      },
+      {
+        "command": "ethos.pauseMission",
+        "title": "Ethos: Pause Mission"
+      },
+      {
+        "command": "ethos.undoMission",
+        "title": "Ethos: Undo Mission Action"
       }
     ],
     "menus": {

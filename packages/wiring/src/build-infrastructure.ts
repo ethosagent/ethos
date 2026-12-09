@@ -100,6 +100,8 @@ import {
   composeGatedVectorMemory,
   privateMemoryExtraRoots,
 } from './memory-backend';
+import { createMissionActBinding, type MissionActBinding } from './mission-act-binding';
+import { createMissionWorkspaceMounts } from './mission-workspace-folder';
 import { sandboxLifecycleInput } from './observability/sandbox-lifecycle-event';
 import { registerRemainingBuiltinProviders } from './register-builtin-providers';
 import type { WiringContext } from './types';
@@ -126,6 +128,8 @@ export interface InfrastructureResult {
   activePerson: PersonalityConfig;
   sandbox: DockerSandbox;
   hooks: HookRegistry;
+  /** The late-bound mission Act path (`createMissionActBinding`); its grant gate is already on `hooks`. */
+  missionAct: MissionActBinding;
   sessionCompose: ReturnType<typeof composeSession>;
   capabilityBackends: CapabilityBackends;
   tools: DefaultToolRegistry;
@@ -359,7 +363,15 @@ export async function buildInfrastructure(
   const devProviders = opts.devSandboxProviders ?? [];
   // A replay arm's overlay refuses every write; its runtime gets `replay.sandboxStorage` instead.
   const storage = opts.replay?.sandboxStorage ?? wiringCtx.storage;
-  registerBuiltinSandboxProviders(sandboxProviders, { devProviders, storage, dataDir });
+  // G-MSN-WSFOLDER: the docker box's one possible mount, bound to the mission runtime later (`missionAct`).
+  const workspaceMounts = createMissionWorkspaceMounts({ stateDir: dataDir });
+  registerBuiltinSandboxProviders(sandboxProviders, {
+    devProviders,
+    storage,
+    dataDir,
+    dockerWorkspaceMount: workspaceMounts.mountFor,
+    dockerOwnerOpenNetwork: workspaceMounts.networkOpenFor,
+  });
   const sandboxRuntime = composeSandbox({
     sandbox: config.executionSandbox,
     registry: sandboxProviders,
@@ -545,6 +557,14 @@ export async function buildInfrastructure(
   // -------------------------------------------------------------------------
 
   const hooks = new DefaultHookRegistry();
+  // Missions Act (Task 2.5c): its grant gate must be the FIRST `before_tool_call` handler, so it is
+  // registered here, before anything else can register one (`mission-act-binding.ts`).
+  const missionAct = createMissionActBinding({
+    sandbox: sandboxRuntime,
+    hooks,
+    hostGit: { stateDir: dataDir },
+    workspaceMounts,
+  });
 
   // -------------------------------------------------------------------------
   // Session compose — session store + kvStore share the same DB path
@@ -658,6 +678,7 @@ export async function buildInfrastructure(
     activePerson: effectiveActivePerson,
     sandbox,
     hooks,
+    missionAct,
     sessionCompose,
     capabilityBackends,
     tools,

@@ -16,8 +16,11 @@ import type {
   BeforeToolCallPayload,
   ExecutionPosture,
   HookRegistry,
+  MissionAskVerdict,
   PersonalityConfig,
 } from '@ethosagent/types';
+
+export type { MissionAskVerdict };
 
 /** Result returned by a danger predicate. `null` = no approval needed. */
 export type DangerReason = string | null;
@@ -58,6 +61,17 @@ export type SmartApprovalCallback = (
    */
   personality?: PersonalityConfig,
 ) => Promise<SmartVerdict>;
+
+// `MissionAskVerdict` (Missions P2 task 2.3a) lives in `@ethosagent/types` (mission-act.ts).
+
+/**
+ * Answers a call the predicate would ask a human about, on a mission turn. Consulted only at the
+ * points listed on {@link CreateDangerPredicateOptions.missionAsk}.
+ */
+export type MissionAsk = (
+  payload: BeforeToolCallPayload,
+  reason: string,
+) => Promise<MissionAskVerdict>;
 
 /**
  * Tools flagged for review **under `approvalMode: 'smart'` only**.
@@ -277,6 +291,28 @@ export interface CreateDangerPredicateOptions {
    * by `__tests__/danger-predicate.test.ts` ("riskClassifiers seam").
    */
   riskClassifiers?: ReadonlyArray<DangerPredicate>;
+  /**
+   * Missions P2 2.3a: answers a call that would otherwise be ASKED. Absent → the predicate is
+   * byte-for-byte what it was (every branch, pinned by "absent option" in
+   * `__tests__/danger-predicate-mission-ask.test.ts`).
+   *
+   * Consult points, all inside {@link createDangerPredicate}'s returned function: `manual` mode
+   * (and `off` without `allowAutoApproveDangerousTools`, which behaves as `manual`), `smart` mode
+   * when the reviewer says `ask` or no `smartApprove` is wired, and a `riskClassifiers` reason.
+   * NEVER consulted for: a hardline command (returned first), a command substitution, a failed
+   * risk classifier (`risk classifier failed: …`, refused as before), an
+   * {@link ALWAYS_HUMAN_TOOLS} call, `off` + `allowAutoApproveDangerousTools` (already `null`), a
+   * reviewer `approve` (`null`) or `deny` (denied; see {@link onSmartDeny}), or an unflagged call.
+   * A throw is `out of mission grant: mission ask failed` (fail closed). Enforced by
+   * {@link createDangerPredicate}; pinned by `__tests__/danger-predicate-mission-ask.test.ts`.
+   */
+  missionAsk?: MissionAsk;
+  /**
+   * Called (synchronously, once) when the smart reviewer DENIES a call, so a mission can log the
+   * deny; `missionAsk` never sees a deny. A throw is swallowed: the denial is returned regardless.
+   * Pinned by `__tests__/danger-predicate-mission-ask.test.ts`.
+   */
+  onSmartDeny?: (payload: BeforeToolCallPayload, reason: string) => void | Promise<void>;
 }
 
 /**
@@ -465,6 +501,7 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
     // A human-only tool is flagged with a named reason and never auto-approved (see below).
     const humanOnly = ALWAYS_HUMAN_TOOLS.includes(payload.toolName);
     let dangerReason: string | null = null;
+    let classifierFailed = false;
     if (commandReason) {
       dangerReason = `${payload.toolName} requires explicit approval (${commandReason})`;
     } else if (
@@ -481,6 +518,7 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
         try {
           dangerReason = await classify(payload);
         } catch (err) {
+          classifierFailed = true;
           dangerReason = `risk classifier failed: ${err instanceof Error ? err.message : String(err)}`;
         }
         if (dangerReason) break;
@@ -505,8 +543,41 @@ export function createDangerPredicate(opts: CreateDangerPredicateOptions = {}): 
       // A reviewer `deny` carries a concrete, actionable reason — surface it
       // so the agent can course-correct. `ask` is undecided, so it keeps the
       // generic danger reason and routes to the normal approval flow.
-      return verdict.decision === 'deny' ? `denied by reviewer: ${verdict.reason}` : dangerReason;
+      if (verdict.decision === 'deny') {
+        const denied = `denied by reviewer: ${verdict.reason}`;
+        try {
+          // An async callback's rejection is swallowed too: the denial is returned regardless.
+          Promise.resolve(opts.onSmartDeny?.(payload, verdict.reason)).catch(() => {});
+        } catch {
+          return denied;
+        }
+        return denied;
+      }
+    }
+    // Would be asked. A human-only tool, a command substitution and a failed risk classifier never
+    // go to a mission (`missionAsk` docs); everything else may be answered by the mission's grant.
+    if (opts.missionAsk && !humanOnly && !commandReason && !classifierFailed) {
+      return askMission(opts.missionAsk, payload, dangerReason);
     }
     return dangerReason;
   };
+}
+
+/** Consult `missionAsk`; any throw refuses (D-P2-5 fail closed). */
+async function askMission(
+  missionAsk: MissionAsk,
+  payload: BeforeToolCallPayload,
+  dangerReason: string,
+): Promise<DangerReason> {
+  let verdict: MissionAskVerdict;
+  try {
+    verdict = await missionAsk(payload, dangerReason);
+  } catch {
+    return 'out of mission grant: mission ask failed';
+  }
+  if (verdict.verdict === 'allow') return null;
+  if (verdict.verdict === 'refuse') return `out of mission grant: ${verdict.why}`;
+  // `asked`: the decider's `why` already starts with `MISSION_ASKED_PREFIX` (extensions/mission-runner/src/yolo.ts).
+  if (verdict.verdict === 'asked') return verdict.why;
+  return dangerReason;
 }

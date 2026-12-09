@@ -164,6 +164,12 @@ export const COMMAND_TABLE: readonly CommandTableEntry[] = [
     description: 'Run a read-only initiative survey or exploration window',
   },
   {
+    name: 'missions',
+    group: 'Automate',
+    description:
+      'Watch and steer missions (list, show, pause, resume, stop, trace, export, settings, preflight)',
+  },
+  {
     name: 'goals',
     group: 'Automate',
     description:

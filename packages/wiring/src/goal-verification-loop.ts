@@ -19,6 +19,7 @@ import { createGoalHistory, type GoalHistory } from './goal-history';
 import {
   createGoalVerification,
   type GoalVerification,
+  type GoalVerificationInput,
   type ReviewRunner,
 } from './goal-verification';
 import {
@@ -27,6 +28,11 @@ import {
   workerFamilies,
 } from './goal-verification-models';
 import type { WiringConfig } from './index';
+import {
+  createMissionWorkspaces,
+  prepareForLock,
+  withMissionWorkspace,
+} from './mission-verified-sha';
 import { resolveTurnWorkdir } from './project-context-floor';
 import type { WiringContext } from './types';
 
@@ -94,6 +100,8 @@ export interface LoopGoalVerificationInput {
   activePerson: Parameters<typeof resolveTurnWorkdir>[0] & { id: string };
   secrets: SecretsResolver;
   runner: () => ReviewRunner;
+  /** Test seam: the check sandbox in place of the docker one (mission-verify-merge-e2e.test.ts). */
+  sandbox?: GoalVerificationInput['sandbox'];
 }
 
 export interface LoopGoalVerification {
@@ -117,6 +125,11 @@ export async function composeLoopGoalVerification(
   const { personalities } = deps.infra;
   const overrides = resolveGoalVerifier(i.config).families;
   const familiesOf = (id: string) => workerFamilies(i.config, personalities.get(id), id, overrides);
+  // G-MSN-VERIFY: a mission goal's checks run on the host checkout of the commit they stamp.
+  const missionWs = createMissionWorkspaces({
+    materialize: (g) => deps.infra.missionAct.materialize(g),
+    contained: (g) => deps.infra.missionAct.containedGoal(g),
+  });
   const verification = await createGoalVerification({
     config: i.config,
     dataDir: wiringCtx.dataDir,
@@ -130,15 +143,25 @@ export async function composeLoopGoalVerification(
     unknownWorkerAliases: (id) => familiesOf(id).unknown,
     primaryWorkerFamily: (id) => familiesOf(id).primary,
     executionPostureFor: deps.toolsResult.executionPostureFor,
-    workdirFor: (id) =>
-      resolveTurnWorkdir(personalities.get(id) ?? i.activePerson, {
-        dataDir: wiringCtx.dataDir,
-        cwd: wiringCtx.workingDir,
-      }) ?? wiringCtx.workingDir,
+    workdirFor: (goal) =>
+      missionWs.workdirOf(
+        goal,
+        resolveTurnWorkdir(personalities.get(goal.personalityId) ?? i.activePerson, {
+          dataDir: wiringCtx.dataDir,
+          cwd: wiringCtx.workingDir,
+        }) ?? wiringCtx.workingDir,
+      ),
+    missionSandboxed: (goal) => missionWs.sandboxed(goal),
+    // The human-approval path builds the lock outside the wrapper: materialize here too, and let
+    // `buildLock` release it when the build ends (no stale entry; `prepareForLock`, L2).
+    prepareWorkspace: (goal) => prepareForLock(missionWs, goal),
     secrets: i.secrets,
     logger: wiringCtx.log,
     runner: i.runner,
+    // A mission goal's `http` checks go through its mission's `missionFetch` (plan D22).
+    fetchFor: (goal) => deps.infra.missionAct.httpFetchFor(goal),
     defaultPersonalityId: i.activePerson.id,
+    ...(i.sandbox ? { sandbox: i.sandbox } : {}),
   });
   return {
     verification,
@@ -149,7 +172,11 @@ export async function composeLoopGoalVerification(
       return toolset;
     },
     forRunner: verification
-      ? { verifier: verification.verifier, verifierMode: verification.mode }
+      ? {
+          // A mission goal is checked on, and its `verified` result stamped with, the materialized commit.
+          verifier: withMissionWorkspace(verification.verifier, missionWs),
+          verifierMode: verification.mode,
+        }
       : {},
     goalsResult: (executor) => ({
       store: i.goalStore,

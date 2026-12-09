@@ -1,0 +1,764 @@
+import { loadConstitution } from '@ethosagent/constitution';
+import { evaluateApproval } from '@ethosagent/goal-verifier';
+import {
+  createMissionAuditView,
+  createMissionPosture,
+  createMissionStateMachine,
+  createMissionStoreView,
+  goalEstimateUsd,
+  isOwnerActor,
+  MissionAudit,
+  MissionCharterService,
+  type MissionDecisionService,
+  type MissionGoalApprover,
+  type MissionGoalPort,
+  type MissionLander,
+  type MissionNotify,
+  type MissionPosturePorts,
+  MissionReporter,
+  MissionRunner,
+  type MissionStateMachine,
+  type PreflightProbes,
+  parseCharter,
+  type ReportLock,
+  type RevalidateResult,
+} from '@ethosagent/mission-runner';
+import { missionsDbPath, SQLiteMissionStore } from '@ethosagent/mission-store';
+import type { Constitution, MissionActor, MissionStoreNoUpdate, Storage } from '@ethosagent/types';
+import {
+  type ActParts,
+  buildActParts,
+  createMissionActRuntime,
+  createMissionGoalPort,
+  diagnoseDepsOf,
+  UNBOUND_GITHUB_TOKENS,
+} from './compose-missions-act';
+import { createBreakerPass } from './compose-missions-breaker';
+import { initiativeDigestTime } from './compose-missions-digest-time';
+import { exportExtrasOf, liveOfRuntime } from './compose-missions-export';
+import { createInitiativePorts } from './compose-missions-initiative-ports';
+import { createAssertMayAct } from './compose-missions-may-act';
+import {
+  buildQuestionParts,
+  questionMethods,
+  type SendQuestionCard,
+} from './compose-missions-questions';
+import { createSettleRuntime } from './compose-missions-settle';
+import { buildThinkParts } from './compose-missions-think';
+import { createMissionTick } from './compose-missions-tick';
+import type {
+  ComposeMissionsDeps,
+  LinkSummary,
+  MissionsParts,
+  MissionsRuntime,
+  MissionsSaveInput,
+  MissionsSaveResult,
+} from './compose-missions-types';
+import { createWakeRuntime } from './compose-missions-wake';
+import { EMPTY_VIEW, readView } from './mission-read-view';
+import { tryAcquireMissionWriteLock } from './mission-write-lock';
+
+/** What a wake turn's hold reserves (a think turn, not a goal; goals use `goalEstimateUsd`, the charter's cap). */
+const DEFAULT_ESTIMATE_USD = 1;
+
+export type {
+  ComposeMissionsDeps,
+  LinkSummary,
+  MissionsParts,
+  MissionsReadView,
+  MissionsRuntime,
+  MissionsSaveInput,
+  MissionsSaveResult,
+  MissionsTickReport,
+  SoonResult,
+} from './compose-missions-types';
+
+const failed = (code: string, message: string) => ({ ok: false, code, message }) as const;
+const DISABLED = failed('missions_disabled', 'missions are disabled and no ledger exists');
+const DISPOSED = failed('missions_disposed', 'the missions runtime was disposed');
+
+/** The constitution as the missions engine reads it; a malformed file means missions off (safe mode). */
+export async function readMissionsConstitution(
+  storage: Storage,
+  dataDir: string,
+): Promise<Constitution> {
+  const load = await loadConstitution(storage, dataDir);
+  return load.status === 'malformed' ? { missions: { enabled: false } } : load.constitution;
+}
+
+const unwired = (name: string) => async (): Promise<never> => {
+  throw new Error(`environment_probe_unwired: ${name} is wired with the setup check (Task 1.9)`);
+};
+
+/**
+ * Missions composition root (plan missions Task 1.7). Lazy: nothing opens until a tick finds
+ * `missions.enabled` or an existing `missions.db`, or a save runs with missions enabled or a ledger
+ * present. While missions are off and no ledger exists, `save`, `revalidate`, `transition` and
+ * `open` build nothing and create neither the db nor the lock file (`compose-missions.test.ts`,
+ * "is inert ...").
+ * - ONE `MissionStateMachine` for the runner and the charter service; the raw store goes to
+ *   `createMissionStateMachine` alone, everyone else gets `createMissionStoreView` and the audit gets
+ *   `createMissionAuditView` (pinned by "builds one MissionStateMachine ...", `single-owner.test.ts`).
+ *   The charter port goes only to the service.
+ * - Lifecycle: ONE disposer is registered at compose time, before anything can be built. It marks the
+ *   runtime disposed, waits for every in-flight tick and write, then closes the store; every entry
+ *   point refuses afterwards ("dispose refuses new work ...").
+ * - The constitution is read on every tick ("reads the constitution fresh"); `onError` goes to `log.warn`.
+ * - A tick and every other write hold `missions.write.lock` (`mission-write-lock.ts`); a contended
+ *   tick returns `locked` with the holder pid and is logged ("two runners on one db ...", "a busy
+ *   lock names the holder"). Limitation: advisory, one machine. The tick (`compose-missions-tick.ts`)
+ *   claims due wakes under that lock (`wake.claimDue`) and starts their turns after it, detached
+ *   from the tick; `dispose` waits for them (`compose-missions-wake-tick.test.ts`).
+ * - Initiative links follow the charter: `save` reconciles after the charter commits and a passing
+ *   `revalidate` (which the tick runs for each ACTIVE mission) reconciles again. A paused mission
+ *   keeps the links it had and is reconciled by the first `revalidate` after it resumes. Linking is
+ *   never driven from the initiative side. A save that would take an initiative another LIVE
+ *   mission holds is refused (`initiative_linked_elsewhere`) before anything is written, unless an
+ *   owner passes `confirmLinkElsewhere`; a holder that is stopped, ended or missing counts as
+ *   unlinked. A stopped or ended mission releases every link inside its locked `transition`, one
+ *   `fyi` each. Limitation: a crash between the machine's commit and that release leaves the links
+ *   until the initiative is next claimed (the check above treats them as free); an initiative not in
+ *   the ledger is skipped (`initiative_unknown`) and linked on a later reconcile. Another
+ *   personality's initiative is refused (`initiative_wrong_personality`, `reconcile`) and an existing
+ *   such link feeds Think nothing (`ownLinkedInitiatives`). `setMissionLink` is called from this file
+ *   only (`compose-missions-links.test.ts`, "N6").
+ */
+export function composeMissions(deps: ComposeMissionsDeps): MissionsRuntime {
+  const { storage, dataDir, log, initiatives } = deps;
+  const readConstitution = () => readMissionsConstitution(storage, dataDir);
+  const dbPath = missionsDbPath(dataDir);
+  let disposed = false;
+  let disposal: Promise<void> | undefined;
+  /** Aborted by `dispose`: cancels report turns that run outside the write lock. */
+  const disposeController = new AbortController();
+  /** Missions with a revalidation already scheduled by the act guard (`onStale`). */
+  const staleQueued = new Set<string>();
+  /** The act guard's `onStale` owner: never writes; a refusal (charter changed, posture failed, mission
+   * expired) schedules ONE locked revalidate per mission at a time. */
+  function scheduleRevalidate(missionId: string): void {
+    if (disposed || staleQueued.has(missionId)) return;
+    staleQueued.add(missionId);
+    void runtime
+      .revalidate(missionId)
+      .catch(() => undefined)
+      .finally(() => staleQueued.delete(missionId));
+  }
+  /** Settled-promises of every entry point still running, so `dispose` can wait for them. */
+  const inflight = new Set<Promise<unknown>>();
+  /** `mission:initiative` pairs already logged as `initiative_linked_elsewhere`. */
+  const warnedElsewhere = new Set<string>();
+
+  /** The posture the tick and a transition both run; its default provider falls back to the charter's machine default. */
+  const posturePorts: MissionPosturePorts | undefined = deps.posture && {
+    defaultSandboxProvider: async () =>
+      (await deps.defaultSandboxProvider?.()) ?? (await deps.posture?.defaultSandboxProvider()),
+    toolsInSandbox: (personalityId, provider) =>
+      deps.posture?.toolsInSandbox(personalityId, provider) ?? Promise.resolve(null),
+  };
+  const posturePort = posturePorts && createMissionPosture(posturePorts);
+
+  interface Built {
+    view: MissionStoreNoUpdate;
+    audit: MissionAudit;
+    machine: MissionStateMachine;
+    runner: MissionRunner;
+    charters: MissionCharterService;
+    act: ActParts;
+    questions: MissionDecisionService;
+    lander: MissionLander | undefined;
+    goalApprover: MissionGoalApprover | undefined;
+    atomic: <T>(fn: () => T) => T;
+    close(): void;
+  }
+  let built: Built | undefined;
+  let notify: MissionNotify | undefined;
+  let sendQuestionCard: SendQuestionCard | undefined;
+
+  /** Runs `fn` as an entry point `dispose` waits for. */
+  async function guarded<T>(fn: () => Promise<T>): Promise<T> {
+    const run = fn();
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    inflight.add(settled);
+    try {
+      return await run;
+    } finally {
+      inflight.delete(settled);
+    }
+  }
+
+  /** A detached woken turn: `dispose` waits for it like for an entry point, then closes the store. */
+  const trackDetached = (turn: Promise<void>): void => {
+    const settled = turn.catch(() => undefined);
+    inflight.add(settled);
+    void settled.then(() => inflight.delete(settled));
+  };
+
+  const goals: MissionGoalPort = createMissionGoalPort(
+    deps.goalStore,
+    (missionId) => {
+      const mission = build().view.getMission(missionId);
+      if (mission === null) throw new Error(`mission_not_found: ${missionId}`);
+      return mission.personalityId;
+    },
+    deps.startGoal ?? (async () => {}),
+  );
+
+  // Briefs and ideas: `compose-missions-initiative-ports.ts` (own-personality links only).
+  const { briefs, ideas, ownLinkedInitiatives, setBriefsReady } = createInitiativePorts({
+    initiatives,
+    view: () => build().view,
+  });
+
+  /** Opens the ledger. The disposer already exists, so a built store is always closed by it. */
+  const build = (): Built => {
+    if (disposed) throw new Error('missions_disposed: the missions runtime was disposed');
+    if (built) return built;
+    const store = new SQLiteMissionStore(dbPath);
+    try {
+      // The root owns closing the store (`built.close`); consumers get a view without `close`, and
+      // only the audit gets `appendEvent` (through the same handle as the machine, so events join
+      // the machine's transaction).
+      const view = createMissionStoreView(store);
+      const audit = new MissionAudit(createMissionAuditView(store));
+      const { machine, charterPort } = createMissionStateMachine({ store, audit });
+      const probes: PreflightProbes = {
+        personalityExists: async (id) => deps.personalities.get(id) !== undefined,
+        llmKeyPresent: unwired('llmKeyPresent'),
+        hasCrossFamilyJudge: unwired('hasCrossFamilyJudge'),
+        dockerRunning: unwired('dockerRunning'),
+        portFree: unwired('portFree'),
+        // The in-process answers a save asks: the registry and the posture. A probe the caller
+        // supplies wins; unset ports leave the check unchecked (a save never guesses).
+        ...(deps.codingAgents
+          ? { codingAgentRegistered: async (name: string) => deps.codingAgents?.has(name) ?? null }
+          : {}),
+        ...(deps.posture
+          ? {
+              personalityToolsInSandbox: (personalityId: string, provider: string) =>
+                deps.posture?.toolsInSandbox(personalityId, provider) ?? Promise.resolve(null),
+            }
+          : {}),
+        ...deps.probes,
+      };
+      const service = new MissionCharterService({
+        storage,
+        dataDir,
+        store: view,
+        audit,
+        machine,
+        charterPort,
+        constitution: readConstitution,
+        probes,
+        defaultSandboxProvider: deps.defaultSandboxProvider ?? (async () => undefined),
+        ...(deps.maxAvailableLevel !== undefined
+          ? { maxAvailableLevel: deps.maxAvailableLevel }
+          : {}),
+      });
+      const reporter =
+        deps.reportTurn === undefined
+          ? undefined
+          : new MissionReporter({
+              store: view,
+              audit,
+              turn: deps.reportTurn,
+              notify: () => notify,
+              now: deps.now ?? (() => new Date()),
+              timeZone: deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+              defaultReportTime: (id) => initiativeDigestTime(initiatives, storage, id),
+              ...(deps.isOwnerDm ? { ownerDm: deps.isOwnerDm } : {}),
+              ...(deps.reportTurnTimeoutMs !== undefined
+                ? { turnTimeoutMs: deps.reportTurnTimeoutMs }
+                : {}),
+              onError: (missionId, err) =>
+                log.warn(
+                  `mission ${missionId}: report: ${err instanceof Error ? err.message : String(err)}`,
+                ),
+            });
+      const act = buildActParts({
+        store,
+        view,
+        audit,
+        machine,
+        charters: service,
+        constitution: readConstitution,
+        defaultSandboxProvider:
+          posturePorts?.defaultSandboxProvider ??
+          deps.defaultSandboxProvider ??
+          (async () => undefined),
+        ...(posturePort ? { posture: posturePort } : {}),
+        ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
+        briefs,
+        goals,
+        estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
+        goalWorkOf: (goalId) => deps.goalStore.get(goalId),
+        // The same strength rule the review service locks by (`evaluateApproval`), on the goal's latest draft.
+        ...(deps.goalStore.latestDraft
+          ? {
+              draftStrongNow: (goalId: string) => {
+                const draft = deps.goalStore.latestDraft?.(goalId);
+                return draft != null && evaluateApproval(draft, 'never').strong;
+              },
+            }
+          : {}),
+        diagnose: diagnoseDepsOf(deps.goalStore, () => built?.questions),
+        onStale: scheduleRevalidate,
+        tokens: deps.githubTokens ?? UNBOUND_GITHUB_TOKENS,
+        gitExec: deps.gitExec,
+        ports: deps.ports,
+        ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+        ...(deps.maxAvailableLevel !== undefined
+          ? { maxAvailableLevel: deps.maxAvailableLevel }
+          : {}),
+      });
+      const bridge = act.bridge;
+      const think = buildThinkParts({
+        view,
+        audit,
+        store,
+        act,
+        charters: service,
+        deps,
+        questions: () => built?.questions,
+      });
+      const asking = buildQuestionParts({
+        ...think.questions,
+        view,
+        audit,
+        machine,
+        constitution: readConstitution,
+        ledger: act.ledger,
+        atomic: (fn) => store.atomic(fn),
+        ownerChannelOf: async (id) => (await service.load(id))?.delivery?.owner_channel ?? null,
+        notify: () => notify,
+        sendCard: () => sendQuestionCard,
+      });
+      const runner = new MissionRunner({
+        versions: asking.versions,
+        ...think.runner,
+        ...(bridge
+          ? {
+              act: {
+                run: async (mission, charter) => {
+                  setBriefsReady(await initiatives.ready());
+                  return bridge.run(mission, charter);
+                },
+              },
+            }
+          : {}),
+        ...(reporter ? { reporter } : {}),
+        store: view,
+        machine,
+        audit,
+        charters: {
+          revalidate: (id, snapshot) => revalidateHeld(id, snapshot),
+          load: (id) => service.load(id),
+        },
+        constitution: readConstitution,
+        goals,
+        ...(posturePort ? { posture: posturePort } : {}),
+        ...(deps.codingAgents ? { codingAgents: deps.codingAgents } : {}),
+        think: {
+          available: async () => {
+            const ready = await initiatives.ready();
+            setBriefsReady(ready);
+            return ready;
+          },
+          briefs,
+          ideas,
+        },
+        ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+        estimateUsd: deps.estimateUsd ?? goalEstimateUsd,
+        onError: (missionId, err) =>
+          log.warn(`mission ${missionId}: ${err instanceof Error ? err.message : String(err)}`),
+      });
+      built = {
+        view,
+        machine,
+        audit,
+        runner,
+        charters: service,
+        act,
+        questions: asking.questions,
+        lander: think.runner.lander,
+        goalApprover: think.runner.goalApprover,
+        atomic: (fn) => store.atomic(fn),
+        close: () => store.close(),
+      };
+      return built;
+    } catch (err) {
+      store.close();
+      throw err;
+    }
+  };
+
+  /** The circuit breaker's tick pass (Task 3.3), built once; reads `build()` lazily. */
+  const breakerPass = createBreakerPass({
+    built: build,
+    constitution: readConstitution,
+    notify: () => notify,
+    atomic: (fn) => build().atomic(fn),
+    warn: (m) => log.warn(m),
+  });
+
+  /** True while nothing is built, missions are off and no ledger exists: nothing to do, nothing to open. */
+  async function inert(): Promise<boolean> {
+    if (built) return false;
+    if ((await readConstitution()).missions?.enabled === true) return false;
+    return !(await storage.exists(dbPath));
+  }
+
+  /** A mission whose row is live: present and not stopped or ended. */
+  const isLive = (missionId: string): boolean => {
+    const state = build().view.getMission(missionId)?.state;
+    return state !== undefined && state !== 'stopped' && state !== 'ended';
+  };
+
+  /** Links every initiative the charter lists and unlinks the rest this mission holds; one `fyi` per change. */
+  async function reconcile(
+    missionId: string,
+    listed: readonly string[],
+    actor: MissionActor,
+    confirm: boolean,
+  ): Promise<LinkSummary> {
+    const summary: LinkSummary = { linked: [], unlinked: [], refused: [] };
+    if (!(await initiatives.ready())) {
+      // No ledger: nothing to link, and opening it here would create it.
+      for (const initiativeId of listed)
+        summary.refused.push({ initiativeId, code: 'initiative_unknown' });
+      return summary;
+    }
+    const { audit } = build();
+    const note = (target: string, payload: Record<string, unknown>) =>
+      audit.append({
+        missionId: target,
+        kind: 'fyi',
+        actor,
+        payload: { initiative_link: true, ...payload },
+      });
+    const want = new Set(listed);
+    for (const initiativeId of want) {
+      const owner = initiatives.missionLinks.linkOf(initiativeId);
+      if (owner === missionId) continue;
+      if (initiatives.store.getInitiative(initiativeId) === null) {
+        summary.refused.push({ initiativeId, code: 'initiative_unknown' });
+        continue;
+      }
+      // Enforced here and by `ownLinkedInitiatives`; pinned by `compose-missions-links.test.ts`,
+      // "refuses to link an initiative of another personality".
+      if (
+        initiatives.store.getInitiative(initiativeId)?.personalityId !==
+        build().view.getMission(missionId)?.personalityId
+      ) {
+        summary.refused.push({ initiativeId, code: 'initiative_wrong_personality' });
+        continue;
+      }
+      // A holder that is stopped, ended or missing holds nothing: its link is stale, not "elsewhere".
+      if (owner !== null && isLive(owner) && !confirm) {
+        summary.refused.push({ initiativeId, code: 'initiative_linked_elsewhere' });
+        const key = `${missionId}\u0000${initiativeId}`;
+        if (!warnedElsewhere.has(key)) {
+          warnedElsewhere.add(key);
+          log.warn(
+            `mission ${missionId}: initiative ${initiativeId} is linked to ${owner}; the owner must confirm the move`,
+          );
+        }
+        continue;
+      }
+      // Event first, then the link: a crash between them is healed by the next reconcile.
+      note(missionId, {
+        change: 'linked',
+        initiative_id: initiativeId,
+        ...(owner ? { from_mission: owner } : {}),
+      });
+      if (owner !== null && build().view.getMission(owner) !== null) {
+        note(owner, { change: 'unlinked', initiative_id: initiativeId, to_mission: missionId });
+      }
+      initiatives.store.setMissionLink(initiativeId, missionId);
+      summary.linked.push(initiativeId);
+    }
+    for (const initiativeId of initiatives.missionLinks.linkedTo(missionId)) {
+      if (want.has(initiativeId)) continue;
+      note(missionId, { change: 'unlinked', initiative_id: initiativeId });
+      initiatives.store.setMissionLink(initiativeId, null);
+      summary.unlinked.push(initiativeId);
+    }
+    return summary;
+  }
+
+  const reconcileQuietly = async (missionId: string, listed: readonly string[]): Promise<void> => {
+    try {
+      await reconcile(missionId, listed, 'system', false);
+    } catch (err) {
+      log.warn(
+        `mission ${missionId}: link reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  type Locked<T> =
+    | { held: true; value: T }
+    | { held: false; holderPid: number | null; message: string };
+
+  /** Runs `fn` holding the mission write lock; `held: false` when the lock stayed busy for `writeLockWaitMs`. */
+  async function withWriteLock<T>(fn: () => Promise<T>): Promise<Locked<T>> {
+    const lock = await tryAcquireMissionWriteLock(dataDir, deps.writeLockWaitMs ?? 15_000);
+    if (!lock.ok) return { held: false, holderPid: lock.holderPid, message: lock.message };
+    try {
+      return { held: true, value: await fn() };
+    } finally {
+      lock.release();
+    }
+  }
+
+  /** `MissionReporter`'s lock for its own store writes, after its turn: waits like any other write. */
+  const reportLock: ReportLock = async (fn) => {
+    const done = await withWriteLock(async () => fn());
+    return done.held ? { held: true, value: done.value } : { held: false };
+  };
+
+  /** `revalidate` for a caller that already holds the lock (the tick). */
+  async function revalidateHeld(
+    missionId: string,
+    snapshot?: Constitution,
+  ): Promise<RevalidateResult> {
+    const result = await build().charters.revalidate(missionId, snapshot);
+    if (result.ok) await reconcileQuietly(missionId, result.charter.initiatives ?? []);
+    return result;
+  }
+
+  const busy = (message: string) => failed('missions_busy', message);
+
+  /** `settleGoal` and `landNow` (A3): the write lock now or a retry, never a wait (`compose-missions-settle.ts`). */
+  const settling = createSettleRuntime(deps, {
+    built: build,
+    readConstitution,
+    guarded,
+    inert,
+    disposed: () => disposed,
+  });
+
+  /** `posture_*` / `coding_agent_unknown` before a level 1+ mission moves to `active` (`compose-missions-may-act.ts`). */
+  const assertMayAct = createAssertMayAct({
+    built: build,
+    posture: posturePort,
+    codingAgents: deps.codingAgents,
+  });
+
+  const wake = createWakeRuntime({
+    built: () => build(),
+    inert,
+    guarded,
+    withLock: withWriteLock,
+    estimateUsd: () => DEFAULT_ESTIMATE_USD,
+    turn: deps.wakeTurn,
+    track: trackDetached,
+    signal: disposeController.signal,
+    warn: (m) => log.warn(m),
+  });
+  const runtime: MissionsRuntime = {
+    tick: createMissionTick({
+      guarded,
+      disposed: () => disposed,
+      hasBuilt: () => built !== undefined,
+      readConstitution,
+      storage,
+      dbPath,
+      dataDir,
+      build,
+      goalHold: deps.goalHold && { ...deps.goalHold, list: (o) => deps.goalStore.list(o) },
+      breakerPass,
+      wake,
+      reconcileQuietly,
+      reportLock,
+      signal: disposeController.signal,
+      warn: (m) => log.warn(m),
+    }),
+
+    save: (input) =>
+      guarded(async (): Promise<MissionsSaveResult> => {
+        if (disposed) return DISPOSED;
+        if (await inert()) return DISABLED;
+        const done = await withWriteLock(() => saveHeld(input));
+        return done.held ? done.value : busy(done.message);
+      }),
+
+    revalidate: (missionId, snapshot) =>
+      guarded(async (): Promise<RevalidateResult> => {
+        if (disposed) return DISPOSED;
+        // Revalidating pauses missions and moves links; while missions are off the tick's kill
+        // switch owns that, so the public entry point does nothing.
+        if ((await readConstitution()).missions?.enabled !== true) return DISABLED;
+        const done = await withWriteLock(() => revalidateHeld(missionId, snapshot));
+        return done.held ? done.value : busy(done.message);
+      }),
+
+    transition: (missionId, change, actor, extra) =>
+      guarded(async () => {
+        // Throws on an illegal move, like the machine; `null` means the lock was busy.
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) throw new Error(`${DISABLED.code}: ${DISABLED.message}`);
+        const done = await withWriteLock(async () => {
+          // The ceiling is read inside the lock, so it is the one the machine's count is compared to.
+          const maxActive = (await readConstitution()).missions?.maxConcurrent;
+          // Activate and resume: a level 1+ mission needs its sandbox posture and a registered
+          // coding agent BEFORE the row moves, so a refusal leaves the mission as it was.
+          if (change.state === 'active') await assertMayAct(missionId);
+          const moved = build().machine.transition(
+            missionId,
+            change.state === 'active' && maxActive !== undefined && change.maxActive === undefined
+              ? { ...change, maxActive }
+              : change,
+            actor,
+            extra,
+          );
+          // A stopped or ended mission holds no initiative: release its links, one `fyi` each.
+          if (moved.state === 'stopped' || moved.state === 'ended') {
+            await reconcileQuietly(missionId, []);
+          }
+          // Activating or resuming revalidates in the same lock, so a mission whose charter no
+          // longer validates (or whose file changed while it was paused) is back to `paused`
+          // before this call returns, not at the next tick. Pinned by compose-missions-lifecycle.test.ts,
+          // "activation and resume revalidate synchronously".
+          if (moved.state === 'active') {
+            // The row is already `active` here. A revalidation that throws, or that reports a
+            // failure without pausing (`stale`), must not leave it active: pause it first.
+            let failure: { thrown: unknown } | { code: string; message: string } | null = null;
+            try {
+              const checked = await revalidateHeld(missionId);
+              if (!checked.ok) failure = { code: checked.code, message: checked.message };
+            } catch (err) {
+              failure = { thrown: err };
+            }
+            if (failure !== null) {
+              const row = build().view.getMission(missionId);
+              if (row?.state === 'active') {
+                build().machine.transition(
+                  missionId,
+                  {
+                    state: 'paused',
+                    pausedReason: {
+                      code: 'charter_invalid',
+                      message:
+                        'thrown' in failure
+                          ? 'revalidation on resume failed'
+                          : `${failure.code}: ${failure.message}`,
+                    },
+                  },
+                  'system',
+                );
+              }
+              if ('thrown' in failure) throw failure.thrown;
+            }
+            return build().view.getMission(missionId) ?? moved;
+          }
+          return moved;
+        });
+        return done.held ? done.value : null;
+      }),
+
+    open: () =>
+      guarded(async (): Promise<MissionsParts> => {
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) return { view: EMPTY_VIEW };
+        return { view: readView(build().view) };
+      }),
+    decideIdea: (missionId, itemId, decision, actor, reason) =>
+      guarded(async () => {
+        if (disposed) throw new Error(`${DISPOSED.code}: ${DISPOSED.message}`);
+        if (await inert()) throw new Error(`${DISABLED.code}: ${DISABLED.message}`);
+        const done = await withWriteLock(async () =>
+          build().machine.decideIdea(missionId, itemId, decision, actor, reason),
+        );
+        return done.held ? done.value : null;
+      }),
+    setNotify(next) {
+      notify = next;
+    },
+    setQuestionCardSender(next) {
+      sendQuestionCard = next;
+    },
+    settleGoal: settling.settleGoal,
+    landNow: settling.landNow,
+    enqueueWake: wake.enqueue,
+    recentWakes: wake.recent,
+    exportExtras: exportExtrasOf(guarded, inert, build, readConstitution, deps.goalAudit),
+    liveOf: liveOfRuntime(guarded, inert, build, readConstitution, deps),
+    ...questionMethods({
+      guarded,
+      disposed: () => disposed,
+      inert,
+      locked: withWriteLock,
+      build: () => build(),
+      refusals: { disabled: DISABLED, disposed: DISPOSED },
+      landNow: settling.landNow,
+    }),
+    ports: {
+      briefs,
+      goals,
+      ideas,
+    },
+    act: createMissionActRuntime({
+      built: () => build(),
+      inert,
+      constitution: readConstitution,
+      sessionKeyOf: deps.sessionKeyOf ?? (async () => null),
+      goalStore: deps.goalStore,
+      codingAgents: deps.codingAgents,
+      posture: posturePorts,
+      defaultSandboxProvider: deps.defaultSandboxProvider,
+      onGoalCompleted: (missionId) => void runtime.landNow(missionId),
+    }),
+    dispose() {
+      disposed = true;
+      disposeController.abort();
+      settling.dispose();
+      disposal ??= (async () => {
+        // Entry points that started before the flag keep running; wait until none is left.
+        while (inflight.size > 0) await Promise.allSettled([...inflight]);
+        built?.close();
+        built = undefined;
+      })();
+      return disposal;
+    },
+  };
+  // Registered before anything can be built, so a store opened later is always closed by it.
+  deps.disposers.push('missions', () => runtime.dispose());
+  return runtime;
+
+  async function saveHeld(input: MissionsSaveInput): Promise<MissionsSaveResult> {
+    const parsed = parseCharter(input.yaml);
+    const confirm = input.confirmLinkElsewhere === true && isOwnerActor(input.actor);
+    const charters = build().charters;
+    if (parsed.ok && (await initiatives.ready())) {
+      const taken = (parsed.charter.initiatives ?? []).filter((id) => {
+        const owner = initiatives.missionLinks.linkOf(id);
+        return owner !== null && owner !== parsed.charter.id && isLive(owner);
+      });
+      if (taken.length > 0 && !confirm) {
+        return {
+          ok: false,
+          code: 'initiative_linked_elsewhere',
+          message: `${taken.join(', ')} already linked to another mission; the owner must confirm`,
+        };
+      }
+    }
+    const saved = await charters.save(input);
+    if (!saved.ok) return saved;
+    const listed = parsed.ok ? (parsed.charter.initiatives ?? []) : [];
+    try {
+      const links = await reconcile(saved.mission.id, listed, input.actor.id, confirm);
+      return { ...saved, links };
+    } catch (err) {
+      // The charter is committed; the next revalidate completes the links.
+      log.warn(
+        `mission ${saved.mission.id}: link reconcile failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { ...saved, links: { linked: [], unlinked: [], refused: [] } };
+    }
+  }
+}

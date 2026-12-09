@@ -3,12 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../canonical';
 import { serializeListing } from '../manifest-listing';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   cas,
   evidence,
   type FakeSandbox,
   IMG,
+  infraFlagged,
   LISTING,
   lockedGoal,
   STRONG,
@@ -43,7 +44,7 @@ describe('createGoalVerifier', () => {
     }
     const flagged = async (goal: Goal, attemptN = 1) => {
       const r = await verifyOnce(goal, { attemptN });
-      return { r, flagged: (r.flags ?? []).includes('test_infra_changed') };
+      return { r, flagged: infraFlagged(r) };
     };
 
     it('E1 a one-line scripts object that is edited is flagged', async () => {
@@ -86,7 +87,7 @@ describe('createGoalVerifier', () => {
       expect(r.reviewReason).toContain('.gitattributes');
     });
 
-    it('E4 a patched dependency or installer config is test_infra_changed', async () => {
+    it('E4 a patched dependency or installer config is flagged for review', async () => {
       const goal = await baselined(spec([STRONG]));
       const cases = [
         ['node_modules/vitest/dist/cli.js'],
@@ -145,7 +146,7 @@ describe('createGoalVerifier', () => {
       ['imports', { imports: { '#x': './forge.js' } }],
       ['bin', { bin: { vitest: './forge.js' } }],
       ['main', { main: 'forge.js' }],
-    ])('P27 a changed %s is test_infra_changed', async (_n, extra) => {
+    ])('P27 a changed %s is flagged for review', async (_n, extra) => {
       const goal = await baselinedWithPackages({ 'package.json': pkg({ test: 'vitest run' }) });
       fake().files.set('package.json', pkg({ test: 'vitest run' }, extra));
       sandbox.diffResult = { text: '', changedPaths: ['package.json'], truncated: false };
@@ -182,7 +183,7 @@ describe('createGoalVerifier', () => {
       '.venv/lib/python3.12/site-packages/pytest/__init__.py',
       'x/evil.pth',
       'sitecustomize.py',
-    ])('P27 a changed %s is test_infra_changed', async (path) => {
+    ])('P27 a changed %s is flagged for review', async (path) => {
       const goal = await baselined(spec([STRONG]));
       sandbox.diffResult = { text: '', changedPaths: [path], truncated: false };
       const { r, flagged: f } = await flagged(goal);
@@ -351,7 +352,7 @@ describe('createGoalVerifier', () => {
     });
 
     it('a baseline with no manifests copy is flagged, never trusted', async () => {
-      const goal = await lockedGoal(spec([STRONG]));
+      const goal = await lockedGoal(spec([STRONG]), { lockedPaths: ['a.test.ts'] });
       const m = await sandbox.manifest();
       const text = JSON.stringify({ v: 1, gitHead: m.gitHead, listing: m.listing });
       await evidence.putLockedFile({

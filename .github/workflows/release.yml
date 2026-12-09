@@ -50,6 +50,8 @@ jobs:
         if: env.SKIP_RELEASE != 'true'
         # G7 from the gate model — full check gate before any irreversible step.
         run: pnpm check
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Bundle deps declared
         if: env.SKIP_RELEASE != 'true'

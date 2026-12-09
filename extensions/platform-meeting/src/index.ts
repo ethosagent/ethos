@@ -7,6 +7,14 @@
 export { CaptionParser, parseCaptions, type TranscriptEntry } from './caption-parser';
 export type { MeetingClient, MeetingJoinOptions, RawCaptionFragment } from './meeting-client';
 export {
+  type AddressedAnswerResult,
+  type AddressedMissionAnswersDeps,
+  type AddressedMissionPort,
+  type AddressedMissionQuestion,
+  type AddressedOwnerActor,
+  createAddressedMissionAnswers,
+} from './mission-yes-no';
+export {
   type BuildTranscriptInput,
   buildTranscriptArtifact,
   createMemoryTranscriptWriter,

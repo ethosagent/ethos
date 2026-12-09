@@ -26,6 +26,7 @@ import { classifyDiscordStartError, isPermanentDiscordError } from './errors';
 import { buildModal, registerInteractionHandler, toActionRowBuilder } from './events/interactions';
 import { registerEditHandler, registerMessageHandler } from './events/messages';
 import { toNativeMarkdown } from './format';
+import { DiscordMissionCards } from './mission-card';
 import { discord } from './sdk';
 import { BackfillStateStore } from './store/backfill-state';
 import { ThreadStateStore } from './store/thread-state';
@@ -232,6 +233,10 @@ export class DiscordAdapter
   private commandContext?: CommandContext;
 
   private readonly pendingInteractions = new Map<string, Interaction>();
+  /** Mission cards (mission-card.ts): the gateway's `sendMissionCard` and the host's `onMissionAction`. */
+  readonly missions = new DiscordMissionCards(() => this.client);
+  readonly sendMissionCard = this.missions.send;
+  readonly onMissionAction = this.missions.onAction;
   /**
    * V2-RT-1 — `start()` is re-entrant: the gateway's adapter-start retry
    * (`retryAdapterStart`, apps/ethos/src/commands/gateway-adapters.ts) calls it again on
@@ -363,6 +368,7 @@ export class DiscordAdapter
       registerInteractionHandler(this.client, {
         pendingInteractions: this.pendingInteractions,
         onClarifyInteraction: (raw) => this.clarifyInteractionHandler?.(raw),
+        onMissionTap: this.missions.tap,
         onCommand: (payload, interaction) => this.handleCommand(payload, interaction),
         onApprovalDecision: (approvalId, decision, userId, interaction) => {
           this.handleApprovalDecision(approvalId, decision, userId, interaction);
@@ -674,27 +680,20 @@ export class DiscordAdapter
   }
 
   async ackButtonClick(input: { interactionId: string; interactionToken: string }): Promise<void> {
-    void input.interactionToken;
-    const pending = this.pendingInteractions.get(input.interactionId);
-    if (!pending?.isButton()) return;
-    this.pendingInteractions.delete(input.interactionId);
-    try {
-      await pending.deferUpdate();
-    } catch {
-      // Best-effort
-    }
+    await this.ackPending(input.interactionId, 'button');
   }
 
   async ackModalSubmit(input: { interactionId: string; interactionToken: string }): Promise<void> {
-    void input.interactionToken;
-    const pending = this.pendingInteractions.get(input.interactionId);
-    if (!pending?.isModalSubmit()) return;
-    this.pendingInteractions.delete(input.interactionId);
-    try {
-      await pending.deferUpdate();
-    } catch {
-      // Best-effort
-    }
+    await this.ackPending(input.interactionId, 'modal');
+  }
+
+  /** Defer the pending interaction of that kind, once; best-effort (the click may have expired). */
+  private async ackPending(id: string, kind: 'button' | 'modal'): Promise<void> {
+    const p = this.pendingInteractions.get(id);
+    const pending = kind === 'button' ? (p?.isButton() ? p : null) : p?.isModalSubmit() ? p : null;
+    if (!pending) return;
+    this.pendingInteractions.delete(id);
+    await pending.deferUpdate().catch(() => undefined);
   }
 
   onClarifyInteraction(handler: (raw: DiscordClarifyInteraction) => void): void {

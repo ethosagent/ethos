@@ -35,6 +35,7 @@ function setup(
   status = 'planning',
   locked = false,
   creatorDraft = false,
+  origin?: string,
 ) {
   const drafts: GoalCheckDraft[] = [];
   const saveDraft = (input: Omit<GoalCheckDraft, 'rev' | 'createdAt'>): GoalCheckDraft => {
@@ -51,7 +52,7 @@ function setup(
         : (drafts[drafts.length - 1] ?? null),
   } as unknown as GoalVerificationStore;
   const goals = {
-    get: (id: string) => (id === 'g1' ? { id, status } : null),
+    get: (id: string) => (id === 'g1' ? { id, status, ...(origin ? { origin } : {}) } : null),
   } as unknown as GoalStore;
   const deps: ProposeChecksDeps = {
     verification,
@@ -68,6 +69,22 @@ function setup(
 function ctx(sessionKey: string): ToolContext {
   return { sessionKey, personalityId: 'eng' } as unknown as ToolContext;
 }
+
+describe('goal_propose_checks scope', () => {
+  it('writes only for the calling session goal; a goalId argument for another goal is ignored', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute({ ...GOOD, goalId: 'g2', goal_id: 'g2' }, ctx('goal:g1:plan'));
+    expect(res.ok).toBe(true);
+    expect(drafts.map((d) => d.goalId)).toEqual(['g1']);
+  });
+
+  it('refuses a session that is not a planning session of a goal', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(GOOD, ctx('goal:g2:attempt-1'));
+    expect(res.ok).toBe(false);
+    expect(drafts).toEqual([]);
+  });
+});
 
 describe('goalIdFromPlanSession', () => {
   it('extracts the goal id from a planning session key only', () => {
@@ -194,6 +211,30 @@ describe('goal_propose_checks', () => {
     expect(drafts).toHaveLength(0);
   });
 
+  it('refuses allowPrivateNetwork on a mission goal (mission_private_network_use_grant), allows it elsewhere', async () => {
+    const priv = {
+      checks: [
+        {
+          id: 'h',
+          kind: 'http',
+          description: 'local app is up',
+          method: 'GET',
+          url: 'http://localhost:3000/',
+          expectStatus: 200,
+          allowPrivateNetwork: true,
+        },
+      ],
+      rubric: [],
+    };
+    const mission = setup('optional', 'planning', false, false, 'mission:m1');
+    const res = await mission.tool.execute(priv, ctx('goal:g1:plan'));
+    expect(res).toMatchObject({ ok: false, code: 'input_invalid' });
+    if (!res.ok) expect(res.error).toContain('mission_private_network_use_grant');
+    expect(mission.drafts).toHaveLength(0);
+    const plain = setup('optional', 'planning', false, false, 'cli');
+    expect((await plain.tool.execute(priv, ctx('goal:g1:plan'))).ok).toBe(true);
+  });
+
   it('refuses notes over the length cap', async () => {
     const { tool, drafts } = setup();
     const res = await tool.execute({ ...GOOD, notes: 'n'.repeat(301) }, ctx('goal:g1:plan'));
@@ -227,6 +268,50 @@ describe('goal_propose_checks', () => {
     expect(drafts).toHaveLength(2);
   });
 
+  it('stores egress for an install test check (the signup-integration shape)', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'test',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm vitest run',
+            lockFiles: ['src/signup.test.ts'],
+            report: 'junit',
+            network: 'egress',
+          },
+        ],
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ kind: 'test', network: 'egress' });
+    if (res.ok) expect(JSON.parse(res.value).tier).toBe('T1');
+  });
+
+  it('upgrades an install test check that omitted network', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'test',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm vitest run',
+            lockFiles: ['src/signup.test.ts'],
+            report: 'junit',
+          },
+        ],
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ kind: 'test', network: 'egress' });
+  });
+
   it('required mode: a rubric-only draft warns it cannot auto-complete', async () => {
     const { tool } = setup('required');
     const res = await tool.execute({ checks: [], rubric: GOOD.rubric }, ctx('goal:g1:plan'));
@@ -235,6 +320,34 @@ describe('goal_propose_checks', () => {
       expect(JSON.parse(res.value).warnings.join(' ')).toContain(
         'cannot auto-complete without an executable check',
       );
+    }
+  });
+
+  it('stores an install command with network egress, noted in the draft notes and the warnings', async () => {
+    const { tool, drafts } = setup();
+    const res = await tool.execute(
+      {
+        checks: [
+          {
+            id: 'signup-integration',
+            kind: 'command',
+            description: 'signup flow passes',
+            run: 'corepack enable && pnpm install --frozen-lockfile && pnpm test',
+            stdout: { op: 'contains', value: 'passed' },
+          },
+        ],
+        notes: 'why these checks',
+      },
+      ctx('goal:g1:plan'),
+    );
+    expect(res.ok).toBe(true);
+    const note = 'check signup-integration installs dependencies, so its network was set to egress';
+    expect(drafts[0]?.spec.checks[0]).toMatchObject({ network: 'egress' });
+    expect(drafts[0]?.notes).toBe(`why these checks\n${note}`);
+    if (res.ok) {
+      const out = JSON.parse(res.value);
+      expect(out.tier).toBe('T1');
+      expect(out.warnings).toContain(note);
     }
   });
 });

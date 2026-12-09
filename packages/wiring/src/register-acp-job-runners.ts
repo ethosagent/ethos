@@ -1,4 +1,14 @@
-import { type AcpGatePolicy, AcpJobRunner } from '@ethosagent/execution-coding-agents';
+import {
+  type AcpGatePolicy,
+  AcpJobRunner,
+  type AcpMissionDeps,
+  ethosToolsForAcpKind,
+} from '@ethosagent/execution-coding-agents';
+import {
+  BUILTIN_CODING_AGENT,
+  createMissionAcpGate,
+  type MissionAcpGateDeps,
+} from '@ethosagent/mission-runner';
 import type {
   ExecutionBackend,
   JobRunnerFactoryContext,
@@ -31,6 +41,29 @@ export interface RegisterAcpJobRunnersDeps {
   /** The shared `InteractionRouter`-backed gate — same instance every registered agent uses. */
   gate: AcpGatePolicy;
   logger: Logger;
+  /**
+   * Mission jobs (Task 2.4b): a job `resolve` maps to a mission goal runs in the mission's sandbox
+   * box and its tool calls pass the mission grant (`createMissionAcpWrap`). Absent: every job takes
+   * the docker path, as before.
+   */
+  mission?: AcpMissionDeps;
+}
+
+/**
+ * The `AcpMissionDeps.wrapGate` for a mission: the mission grant gate over the router gate, with the
+ * ACP-kind-to-Ethos-tool table `createPersonalityGate` reads (`ethosToolsForAcpKind`), so the two
+ * gates classify a call by the same table. `AcpJobRunner.streamMission` puts `createPersonalityGate`
+ * OUTSIDE it and passes the mission id, so deny rules and the toolset refuse first
+ * (`mission-acp-gate-order.test.ts`, `runner-mission.test.ts`).
+ */
+export function createMissionAcpWrap(
+  deps: Omit<MissionAcpGateDeps, 'ethosToolsFor'>,
+): AcpMissionDeps['wrapGate'] {
+  const wrap = createMissionAcpGate({
+    ...deps,
+    ethosToolsFor: (req) => ethosToolsForAcpKind(req.kind),
+  });
+  return (inner, missionId) => wrap(inner, missionId);
 }
 
 /**
@@ -43,8 +76,20 @@ export interface RegisterAcpJobRunnersDeps {
  * extraction) so the roster-to-registration mapping is unit-testable without
  * needing a live docker daemon, a real `InteractionRouter`, or the rest of
  * `createAgentLoop`'s machinery — see `__tests__/register-acp-job-runners.test.ts`.
+ *
+ * Returns the runner names registered WITH the mission deps (empty when `deps.mission` is absent):
+ * the set a mission's `codingAgents` registry binds to, not `JobRunnerRegistry.list()`, which also
+ * holds runners that cannot run a mission's agent (`mission-acp-gate-order.test.ts`).
  */
-export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Promise<void> {
+export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Promise<string[]> {
+  const missionRunners: string[] = [];
+  // `ethos` is the built-in mission coder (`BUILTIN_CODING_AGENT`): an ACP runner of that name
+  // would shadow it in `workspace.coding_agent`. Pinned by `register-acp-job-runners.test.ts`.
+  if (Object.hasOwn(deps.acpAgents, BUILTIN_CODING_AGENT)) {
+    throw new Error(
+      `background.acp.agents.${BUILTIN_CODING_AGENT}: "${BUILTIN_CODING_AGENT}" is the built-in mission coder; name the runner something else`,
+    );
+  }
   for (const [name, agentConfig] of Object.entries(deps.acpAgents)) {
     deps.jobRunners.register(
       name,
@@ -60,9 +105,12 @@ export async function registerAcpJobRunners(deps: RegisterAcpJobRunnersDeps): Pr
           name,
           gate: deps.gate,
           logger: deps.logger,
+          ...(deps.mission ? { mission: deps.mission } : {}),
         }),
     );
     const ctx: JobRunnerFactoryContext = { logger: deps.logger };
     await deps.jobRunners.resolve(name, ctx);
+    if (deps.mission) missionRunners.push(name);
   }
+  return missionRunners;
 }

@@ -156,4 +156,24 @@ describe('ApprovalsService — allowlist is scoped by personality', () => {
     expect(onDisk.entries.slice(0, 2)).toEqual(legacy.entries);
     expect(onDisk.entries[2]).toMatchObject({ personalityId: 'A', toolName: 'terminal' });
   });
+
+  // `storedDecision` is the one owner of the lease and allowlist lookup;
+  // `requestApproval` calls it, and so does the unattended-session hook.
+  it('storedDecision allows on an allowlist match with an audit row, null otherwise, and never parks', async () => {
+    await allowlist.add({
+      personalityId: 'A',
+      toolName: 'terminal',
+      scope: 'any-args',
+      args: null,
+    });
+    expect(await approvals.storedDecision(call({ personalityId: 'A' }))).toEqual({
+      decision: 'allow',
+    });
+    expect(rows.at(-1)).toMatchObject({ decision: 'auto', details: { decidedBy: 'allowlist' } });
+    const before = rows.length;
+    expect(await approvals.storedDecision(call({ personalityId: 'B' }))).toBeNull();
+    expect(await approvals.storedDecision(call({ personalityId: 'A', hardline: true }))).toBeNull();
+    expect(rows).toHaveLength(before);
+    expect(approvals.pendingCount()).toBe(0);
+  });
 });

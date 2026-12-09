@@ -13,6 +13,7 @@ import type {
 } from '@ethosagent/types';
 import { answerSuffix, GOAL_LIVE_STATUSES } from '@ethosagent/types';
 import { type AskResult, type AskState, askGoal, findAnswer, goalAskState } from './ask';
+import { budgetStopEvent, stopForBudget } from './budget-stop';
 import {
   type AcceptanceCheckExecutor,
   type CancelDecision,
@@ -29,15 +30,20 @@ import {
   preflightDraft,
   settleDrafting,
 } from './draft-checks';
+import { judgeScope, priorSpendUsd, stampSpend } from './goal-cost';
 import { GoalHookEmitter } from './goal-hooks';
+import { heldText, RunController, refusedByOwner } from './hold';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
-import { runPlanningPhase } from './plan-run';
+import { NO_WORK_NUDGE, noWorkVerifier, owesWork } from './no-work';
+import { runPlanningPhase, spent } from './plan-run';
 import { GOAL_AUTONOMY_DIRECTIVE, renderGoalPrompt } from './prompts';
 import {
   classifyFailure,
+  exhaustedInfo,
   isPlateau,
   judgedSpec,
   type RetryStrategy,
+  rejectionGaps,
   retryContextFor,
 } from './retry-context';
 import {
@@ -50,18 +56,21 @@ import {
 import {
   ArraySteerSink,
   abortedPromise,
-  COMPOUNDING_FAILURE_THRESHOLD,
   isTransientError,
   recoveryExhaustedText,
   recoveryJourneyText,
   recoveryReflection,
   type StopCause,
+  splitResult,
   TRANSIENT_RETRY_DELAYS_MS,
+  trackToolEnd,
+  verifyDonePayload,
 } from './run-support';
-import type { GoalVerifierPort, GoalVerifyResult } from './verifier-port';
+import { type GoalVerifierPort, type GoalVerifyResult, verifiedStamp } from './verifier-port';
 import { GoalWorkspaceHooks } from './workspace-port';
 
 export * from './ask';
+export { COST_CAP_PREFIX } from './budget-stop';
 export type {
   AcceptanceCheckExecutor,
   GoalRunnerConfig,
@@ -73,6 +82,7 @@ export type {
   DraftChecksResult,
   DraftChecksStart,
 } from './draft-checks';
+export { HELD_PREFIX } from './hold';
 export {
   type CheckJudge,
   type CheckJudgeInput,
@@ -92,18 +102,6 @@ export * from './workspace-port';
 /** Why `required` mode parks a goal that has no locked checks. */
 const REQUIRED_NO_LOCK =
   'goals.verifier.mode is required and this goal has no locked checks, so it cannot complete on its own';
-
-/**
- * One run's AbortController, carrying the lease that run holds in the store.
- * A lease is per RUN (`<runnerId>:<seq>`), so after cancel → resume on the same
- * runner the cancelled run, still unwinding, fails every lease check the
- * resumed run passes. Pinned by __tests__/cancel-lease.test.ts.
- */
-class RunController extends AbortController {
-  constructor(readonly lease: string) {
-    super();
-  }
-}
 
 export class GoalRunner {
   private store: LeasedGoalStore;
@@ -138,6 +136,7 @@ export class GoalRunner {
   private readonly ws: GoalWorkspaceHooks;
   private readonly verifierMode: GoalRunnerVerifierMode;
   private readonly verifier: GoalVerifierPort | undefined;
+  private readonly verifyOnly: GoalRunnerConfig['verifyOnly'];
 
   constructor(config: GoalRunnerConfig) {
     this.store = config.store;
@@ -151,10 +150,11 @@ export class GoalRunner {
     this.runPlan = config.runPlan;
     this.verifierMode = config.verifierMode ?? 'off';
     this.verifier = config.verifier;
+    this.verifyOnly = config.verifyOnly;
     this.judgeCheck = config.judgeCheck;
     this.sleep = config.sleepFn ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.execAcceptanceCheck = config.execAcceptanceCheck;
-    this.ws = new GoalWorkspaceHooks(config.workspace, config.logger, this.store);
+    this.ws = new GoalWorkspaceHooks(config, this.store);
   }
 
   /**
@@ -218,7 +218,8 @@ export class GoalRunner {
     extra?: Parameters<GoalStore['updateStatus']>[2],
   ): boolean {
     const lease = run?.lease ?? this.activeRuns.get(goalId)?.lease ?? this.ownerId;
-    const ok = this.store.updateRunStatus(goalId, lease, status, extra);
+    const stamped = stampSpend({ store: this.store, ws: this.ws }, goalId, status, extra);
+    const ok = this.store.updateRunStatus(goalId, lease, status, stamped);
     if (ok) this.ws.statusWritten(goalId, status, extra?.errorText, this.shuttingDown);
     return ok;
   }
@@ -368,9 +369,14 @@ export class GoalRunner {
     this.runs.add(settled);
   }
 
-  /** True when `controller`'s run was aborted by `shutdown()`. */
+  /** True when `controller`'s run was aborted by `shutdown()` or held by its owner (`hold`). */
   private stoppedByShutdown(controller: RunController): boolean {
-    return this.shuttingDown && controller.signal.aborted;
+    return controller.signal.aborted && (this.shuttingDown || controller.held !== undefined);
+  }
+
+  /** Park this runner's live run of `goalId` as `interrupted` for its owner; `resume` continues it (./hold). */
+  hold(goalId: string, reason: string): boolean {
+    return this.activeRuns.get(goalId)?.hold(reason) ?? false;
   }
 
   /** End a run `shutdown()` aborted as `interrupted` — unless it already left
@@ -388,7 +394,9 @@ export class GoalRunner {
       status === 'retrying'
     ) {
       this.setStatus(controller, goalId, 'interrupted', {
-        errorText: 'Interrupted: the runtime shut down',
+        errorText: controller.held
+          ? heldText(controller.held)
+          : 'Interrupted: the runtime shut down',
         ...(outputPartial ? { outputPartial } : {}),
       });
     }
@@ -532,7 +540,7 @@ export class GoalRunner {
     );
     if (!pre.ok) return pre;
     const controller = this.newRun();
-    if (!this.store.resumeForDrafting?.(goalId, controller.lease)) {
+    if (!this.store.resumeForDrafting?.(goalId, controller.lease, pre.fromParked)) {
       return { ok: false, reason: 'wrong_status' };
     }
     this.activeRuns.set(goalId, controller);
@@ -709,6 +717,7 @@ export class GoalRunner {
         store: this.store,
         ws: this.ws,
         runPlan: this.runPlan,
+        sleep: this.sleep,
         hooks: this.hooks,
         verifier: this.verifier,
         verifierMode: this.verifierMode,
@@ -798,6 +807,7 @@ export class GoalRunner {
     let turns = 0;
     let tools = 0;
     let costUsd = 0;
+    const priorUsd = priorSpendUsd(this.store, goal.id, n); // cap: plan + earlier attempts
     let inputTokens = 0;
     let outputTokens = 0;
     let pendingText = '';
@@ -808,6 +818,7 @@ export class GoalRunner {
     let transientRetries = 0;
     let transientRetryError: string | null = null;
     let lastToolError = '';
+    let nudged = false;
 
     // Track consecutive tool failures per tool (a success breaks the streak).
     // This runner-level streak catches failure loops the loop-level guards
@@ -869,7 +880,7 @@ export class GoalRunner {
             : {}),
           ...(goal.allowDangerousToolCalls ? { allowDangerousToolCalls: true } : {}),
         })) {
-          if (transientRetryError || fatalError !== undefined) continue;
+          if ((transientRetryError || fatalError !== undefined) && event.type !== 'usage') continue;
           // Coalesce text deltas into turn-grained checkpoints — never per-delta.
           if (event.type !== 'text_delta') flushText();
 
@@ -900,21 +911,9 @@ export class GoalRunner {
                 ok: event.ok,
                 durationMs: event.durationMs,
               });
-              if (event.ok === false) {
-                if (event.error) lastToolError = event.error;
-                const count = (consecutiveFailures.get(event.toolName) ?? 0) + 1;
-                consecutiveFailures.set(event.toolName, count);
-                if (!stopCause && count >= COMPOUNDING_FAILURE_THRESHOLD) {
-                  stopCause = {
-                    kind: 'failure-streak',
-                    tool: event.toolName,
-                    count,
-                    reason: `${event.toolName} failed ${count} times in a row`,
-                  };
-                }
-              } else {
-                consecutiveFailures.delete(event.toolName);
-              }
+              if (event.ok === false && event.error) lastToolError = event.error;
+              if (refusedByOwner(event.error)) controller.hold(event.error ?? '');
+              stopCause = trackToolEnd(consecutiveFailures, event, stopCause);
               break;
             case 'tool_progress':
               // Audience gate — only 'user' events surface; 'internal' is dropped.
@@ -944,13 +943,14 @@ export class GoalRunner {
                 outputTokens: event.outputTokens,
                 estimatedCostUsd: event.estimatedCostUsd,
               });
-              if (this.ws.overBudget(goal, costUsd)) {
+              if (this.ws.overBudget(goal, priorUsd + costUsd)) {
                 budgetCapped = true;
-                controller.abort();
+                stopForBudget(controller, this.ws, goal, priorUsd + costUsd);
               }
               break;
-            case 'error':
-              this.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
+            case 'error': {
+              const stopped = budgetStopEvent(controller.signal, event);
+              this.store.appendEvent(goal.id, 'error', stopped);
               if (
                 transientRetries < TRANSIENT_RETRY_DELAYS_MS.length &&
                 isTransientError(event.error, event.code)
@@ -960,8 +960,9 @@ export class GoalRunner {
                 transientRetryError = event.error;
                 break;
               }
-              fatalError = event.error;
+              fatalError = stopped.error;
               break;
+            }
             case 'done':
               // The whole reply — a `returnDirect` answer arrives only as
               // `done.text`, after any preamble THIS attempt streamed;
@@ -992,6 +993,7 @@ export class GoalRunner {
           const written = this.setStatus(controller, goal.id, 'failed', {
             errorText: fatalError,
             outputPartial: accumulated || output,
+            ...spent(costUsd),
           });
           if (written) this.notify.fireGoalFailed(goal, fatalError, accumulated || output);
           cleanupInjector?.();
@@ -1050,17 +1052,21 @@ export class GoalRunner {
           }
           // Recovery exhausted → terminal failure (owner decision: fail, don't ask).
           const errorText = recoveryExhaustedText(stopCause, recoveryCount);
-          const partial = accumulated || output;
-          if (
-            this.setStatus(controller, goal.id, 'failed', { errorText, outputPartial: partial })
-          ) {
-            this.notify.fireGoalFailed(goal, errorText, partial);
+          const failed = { errorText, outputPartial: accumulated || output, ...spent(costUsd) };
+          if (this.setStatus(controller, goal.id, 'failed', failed)) {
+            this.notify.fireGoalFailed(goal, errorText, failed.outputPartial);
           }
           cleanupInjector?.();
           this.release(goal.id, controller);
           return;
         }
 
+        // Clean done, but nothing was done: one nudge on this session (./no-work).
+        if (!nudged && owesWork(this.verifier, goal, tools, this.verifyOnly)) {
+          nudged = true;
+          currentMessage = NO_WORK_NUDGE;
+          continue;
+        }
         // Clean done (no unrecovered stop) → leave the recovery loop and proceed
         // to the normal judge/complete path.
         break;
@@ -1073,7 +1079,7 @@ export class GoalRunner {
         });
         this.setStatus(controller, goal.id, 'interrupted', {
           outputPartial: accumulated || output,
-          errorText: this.ws.budgetText(goal, costUsd),
+          errorText: this.ws.budgetText(goal, priorUsd + costUsd),
         });
         cleanupInjector?.();
         this.release(goal.id, controller);
@@ -1088,6 +1094,7 @@ export class GoalRunner {
       const written = this.setStatus(controller, goal.id, 'failed', {
         errorText: msg,
         outputPartial: accumulated || output,
+        ...spent(costUsd),
       });
       if (written) this.notify.fireGoalFailed(goal, msg, accumulated || output);
       cleanupInjector?.();
@@ -1124,7 +1131,6 @@ export class GoalRunner {
       turnCount: turns,
       toolCount: tools,
       tokenCount: inputTokens + outputTokens,
-      costUsd,
     });
 
     if (completionSummary !== undefined) {
@@ -1157,8 +1163,9 @@ export class GoalRunner {
       }
     }
 
-    const converged = await this.judgeAttempt(goal.id, n, output, completionSummary, controller);
-    if (converged) {
+    const idle = owesWork(this.verifier, goal, tools, this.verifyOnly);
+    const ok = await this.judgeAttempt(goal.id, n, output, completionSummary, controller, idle);
+    if (ok) {
       this.release(goal.id, controller);
       return;
     }
@@ -1331,15 +1338,18 @@ export class GoalRunner {
     output: string,
     summary?: string,
     run?: RunController,
+    noWork = false,
   ): Promise<boolean> {
     const goal = this.store.get(goalId);
     if (!goal) return false;
 
     // A goal with a lock is verified against it, by the verifier, never by the legacy judge. With no
     // lock (or no verifier wired) everything below is the pre-verifier path, unchanged (R14).
+    // `noWork`: the attempt did nothing, so a stand-in fails it without running the real checks.
     const lock = this.verifier ? (this.store.getLock?.(goalId) ?? null) : null;
     if (this.verifier && lock) {
-      return this.judgeLocked(goal, lock, attemptN, output, summary, run, this.verifier);
+      const v = noWork ? noWorkVerifier(this.verifier) : this.verifier;
+      return this.judgeLocked(goal, lock, attemptN, output, summary, run, v);
     }
     // `required` mode: no lock, no auto-complete (decisions D11, H1).
     const needsLock = this.verifier !== undefined && this.verifierMode === 'required';
@@ -1355,18 +1365,16 @@ export class GoalRunner {
     const exec = this.execAcceptanceCheck;
     // A judge model call is billed to this goal, never to whatever async
     // context the run started from (plan background-usage-accounting D10).
-    const verdict = await withUsageScope(
-      { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
-      () =>
-        judge(
-          { output, spec, goalText: goal.goalText },
-          {
-            ...(exec
-              ? { execCommand: (cmd) => exec(cmd, { personalityId: goal.personalityId, goalId }) }
-              : {}),
-            ...(this.judgeCheck ? { judgeCheck: this.judgeCheck } : {}),
-          },
-        ),
+    const verdict = await withUsageScope(judgeScope(this.store, goal), () =>
+      judge(
+        { output, spec, goalText: goal.goalText },
+        {
+          ...(exec
+            ? { execCommand: (cmd) => exec(cmd, { personalityId: goal.personalityId, goalId }) }
+            : {}),
+          ...(this.judgeCheck ? { judgeCheck: this.judgeCheck } : {}),
+        },
+      ),
     );
 
     this.store.updateAttempt(goalId, attemptN, {
@@ -1426,7 +1434,7 @@ export class GoalRunner {
 
     this.store.appendEvent(goalId, 'complete_rejected', {
       score: verdict.score,
-      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+      gaps: rejectionGaps(verdict),
     });
     this.setStatus(run, goalId, 'retrying');
 
@@ -1482,16 +1490,14 @@ export class GoalRunner {
 
     let result: GoalVerifyResult;
     try {
-      result = await withUsageScope(
-        { attribution: { sourceRef: goalId, personalityId: goal.personalityId } },
-        () =>
-          verifier.verify({
-            goal,
-            attemptN,
-            output,
-            ...(summary === undefined ? {} : { summary }),
-            signal,
-          }),
+      result = await withUsageScope(judgeScope(this.store, goal), () =>
+        verifier.verify({
+          goal,
+          attemptN,
+          output,
+          ...(summary === undefined ? {} : { summary }),
+          signal,
+        }),
       );
     } catch (err) {
       if (run && this.endIfStopped(goalId, run)) return false;
@@ -1508,27 +1514,24 @@ export class GoalRunner {
 
     if (!this.setStatus(run, goalId, 'judging')) return false;
 
-    const { decision, reviewReason, level, ...verdict } = result;
+    const { decision, reviewReason, level, verifiedSha, verdict } = splitResult(result);
     this.store.updateAttempt(goalId, attemptN, {
       verdict,
       outputMd: output,
       completedAt: Date.now(),
     });
-    this.store.appendEvent(goalId, 'verify_done', {
-      attemptN,
-      decision,
-      score: verdict.score,
-      lockSha256: lock.payloadSha256,
-      ...(level === undefined ? {} : { level }),
-      ...(reviewReason === undefined ? {} : { reason: reviewReason }),
-    });
+    this.store.appendEvent(
+      goalId,
+      'verify_done',
+      verifyDonePayload(attemptN, lock.payloadSha256, result),
+    );
 
     if (decision === 'converged') {
       if (
         this.setStatus(run, goalId, 'completed', {
           outputMd: output,
           completedAt: Date.now(),
-          verificationLevel: level ?? 'unverified',
+          ...verifiedStamp(level, verifiedSha),
         })
       ) {
         this.store.appendEvent(goalId, 'done', { score: verdict.score, attemptN });
@@ -1543,12 +1546,7 @@ export class GoalRunner {
     }
 
     if (attemptN >= goal.maxAttempts) {
-      if (
-        this.setStatus(run, goalId, 'exhausted', {
-          outputPartial: output,
-          verificationLevel: 'unverified',
-        })
-      ) {
+      if (this.setStatus(run, goalId, 'exhausted', exhaustedInfo(output, verdict))) {
         this.notify.fireGoalExhausted(goal, output, verdict);
       }
       return false;
@@ -1556,7 +1554,7 @@ export class GoalRunner {
 
     this.store.appendEvent(goalId, 'complete_rejected', {
       score: verdict.score,
-      gaps: verdict.perCriterion.filter((c) => c.gap).map((c) => c.gap),
+      gaps: rejectionGaps(verdict),
     });
     this.setStatus(run, goalId, 'retrying');
     return false;

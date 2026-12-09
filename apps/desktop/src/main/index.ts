@@ -20,6 +20,12 @@ import { showErrorWindow } from './error-window';
 import { registerGlobalShortcuts, unregisterGlobalShortcuts } from './global-shortcut';
 import { registerIpcHandlers } from './ipc';
 import { setKeychainValue } from './keychain';
+import { showMissionQuestionNotification } from './mission-notification';
+import {
+  createMissionQuestionPoller,
+  createMissionQuestionRpc,
+  MISSION_QUESTION_POLL_MS,
+} from './mission-question-poller';
 import { showMinimizeNotification } from './notifications';
 import { registerProtocolHandler } from './protocol-handler';
 import { registerQuickChatIpc, showQuickChat } from './quick-chat-window';
@@ -371,10 +377,41 @@ async function createWindow(): Promise<void> {
     await loadSpaUrl(mainWindow, actualPort);
   }
 
+  startMissionQuestionPolling();
   registerQuickChatIpc(mainWindow);
   if (desktopActivated) {
     registerGlobalShortcuts(mainWindow, showQuickChat);
   }
+}
+
+let missionPollTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * A newly opened mission question becomes one desktop notification (missions 5.5). Polls the
+ * `/rpc/missions/*` the SPA uses, over the session that already carries the `ethos_auth` cookie;
+ * the dedupe and the parsing live in `mission-question-poller.ts`. Started once, stopped at quit.
+ */
+function startMissionQuestionPolling(): void {
+  if (missionPollTimer) return;
+  const poller = createMissionQuestionPoller({
+    rpc: createMissionQuestionRpc(resolveBackendBaseUrl, (url, init) =>
+      session.defaultSession.fetch(url, { ...init, credentials: 'include' }),
+    ),
+    notify: (mission, parkedItem) => {
+      const win = mainWindow;
+      if (!win || win.isDestroyed()) return;
+      // The wire carries the codes as plain strings (no runtime guard narrows them to
+      // `MissionPauseCode`), and the sentence for a waiting question needs only the reason text.
+      showMissionQuestionNotification(win, {
+        mission: { ...mission, pausedReasonCode: null, stopReasonCode: null },
+        personalityName: mission.personalityName,
+        parkedItem,
+      });
+    },
+    onError: (err) => console.error('[ethos] mission question poll failed:', err),
+  });
+  void poller.tick();
+  missionPollTimer = setInterval(() => void poller.tick(), MISSION_QUESTION_POLL_MS);
 }
 
 app
@@ -513,6 +550,7 @@ app.on('before-quit', (event: { preventDefault: () => void }) => {
 
   unregisterGlobalShortcuts();
   destroyTray();
+  if (missionPollTimer) clearInterval(missionPollTimer);
   quitShutdown = (async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

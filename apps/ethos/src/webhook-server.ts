@@ -1,7 +1,15 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { InboundMessage, PlatformAdapter } from '@ethosagent/types';
+import type { InboundMessage, MissionWakePort, PlatformAdapter } from '@ethosagent/types';
 import { z } from 'zod';
+import { BodyTooLargeError, MISSION_BODY_MAX_BYTES, readBody } from './webhook-body';
+import { DEFAULT_HMAC_HEADER, hmacValid } from './webhook-hmac';
+import {
+  DEFAULT_EVENT_FIELD,
+  DEFAULT_EVENT_HEADER,
+  lookupPath,
+  routeMissionWebhook,
+} from './webhook-mission';
 
 /** Only `prompt` / `text` are consumed; identity is server-derived from the
  *  authenticated hookId, never the body. Unknown keys are ignored. */
@@ -58,6 +66,8 @@ export interface WebhookConfig {
    *  `hmac` is configured BOTH must pass. `secret` stays mandatory regardless.
    *  Absent → identical to today. */
   hmac?: WebhookHmacConfig;
+  /** Mission id: enqueue a wake-up instead of a turn (`routeMissionWebhook`). */
+  mission?: string;
   /** Per-hook request throttle. Absent → unlimited, today's behavior exactly
    *  (the bucket path never runs). Two IN-PROCESS buckets share these knobs:
    *  the per-hookId bucket, spent only by callers that passed the bearer
@@ -154,21 +164,6 @@ export type PrefilterRunner = (
  *  here — types-only import surface). */
 const PREFILTER_FILTERED_EXIT_CODE = 78;
 const DEFAULT_PREFILTER_TIMEOUT_SECONDS = 30;
-
-const DEFAULT_EVENT_HEADER = 'x-event-type';
-const DEFAULT_EVENT_FIELD = 'event';
-
-/** Dotted-path read over plain objects — `'meta.event'` walks `meta` then
- *  `event`. Returns undefined at the first segment that is not a key on a
- *  plain object, so arrays and primitives simply yield nothing. */
-function lookupPath(obj: unknown, path: string): unknown {
-  let current: unknown = obj;
-  for (const segment of path.split('.')) {
-    if (typeof current !== 'object' || current === null || Array.isArray(current)) return undefined;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
-}
 
 /** Node lowercases inbound header names, and a repeated header arrives as an
  *  array — take the first value in that case. */
@@ -304,17 +299,6 @@ function safeHookId(id: string): string {
   return id.replace(/[^\w.:-]/g, '?').slice(0, 64);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (chunk) => {
-      data += chunk;
-    });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
-  });
-}
-
 /** Constant-time bearer check. Guards length first — `timingSafeEqual` throws
  *  on mismatched buffer lengths. */
 function authorized(header: string | undefined, secret: string): boolean {
@@ -323,47 +307,6 @@ function authorized(header: string | undefined, secret: string): boolean {
   const expected = Buffer.from(secret);
   if (provided.length !== expected.length) return false;
   return timingSafeEqual(provided, expected);
-}
-
-const DEFAULT_HMAC_HEADER = 'x-signature';
-const DEFAULT_HMAC_ALGORITHM = 'sha256';
-
-/** Constant-time compare of two hex digests. Guards length first for the same
- *  reason `authorized()` does — `timingSafeEqual` throws on a length
- *  mismatch, and a thrown check is a 500, not a rejection. */
-function digestMatches(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
-/**
- * Verify a payload signature over the RAW request body.
- *
- * Accepts a match against `cfg.secret` or, when set, `cfg.previousSecret` —
- * the rotation window, so an operator can roll the sender's secret without a
- * synchronized cutover.
- */
-function hmacValid(rawBody: string, provided: string | undefined, cfg: WebhookHmacConfig): boolean {
-  const signature = provided?.trim();
-  if (!signature) return false;
-  const algorithm = cfg.algorithm ?? DEFAULT_HMAC_ALGORITHM;
-  const candidates = cfg.previousSecret ? [cfg.secret, cfg.previousSecret] : [cfg.secret];
-  for (const secret of candidates) {
-    let expected: string;
-    try {
-      expected = createHmac(algorithm, secret).update(rawBody).digest('hex');
-    } catch {
-      // `createHmac` throws on an algorithm OpenSSL doesn't know. Config
-      // validation restricts the field to a small allowlist, but a hand-edited
-      // file bypasses that — an unverifiable request is a rejected request,
-      // never a 500 that tells the caller the server is broken.
-      return false;
-    }
-    if (digestMatches(signature, expected)) return true;
-  }
-  return false;
 }
 
 /**
@@ -449,6 +392,8 @@ export function createWebhookServer(
     /** Judges a `deliver` target for {@link webhookAudienceHint}. Absent →
      *  every platform target is shared. */
     targetAudience?: (platform: string, chatId: string) => 'private' | 'shared';
+    /** Where a `mission` hook's verified request goes (`WakeQueue`); absent answers 503. */
+    missionWake?: MissionWakePort;
   },
 ): WebhookServer {
   /** Requests parked on the synchronous reply path. See `inFlightSyncRequests`. */
@@ -562,9 +507,10 @@ export function createWebhookServer(
 
     let rawBody: string;
     try {
-      rawBody = await readBody(req);
-    } catch {
-      sendJson(res, 400, { error: 'invalid JSON body' });
+      rawBody = await readBody(req, hook.mission ? MISSION_BODY_MAX_BYTES : undefined);
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) sendJson(res, 413, { error: 'body too large' });
+      else sendJson(res, 400, { error: 'invalid JSON body' });
       return;
     }
 
@@ -586,6 +532,20 @@ export function createWebhookServer(
         sendJson(res, 401, { error: 'invalid signature' });
         return;
       }
+    }
+
+    // A mission hook enqueues a wake-up and never runs a turn (webhook-mission.ts).
+    if (hook.mission) {
+      const out = await routeMissionWebhook(
+        opts?.missionWake,
+        hookId,
+        hook,
+        (n) => headerValue(req, n),
+        rawBody,
+      );
+      if (out.rejected) reject(hookId, out.rejected);
+      sendJson(res, out.status, out.body);
+      return;
     }
 
     // Parsed once, up front: the event filter below and the prompt derivation

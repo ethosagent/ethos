@@ -90,12 +90,12 @@ describe('delegate_task', () => {
     const tool = createDelegateTaskTool(loop);
 
     const result = await tool.execute(
-      { prompt: 'Do something.', label: 'Research Task' },
+      { prompt: 'Do something.', label: 'research-task' },
       makeCtx(),
     );
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toContain('[Research Task]');
+    if (result.ok) expect(result.value).toContain('[research-task]');
   });
 
   it('returns input_invalid when prompt is missing', async () => {
@@ -406,8 +406,8 @@ describe('mixture_of_agents', () => {
     const result = await tool.execute(
       {
         agents: [
-          { prompt: 'Please research this topic.', label: 'Researcher' },
-          { prompt: 'Please review this code.', label: 'Reviewer' },
+          { prompt: 'Please research this topic.', label: 'researcher' },
+          { prompt: 'Please review this code.', label: 'reviewer' },
         ],
       },
       makeCtx(),
@@ -415,8 +415,8 @@ describe('mixture_of_agents', () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.value).toContain('Researcher');
-      expect(result.value).toContain('Reviewer');
+      expect(result.value).toContain('researcher');
+      expect(result.value).toContain('reviewer');
     }
   });
 
@@ -514,8 +514,8 @@ describe('mixture_of_agents', () => {
     const result = await tool.execute(
       {
         agents: [
-          { prompt: 'Task 1', label: 'A' },
-          { prompt: 'Task 2', label: 'B' },
+          { prompt: 'Task 1', label: 'a' },
+          { prompt: 'Task 2', label: 'b' },
         ],
       },
       makeCtx(),

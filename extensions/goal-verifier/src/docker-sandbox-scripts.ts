@@ -15,6 +15,8 @@ const SUMMARY_MAX_PATHS = 200;
 /** Where the check runs and writes. On the container layer (never a host mount). */
 export const WORK_DIR = '/work';
 export const OUT_DIR = '/out';
+/** Where a `report: 'junit'` check must write its report: the one file `docker cp` fetches (docker-sandbox.ts readJUnit). */
+export const JUNIT_REPORT_PATH = `${OUT_DIR}/junit.xml`;
 
 export function shq(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;

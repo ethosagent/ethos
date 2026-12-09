@@ -26,6 +26,7 @@ export {
   createAutoApproveGate,
   createPersonalityGate,
   createRouterGate,
+  ethosToolsForAcpKind,
 } from './acp-gate';
 export {
   ACP_METHODS,
@@ -60,7 +61,31 @@ export {
   CLAUDE_CODE_ACP_RUNNER_NAME,
 } from './capabilities';
 export { type AcpHostSpec, runAcpHost, type SpawnFn } from './host';
-export { AcpJobRunner, type AcpJobRunnerDeps } from './runner';
+export {
+  buildMissionWorktreeCommand,
+  DEFAULT_MISSION_REPO_DIR,
+  DEFAULT_MISSION_WORKTREES_DIR,
+  missionWorktreeDir,
+} from './mission-workspace';
+export {
+  buildCleanupCommand,
+  buildInboxWriteArgv,
+  buildInboxWriteStdin,
+  buildRelayCommand,
+  parseProbeOutput,
+  RELAY_PROBE_CMD,
+  RELAY_SCRIPT,
+  seqName,
+  shQuote,
+} from './relay';
+export { AcpJobRunner, type AcpJobRunnerDeps, type AcpMissionDeps } from './runner';
+export {
+  probeAcpRelay,
+  SandboxAcpHost,
+  type SandboxAcpHostDeps,
+  type SandboxAcpHostSpec,
+  type SandboxExecPort,
+} from './sandbox-host';
 export { AcpEventTranslator } from './translate';
 export {
   type AcpWorkspacePaths,

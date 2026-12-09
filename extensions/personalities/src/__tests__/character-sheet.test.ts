@@ -870,14 +870,14 @@ describe('renderCharacterSheet — ## Boundary section (§4.7)', () => {
     scratchPaths: [],
   };
 
-  it('reports all seventeen register rows, in register order', () => {
+  it('reports all seventeen personality register rows, in register order', () => {
     const sheet = renderCharacterSheet(fullConfig, soulMd);
     expect(sheet).toContain('## Boundary');
     const ids = sheet
       .split('\n')
       .filter((l) => l.startsWith('| G-'))
       .map((l) => (l.split('|')[1] ?? '').trim());
-    expect(ids).toEqual([...GUARANTEE_IDS]);
+    expect(ids).toEqual(GUARANTEE_IDS.filter((id) => !id.startsWith('G-MSN-')));
   });
 
   it('surfaces the actual relaxations a permissive personality made', () => {

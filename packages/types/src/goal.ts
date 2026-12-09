@@ -163,6 +163,11 @@ export interface Goal {
   maxRecoveryAttempts?: number;
   /** How the terminal result was verified; null until a `completed`/`exhausted` transition stamps it. */
   verificationLevel?: VerificationLevel | null;
+  /**
+   * The workspace commit the goal was verified at (`verified` level only); null when none was
+   * recorded. `pr_merge` / `git_merge` refuse a head that differs from it.
+   */
+  verifiedSha?: string | null;
   /** The creator's verify flag; null/absent means decide by the size threshold. */
   verify?: boolean | null;
 }
@@ -231,6 +236,8 @@ export interface GoalStore {
   create(input: CreateGoalInput): Goal;
   get(id: string): Goal | null;
   list(opts?: { userId?: string; status?: GoalStatus; limit?: number }): Goal[];
+  /** Lookup of the goal keyed by (`origin`, `sourceSession`); optional (additive): a store without it is scanned with `list`. */
+  findBySourceSession?(origin: string, sourceSession: string): Goal | null;
   updateStatus(
     id: string,
     status: GoalStatus,
@@ -247,11 +254,17 @@ export interface GoalStore {
         | 'costUsd'
         | 'planMd'
         | 'verificationLevel'
+        | 'verifiedSha'
       >
     >,
   ): void;
   appendEvent(goalId: string, eventType: GoalEventType, payload: Record<string, unknown>): void;
   getEvents(goalId: string): GoalEvent[];
+  /**
+   * The newest event of `goalId` whose type is one of `types` (by `seq`), or null. Optional (additive):
+   * a store without it is read with `getEvents`. The mission page's goal phase reads it every poll.
+   */
+  latestEventOf?(goalId: string, types: readonly GoalEventType[]): GoalEvent | null;
   saveAttempt(attempt: Omit<GoalAttempt, 'id'>): GoalAttempt;
   updateAttempt(
     goalId: string,

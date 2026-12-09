@@ -13,7 +13,7 @@ import type {
   GoalEventType,
   GoalReviewKind,
   GoalReviewRecord,
-  GoalReviewVia,
+  GoalReviewRowVia,
   GoalStatus,
   GoalStore,
   GoalVerificationStore,
@@ -21,6 +21,7 @@ import type {
 
 import { GoalAlreadyLockedError, GoalStatusChangedError } from './errors';
 import { newAttemptId, newEvidenceId, newGoalId, stableStringify } from './ids';
+import { latestEventOf } from './latest-event';
 import {
   type DraftRow,
   type EvidenceDbRow,
@@ -37,45 +38,13 @@ import {
   rowToLock,
 } from './rows';
 import { SCHEMA } from './schema';
+import { statusAssignments } from './status';
 
-export { GoalAlreadyLockedError, GoalStatusChangedError };
-
-const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
-
-// ---------------------------------------------------------------------------
-// Status writes
-// ---------------------------------------------------------------------------
+export { GoalAlreadyLockedError, GoalStatusChangedError, statusAssignments };
 
 type StatusExtra = Parameters<GoalStore['updateStatus']>[2];
 
-/** The SET list (and its values, in order) for a status write plus `extra`. */
-export function statusAssignments(
-  status: GoalStatus,
-  extra: StatusExtra,
-): { sets: string[]; values: unknown[] } {
-  const sets: string[] = ['status = ?'];
-  const values: unknown[] = [status];
-  const columns = [
-    ['outputMd', 'output_md'],
-    ['outputPartial', 'output_partial'],
-    ['errorText', 'error_text'],
-    ['completedAt', 'completed_at'],
-    ['turnCount', 'turn_count'],
-    ['toolCount', 'tool_count'],
-    ['tokenCount', 'token_count'],
-    ['costUsd', 'cost_usd'],
-    ['planMd', 'plan_md'],
-    ['verificationLevel', 'verification_level'],
-  ] as const;
-  for (const [key, column] of columns) {
-    const value = extra?.[key];
-    if (value !== undefined) {
-      sets.push(`${column} = ?`);
-      values.push(value);
-    }
-  }
-  return { sets, values };
-}
+const TERMINAL_STATUSES = "('completed', 'exhausted', 'failed', 'cancelled')";
 
 // ---------------------------------------------------------------------------
 // SQLiteGoalStore
@@ -176,6 +145,10 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     if (!cols.some((c) => c.name === 'verification_level')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN verification_level TEXT');
     }
+    // The commit a `verified` goal was verified at (missions P6); NULL on older rows.
+    if (!cols.some((c) => c.name === 'verified_sha')) {
+      this.db.exec('ALTER TABLE goals ADD COLUMN verified_sha TEXT');
+    }
     // The creator's verify flag (1 / 0); NULL = decide by the size threshold.
     if (!cols.some((c) => c.name === 'verify')) {
       this.db.exec('ALTER TABLE goals ADD COLUMN verify INTEGER');
@@ -255,6 +228,20 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
     return row ? rowToGoal(row) : null;
   }
 
+  /**
+   * The goal keyed by (`origin`, `sourceSession`), newest first on a tie: one SQL query instead of
+   * materializing `list()`. Limitation: no index backs it (an index changes the DDL fixture,
+   * `parity/p3-ddl.test.ts`, which needs the owner's approval): it scans the `goals` rows in SQLite.
+   */
+  findBySourceSession(origin: string, sourceSession: string): Goal | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM goals WHERE origin = ? AND source_session = ? ORDER BY started_at DESC LIMIT 1',
+      )
+      .get(origin, sourceSession) as GoalRow | undefined;
+    return row ? rowToGoal(row) : null;
+  }
+
   list(opts?: { userId?: string; status?: GoalStatus; limit?: number }): Goal[] {
     const conditions: string[] = [];
     const values: unknown[] = [];
@@ -330,6 +317,10 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       .prepare('SELECT * FROM goal_events WHERE goal_id = ? ORDER BY seq ASC')
       .all(goalId) as GoalEventRow[];
     return rows.map(rowToEvent);
+  }
+
+  latestEventOf(goalId: string, types: readonly GoalEventType[]): GoalEvent | null {
+    return latestEventOf(this.db, goalId, types);
   }
 
   saveAttempt(attempt: Omit<GoalAttempt, 'id'>): GoalAttempt {
@@ -463,14 +454,22 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
   /** Claim an `interrupted` or `needs_clarification` goal for an operator's check drafting (D13): `running`, resume
    *  count +1, lease taken, in ONE conditional UPDATE. Not part of `resumeGoal`: a generic resume must never start a
    *  clarification-parked goal. Pinned by __tests__/resume-for-drafting.test.ts. */
-  resumeForDrafting(goalId: string, owner: string): boolean {
-    return this.resumeFrom(goalId, owner, ['interrupted', 'needs_clarification'], true);
+  resumeForDrafting(goalId: string, owner: string, fromParked = false): boolean {
+    const from: GoalStatus[] = ['interrupted', 'needs_clarification'];
+    if (fromParked) from.push('awaiting_approval');
+    return this.resumeFrom(goalId, owner, from, true);
   }
 
   /** End `owner`'s drafting run without parking: `status` back, lease dropped, `checks_drafted { skipped: 'none_proposed' }`
    *  appended (a polling UI reads it; metrics ignore it), in ONE transaction. Pinned by __tests__/resume-for-drafting.test.ts. */
   restoreAfterDrafting(goalId: string, owner: string, status: GoalStatus): boolean {
-    if (status !== 'interrupted' && status !== 'needs_clarification') return false;
+    if (
+      status !== 'interrupted' &&
+      status !== 'needs_clarification' &&
+      status !== 'awaiting_approval'
+    ) {
+      return false;
+    }
     const sql = `UPDATE goals SET status = ?, lease_owner = NULL, heartbeat_at = NULL WHERE id = ? AND status != 'cancelled' AND lease_owner = ?`;
     const restore = this.db.transaction(() => {
       if (this.db.prepare(sql).run(status, goalId, owner).changes !== 1) return false;
@@ -491,7 +490,7 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       .prepare(
         `UPDATE goals
          SET status = 'running', ${bumpResume ? 'resume_count = resume_count + 1,' : ''}
-             lease_owner = ?, heartbeat_at = ?
+             completed_at = NULL, lease_owner = ?, heartbeat_at = ?
          WHERE id = ? AND status IN (${marks})`,
       )
       .run(owner, Date.now(), goalId, ...from);
@@ -788,7 +787,7 @@ export class SQLiteGoalStore implements GoalStore, GoalVerificationStore {
       kind: r.kind as GoalReviewKind,
       note: r.note,
       decidedBy: r.decided_by,
-      via: r.via as GoalReviewVia,
+      via: r.via as GoalReviewRowVia,
       attemptN: r.attempt_n,
       at: r.decided_at,
     }));

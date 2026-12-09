@@ -2,12 +2,10 @@
 // calls (`create`, `hibernate`, `restore`, `destroy`, `snapshot`, `deleteSnapshot`) and the only
 // writer of the ledger. The backend, the reapers, the goal port, the seeder and the CLI ask it.
 // Pinned by `__tests__/single-owner.test.ts`.
-//
-// Per workspace key, lifecycle steps run on one promise chain, so a create,
-// a restore and a hibernate never interleave; execs are counted in flight
-// and a hibernate drains them first. A goal key whose box is gone becomes
-// `lost` (`workspace_lost`) and is never recreated empty; other keys are
-// recreated and the next tool result says so.
+// Per workspace key, lifecycle steps run on one promise chain, so a create, a restore and a
+// hibernate never interleave; execs are counted in flight and a hibernate drains them first. A goal
+// key whose box is gone becomes `lost` (`workspace_lost`) and is never recreated empty; other keys
+// are recreated and the next tool result says so.
 
 import type { ComputeUsage } from '@ethosagent/pricing';
 import {
@@ -29,16 +27,11 @@ import {
   type SandboxActivityEntry,
 } from './activity-feed';
 import { boxSpec, handleOfRow, type ManagerSpec } from './box-spec';
+import { BudgetHibernate } from './budget-hibernate';
 import { ExecEndCheckpoints } from './checkpoint';
 import { intervalsCostUsd, activeSeconds as sumActive } from './cost';
-import {
-  errText,
-  isProviderError,
-  SandboxBudgetError,
-  SandboxHolderError,
-  SandboxWorkspaceLostError,
-} from './errors';
-import { collectExec } from './exec-stream';
+import { attemptCreate, type CreateStepDeps, seedCreatedBox } from './create-steps';
+import { errText, isProviderError, SandboxHolderError, SandboxWorkspaceLostError } from './errors';
 import { hibernateKeys } from './hibernate-all';
 import { KeyLanes } from './key-lanes';
 import {
@@ -48,7 +41,7 @@ import {
   type SandboxState,
   type SeedSnapshotRow,
 } from './ledger-port';
-import { claimCreatingRow } from './lifecycle-rows';
+import { adoptHold, claimCreatingRow } from './lifecycle-rows';
 import { readBox, type SandboxReadBox } from './read-lease';
 import {
   FILESYSTEM_RESTORE_NOTE,
@@ -77,6 +70,8 @@ export interface SandboxManagerOptions {
   retainAfterExec?: (key: string, at: number) => number | null;
   /** `execution.sandbox.maxCostUsd` (plan 08 S12). */
   maxCostUsd?: number;
+  /** Cap check period for a key with an exec in flight (default 60 s). */
+  budgetWatchMs?: number;
   /** Live policy keys (S15), read on every use; each field overrides its static twin. */
   policy?: () => { maxCostUsd?: number; backstopIdleMs?: number };
   /** USD for one interval; defaults to `estimateComputeCost` (@ethosagent/pricing). */
@@ -96,6 +91,8 @@ export interface SandboxExecContext {
   secretBearing?: boolean;
   /** The egress plan of this exec's personality; a box it creates or restores gets it (D15). */
   egress?: EgressPlan;
+  /** A bounded cleanup (ACP relay): skips the cost cap, never wakes a box, skips queued hibernates. */
+  teardown?: boolean;
 }
 
 const LIVE: readonly SandboxState[] = ALL_SANDBOX_STATES.filter((st) => st !== 'destroyed');
@@ -107,6 +104,7 @@ export class SandboxLifecycleManager {
   private readonly clock: () => number;
   private readonly staleMs: number;
   private readonly lanes = new KeyLanes();
+  private readonly budget: BudgetHibernate;
   private readonly verified = new Set<string>();
   private readonly notes = new Map<string, string>();
   private readonly held = new Map<string, string>();
@@ -121,6 +119,20 @@ export class SandboxLifecycleManager {
     this.ledger = opts.ledger;
     this.capabilities = opts.provider.capabilities;
     this.clock = opts.clock ?? Date.now;
+    this.budget = new BudgetHibernate({
+      hibernate: (key, reason, holder, stillOver) =>
+        this.step(key, () => this.doHibernate(key, reason, holder, stillOver)),
+      destroy: (key, reason, holder) => this.destroy(key, reason, holder),
+      over: (key) => {
+        const cap = this.policy.maxCostUsd;
+        const spent = cap === undefined ? 0 : this.workspaceCostUsd(key);
+        return cap !== undefined && spent > cap ? { cap, spent } : null;
+      },
+      inFlight: (key) => this.lanes.count(key),
+      running: (key) => this.row(key)?.state === 'running',
+      logger: opts.logger,
+      watchMs: opts.budgetWatchMs,
+    });
     this.staleMs = opts.holderStaleMs ?? 90_000;
     this.feed = opts.activity ?? new ActivityFeed({ clock: this.clock });
     const snapshot = this.provider.snapshot?.bind(this.provider);
@@ -184,10 +196,10 @@ export class SandboxLifecycleManager {
   }
 
   /**
-   * A read against the key's box (inspect.ts). One lane step restores a `hibernated` row only
-   * with `wake`, then enters the lease: the read is in flight like an exec, so a hibernate or
-   * destroy waits for it; it never creates, writes `lastExecAt` or waits for another exec. A
-   * `goal:` key this lease woke is hibernated again after (a failure is logged, never thrown).
+   * A read against the key's box (inspect.ts). One lane step restores a `hibernated` row only with
+   * `wake`, then enters the lease: in flight like an exec, so a hibernate or destroy waits for it;
+   * it never creates, writes `lastExecAt` or waits for another exec. A `goal:` key it woke is
+   * hibernated again after (a failure is logged, never thrown).
    */
   async withReadLease<T>(
     key: string,
@@ -235,6 +247,12 @@ export class SandboxLifecycleManager {
       this.held.delete(key);
   }
 
+  /** Hand this process's own hold on `key` to `lease` (a resumed run); a foreign holder stays refused. */
+  adopt(key: string, lease: string): boolean {
+    return adoptHold(this.ledger, this.held, key, lease, this.clock());
+  }
+  releaseHold = (key: string): boolean => this.adopt(key, this.opts.processHolder); // a run ended
+
   // Running
 
   /** Create, restore or reuse the key's box; the result is running. */
@@ -243,9 +261,8 @@ export class SandboxLifecycleManager {
   }
 
   /**
-   * Run one command in the key's box. Refusals (stdin, the cost cap) happen
-   * before any provider call. `note` is the one-line restore/recreate note
-   * owed to this tool result, if any.
+   * Run one command in the key's box. Refusals (stdin, the cost cap) happen before any provider
+   * call. `note` is the one-line restore/recreate note owed to this tool result, if any.
    */
   async exec(
     key: string,
@@ -260,21 +277,17 @@ export class SandboxLifecycleManager {
         `sandbox provider ${this.providerName} does not accept stdin`,
       );
     }
-    const cap = this.policy.maxCostUsd;
-    if (cap !== undefined) {
-      const spent = this.workspaceCostUsd(key);
-      if (spent > cap) {
-        await this.hibernate(key, 'budget', ctx.holder);
-        throw new SandboxBudgetError(key, cap, spent);
-      }
-    }
+    await this.budget.enforce(key, ctx.holder, ctx.teardown === true);
     const holder = ctx.holder ?? this.opts.processHolder;
     if (ctx.egress) this.egress.set(key, ctx.egress);
-    const handle = await this.step(key, async () => {
-      const h = await this.ensure(key, holder);
-      this.lanes.enter(key);
-      return h;
-    });
+    const handle = ctx.teardown
+      ? this.runningHandle(key)
+      : await this.step(key, async () => {
+          const h = await this.ensure(key, holder);
+          this.lanes.enter(key);
+          return h;
+        });
+    this.budget.watch(key, ctx.holder);
     // `lastExecAt` is written once, when the exec ends (below); in flight, the lane count is the activity.
     if (ctx.secretBearing) this.ledger.patch(key, { secretEpoch: 1 });
     const note = this.notes.get(key);
@@ -315,10 +328,9 @@ export class SandboxLifecycleManager {
   // Hibernate / destroy
 
   /**
-   * Hibernate a running box after draining its in-flight execs. False (and no
-   * provider call) when it is not running, the provider cannot hibernate, or
-   * `holder` no longer holds it; false after a refused pause, which is retried
-   * on the next sweep. A park releases the holder, so a restarted process can claim it.
+   * Hibernate a running box after draining its in-flight execs. False (and no provider call) when
+   * it is not running, the provider cannot hibernate, or `holder` no longer holds it; false after a
+   * refused pause, retried on the next sweep. A park releases the holder, so a restart can claim it.
    */
   hibernate(key: string, reason: string, holder?: string): Promise<boolean> {
     return this.step(key, () => this.doHibernate(key, reason, holder));
@@ -599,19 +611,25 @@ export class SandboxLifecycleManager {
     }
 
     const t0 = this.clock();
-    const handle = await this.attempt(key, t0, async () => {
-      try {
-        return await this.provider.create(this.specFor(key, prep?.fromSnapshot));
-      } catch (err) {
-        const gone = isProviderError(err, 'not_found', 'snapshot_expired');
-        if (prep?.fromSnapshot === undefined || !gone) throw err;
-        // The seed snapshot is gone: forget it and clone instead.
-        if (prep.commit)
-          this.ledger.deleteSeedSnapshot(this.providerName, prep.urlHash, prep.commit);
-        prep = { commit: prep.commit, urlHash: prep.urlHash, token: prep.token };
-        return await this.provider.create(this.specFor(key));
-      }
-    });
+    const handle = await attemptCreate(
+      this.createDeps,
+      this.opts.spec.region,
+      key,
+      t0,
+      async () => {
+        try {
+          return await this.provider.create(this.specFor(key, prep?.fromSnapshot));
+        } catch (err) {
+          const gone = isProviderError(err, 'not_found', 'snapshot_expired');
+          if (prep?.fromSnapshot === undefined || !gone) throw err;
+          // The seed snapshot is gone: forget it and clone instead.
+          if (prep.commit)
+            this.ledger.deleteSeedSnapshot(this.providerName, prep.urlHash, prep.commit);
+          prep = { commit: prep.commit, urlHash: prep.urlHash, token: prep.token };
+          return await this.provider.create(this.specFor(key));
+        }
+      },
+    );
 
     this.ledger.transition(key, undefined, ['creating'], 'running', {
       providerSandboxId: handle.providerId,
@@ -621,58 +639,24 @@ export class SandboxLifecycleManager {
     this.event(key, 'create', true, null, t0, { kind: 'created' });
     this.verified.add(key);
 
-    if (this.opts.seed && prep) await this.runSeed(key, handle, prep);
+    if (this.opts.seed && prep) {
+      await seedCreatedBox(this.createDeps, this.opts.seed, key, handle, prep);
+    }
     return handle;
   }
 
-  /** The provider create plus the region check; any failure moves the row to `error`, once. */
-  private async attempt(
-    key: string,
-    t0: number,
-    create: () => Promise<SandboxHandle>,
-  ): Promise<SandboxHandle> {
-    const region = this.opts.spec.region;
-    try {
-      const handle = await create();
-      if (region === undefined || handle.region === undefined || handle.region === region) {
-        return handle;
-      }
-      await this.provider.destroy(handle);
-      const why = `sandbox provider ${this.providerName} created the box in ${handle.region}, not ${region}`;
-      throw new SandboxProviderError('region', false, why);
-    } catch (err) {
-      this.ledger.transition(key, undefined, ['creating'], 'error');
-      this.event(key, 'create', false, errText(err), t0);
-      throw err;
-    }
-  }
-
-  private async runSeed(key: string, handle: SandboxHandle, prep: SeedPrep): Promise<void> {
-    const seed = this.opts.seed;
-    if (!seed) return;
-    const snapshot = this.provider.snapshot?.bind(this.provider);
-    try {
-      await seed.apply({
-        prep,
-        provider: this.providerName,
-        capabilities: this.capabilities,
-        exec: (cmd, env) => collectExec(this.provider.exec(handle, cmd, { env })),
-        ...(snapshot && this.capabilities.snapshot
-          ? { capture: (ttl: number | null) => snapshot(handle, ttl) }
-          : {}),
-        record: (row) => this.ledger.recordSeedSnapshot(row),
-        event: (kind, ok, detail) =>
-          this.event(key, kind, ok, detail, undefined, { kind: 'seed', step: kind, ok }),
-        now: this.clock,
-      });
-    } catch (err) {
-      // An unseeded box is not the workspace the operator configured: remove it.
-      await this.provider.destroy(handle);
-      this.ledger.transition(key, undefined, ['running'], 'error');
-      this.ledger.closeInterval(key, this.clock());
-      this.verified.delete(key);
-      throw err;
-    }
+  /** What the create-path helpers (create-steps.ts) need; this class stays the one ledger writer. */
+  private get createDeps(): CreateStepDeps {
+    return {
+      provider: this.provider,
+      providerName: this.providerName,
+      capabilities: this.capabilities,
+      ledger: this.ledger,
+      clock: this.clock,
+      event: this.event.bind(this),
+      destroy: (handle) => this.provider.destroy(handle),
+      unverify: (key) => this.verified.delete(key),
+    };
   }
 
   private async restore(key: string, holder: string): Promise<SandboxHandle> {
@@ -716,11 +700,27 @@ export class SandboxLifecycleManager {
     return res.handle;
   }
 
-  private async doHibernate(key: string, reason: string, holder?: string): Promise<boolean> {
+  /** The live handle of a `running` box, entering the lane; never restores, never waits for a step. */
+  private runningHandle(key: string): SandboxHandle {
+    const row = this.mine(key);
+    if (row?.state !== 'running') {
+      throw new SandboxProviderError('unsupported', false, `teardown: ${key} is not running`);
+    }
+    this.lanes.enter(key);
+    return handleOfRow(row);
+  }
+
+  private async doHibernate(
+    key: string,
+    reason: string,
+    holder?: string,
+    stillOver?: () => boolean,
+  ): Promise<boolean> {
     let row = this.mine(key);
     if (row?.state !== 'running') return false;
     if (holder !== undefined && row.holder !== holder) return false;
     await this.lanes.drained(key);
+    if (stillOver && !stillOver()) return false; // the cap was raised while this waited
     row = this.ledger.getByKey(key);
     if (row?.state !== 'running') return false;
     const mode = chooseSnapshotMode({

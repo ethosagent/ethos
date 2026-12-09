@@ -125,6 +125,34 @@ export const SCOPE_MAP: Record<string, Record<string, string>> = {
     // this deployment run things — cookie-only.
     test: COOKIE_ONLY,
   },
+  // plan missions Task 5.5 (the mobile remote must not be blind): a key may read missions and make
+  // the four narrow owner taps. Everything that creates, starts, widens or reconfigures stays
+  // cookie-only: charterSave is the widen path (D16). Pinned by
+  // __tests__/routes/missions-bearer-scope.test.ts and __tests__/middleware/scope-map-drift.test.ts.
+  missions: {
+    list: 'missions:read',
+    get: 'missions:read',
+    timeline: 'missions:read',
+    live: 'missions:read',
+    reports: 'missions:read',
+    questions: 'missions:read',
+    answerQuestion: 'missions:write',
+    pause: 'missions:write',
+    resume: 'missions:write',
+    undo: 'missions:write',
+    // Re-lands work the owner took back: the owner's cookie session only, like promote.
+    redo: COOKIE_ONLY,
+    activate: COOKIE_ONLY,
+    stop: COOKIE_ONLY,
+    ideaDecide: COOKIE_ONLY,
+    charterSave: COOKIE_ONLY,
+    settings: COOKIE_ONLY,
+    settingsSave: COOKIE_ONLY,
+    preflight: COOKIE_ONLY,
+    promote: COOKIE_ONLY,
+    demote: COOKIE_ONLY,
+    resumeClass: COOKIE_ONLY,
+  },
 };
 
 export function resolveScope(rpcPath: string): string | null {
@@ -303,6 +331,9 @@ export function dualAuth(opts: DualAuthOptions): MiddlewareHandler {
         // SCOPE_MAP entry. Treat any session stream as a read of that session so it
         // requires `sessions:read` (and doesn't fail closed as an "unmapped method").
         if (c.req.path.startsWith('/sse/sessions/')) return 'sessions:read';
+        // A mission's live stream (`/sse/missions/<id>/live`, routes/mission-sse.ts) is the same read
+        // as `missions.live`. Pinned by __tests__/routes/missions-bearer-scope.test.ts.
+        if (c.req.path.startsWith('/sse/missions/')) return 'missions:read';
 
         const requiredScope = opts.scopeForPath(rpcPath);
         if (requiredScope === COOKIE_ONLY) {

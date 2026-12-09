@@ -17,7 +17,6 @@
 // Raw `node:fs` `existsSync` for the inbound-spool.db path (a raw path handed to
 // SQLite — the store carve-out documented in doctor-storage.ts).
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   configParseNotices,
@@ -39,8 +38,10 @@ import { bundledSkillsSource, UniversalScanner } from '@ethosagent/skills';
 import { REF_TO_ENV } from '@ethosagent/storage-fs';
 import type { PersonalityConfig, SecretsResolver } from '@ethosagent/types';
 import { inspectDockerImage, probeDockerInfo } from '@ethosagent/wiring';
+import { chainCredentials, topLevelCredential } from '../lib/credential-status';
 import { buildVersionInfo } from '../version-info';
 import { getSecretsResolver, getStorage } from '../wiring';
+import { providerChainLines } from './doctor-chain';
 import { checkDecisionLayer, checkDockerSandbox, decisionLayerLines } from './doctor-decisions';
 import {
   runDoctorFix,
@@ -423,7 +424,7 @@ interface GatewayHealthResult {
 
 /** Mirrors the web-api `/healthz` heartbeat semantics (30s staleness). */
 async function checkGatewayHealth(storage: Storage): Promise<GatewayHealthResult> {
-  const healthPath = join(homedir(), '.ethos', 'gateway-health.json');
+  const healthPath = join(ethosDir(), 'gateway-health.json');
   try {
     const raw = await storage.read(healthPath);
     if (!raw) return { status: 'down', adapters: [], lastHeartbeatAgeSec: null };
@@ -536,39 +537,7 @@ export interface DoctorOptions {
   };
 }
 
-/**
- * The provider-chain lines of `ethos doctor`'s Config section — empty when
- * there is no `providers:` chain. The chain decides which provider every turn
- * runs on, and this command is the one whose job is "what is wrong with my
- * config"; it said nothing about it. Mirrors `ethos fallback list`: the runtime
- * runs the chain from two entries on and the top-level fields below that
- * (`createLLM`, packages/wiring), and unmodelled fields are listed by NAME
- * only. Exported for `__tests__/doctor-provider-chain.test.ts`.
- */
-export function providerChainLines(config: EthosConfig): string[] {
-  const chain = config.providers ?? [];
-  if (chain.length === 0) return [];
-  const lines: string[] = [];
-  lines.push(
-    chain.length >= 2
-      ? `     chain:       ${chain.length} entries — entry 1 is primary, the top-level provider/apiKey/model are not in use`
-      : `     chain:       1 entry — not in use, a chain takes effect at two entries; the top-level provider/apiKey/model run`,
-  );
-  for (const [i, p] of chain.entries()) {
-    const extra = Object.keys(p.passthrough ?? {}).sort();
-    lines.push(
-      `       ${i + 1}. ${c.cyan}${p.provider}${c.reset}` +
-        ` · ${p.model ?? '(inherits primary model)'}` +
-        ` · ${p.apiKey ? 'key set' : `${c.yellow}no key${c.reset}`}` +
-        (p.baseUrl ? ` · ${p.baseUrl}` : '') +
-        (p.apiVersion ? ` · apiVersion ${p.apiVersion}` : '') +
-        (p.region ? ` · region ${p.region}` : '') +
-        (p.awsProfile ? ` · profile ${p.awsProfile}` : '') +
-        (extra.length > 0 ? ` · ${c.dim}also: ${extra.join(', ')}${c.reset}` : ''),
-    );
-  }
-  return lines;
-}
+export { providerChainLines };
 
 /**
  * Every personality doctor can see — built-ins plus `~/.ethos/personalities/`
@@ -616,7 +585,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
     const storage = getStorage();
     const config = await readRawConfig(storage);
     const cfgPath = join(ethosDir(), 'config.yaml');
-    const userPersonalitiesDir = join(homedir(), '.ethos', 'personalities');
+    const userPersonalitiesDir = join(ethosDir(), 'personalities');
     const personalitiesLoadable = await storage.exists(userPersonalitiesDir);
 
     const sdks: Array<{
@@ -778,8 +747,10 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
     // B3 — the same Resolved block `ethos status` prints, at the top of the
     // Config section: what this config ACTUALLY selects, and from which key.
     const resolved = await resolveEffective(config);
+    const secrets = await getSecretsResolver();
     for (const line of formatResolvedLines(resolved, {
       stateDirFromEnv: Boolean(process.env.ETHOS_STATE_DIR),
+      credential: await topLevelCredential(config, secrets),
     })) {
       console.log(`     ${line}`);
     }
@@ -787,7 +758,9 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
     // `ethos gateway` and `ethos listen` surface these at boot; an operator
     // running `ethos serve` and driving the web UI would otherwise never see
     // them, and this is the command whose job is "what is wrong with my config".
-    for (const line of providerChainLines(config)) console.log(line);
+    for (const line of providerChainLines(config, await chainCredentials(config, secrets))) {
+      console.log(line);
+    }
     for (const line of decisionLayerLines(
       await checkDecisionLayer(
         config,
@@ -862,7 +835,7 @@ export async function runDoctor(args: string[] = [], options?: DoctorOptions): P
   // -------------------------------------------------------------------------
 
   console.log(`${c.bold}Personality data${c.reset}`);
-  const userPersonalitiesDir = join(homedir(), '.ethos', 'personalities');
+  const userPersonalitiesDir = join(ethosDir(), 'personalities');
   if (await storage.exists(userPersonalitiesDir)) {
     console.log(
       `  ${c.green}✓${c.reset}  Custom personalities dir: ${c.dim}${userPersonalitiesDir}${c.reset}`,

@@ -1094,6 +1094,9 @@ importers:
 
   extensions/agent-mesh:
     dependencies:
+      '@ethosagent/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@ethosagent/storage-fs':
         specifier: workspace:*
         version: link:../../packages/storage-fs
@@ -1369,6 +1372,18 @@ importers:
       '@ethosagent/types':
         specifier: workspace:*
         version: link:../../packages/types
+
+  extensions/execution-docker-box:
+    dependencies:
+      '@ethosagent/execution-sandbox':
+        specifier: workspace:*
+        version: link:../execution-sandbox
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      zod:
+        specifier: ^4.3.6
+        version: 4.4.3
 
   extensions/execution-e2b:
     dependencies:
@@ -2011,6 +2026,46 @@ importers:
       '@xenova/transformers':
         specifier: ^2.17.2
         version: 2.17.2
+
+  extensions/mission-runner:
+    dependencies:
+      '@ethosagent/safety-injection':
+        specifier: workspace:*
+        version: link:../../packages/safety/injection
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
+      '@ethosagent/safety-redact':
+        specifier: workspace:*
+        version: link:../../packages/safety/redact
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      yaml:
+        specifier: ^2.7.1
+        version: 2.9.0
+      zod:
+        specifier: ^4.3.6
+        version: 4.4.3
+    devDependencies:
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ethosagent/mission-store':
+        specifier: workspace:*
+        version: link:../mission-store
+      '@ethosagent/storage-fs':
+        specifier: workspace:*
+        version: link:../../packages/storage-fs
+
+  extensions/mission-store:
+    dependencies:
+      '@ethosagent/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
 
   extensions/nightly-loop:
     dependencies:
@@ -2801,6 +2856,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
 
+  extensions/tools-missions:
+    dependencies:
+      '@ethosagent/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ethosagent/safety-network':
+        specifier: workspace:*
+        version: link:../../packages/safety/network
+      '@ethosagent/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      yaml:
+        specifier: ^2.7.1
+        version: 2.9.0
+
   extensions/tools-personality-design:
     dependencies:
       '@ethosagent/team-supervisor':
@@ -3401,6 +3471,9 @@ importers:
       '@ethosagent/execution-docker':
         specifier: workspace:*
         version: link:../../extensions/execution-docker
+      '@ethosagent/execution-docker-box':
+        specifier: workspace:*
+        version: link:../../extensions/execution-docker-box
       '@ethosagent/execution-e2b':
         specifier: workspace:*
         version: link:../../extensions/execution-e2b
@@ -3509,6 +3582,12 @@ importers:
       '@ethosagent/memory-vector':
         specifier: workspace:*
         version: link:../../extensions/memory-vector
+      '@ethosagent/mission-runner':
+        specifier: workspace:*
+        version: link:../../extensions/mission-runner
+      '@ethosagent/mission-store':
+        specifier: workspace:*
+        version: link:../../extensions/mission-store
       '@ethosagent/nightly-loop':
         specifier: workspace:*
         version: link:../../extensions/nightly-loop
@@ -3674,6 +3753,9 @@ importers:
       '@ethosagent/tools-messaging':
         specifier: workspace:*
         version: link:../../extensions/tools-messaging
+      '@ethosagent/tools-missions':
+        specifier: workspace:*
+        version: link:../../extensions/tools-missions
       '@ethosagent/tools-personality-design':
         specifier: workspace:*
         version: link:../../extensions/tools-personality-design

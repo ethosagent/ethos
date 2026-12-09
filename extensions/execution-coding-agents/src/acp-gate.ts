@@ -230,6 +230,15 @@ const ACP_KIND_TO_ETHOS_TOOLS: ReadonlyMap<string, readonly string[]> = new Map(
   ['fetch', ['web_extract']],
 ]);
 
+/**
+ * The Ethos tools an ACP `ToolKind` is the same as (the table above), `[]` for an unmapped or absent
+ * kind. The one place that mapping lives: `createPersonalityGate` and the mission ACP gate
+ * (`createMissionAcpGate`, mission-runner, bound in wiring) both read it.
+ */
+export function ethosToolsForAcpKind(kind: string | undefined): readonly string[] {
+  return (kind && ACP_KIND_TO_ETHOS_TOOLS.get(kind)) || [];
+}
+
 export type AcpGatePersonality = Pick<PersonalityConfig, 'id' | 'toolset' | 'safety'>;
 
 /** Why this personality refuses the call, or `undefined` if it does not. */

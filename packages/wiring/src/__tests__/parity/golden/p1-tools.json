@@ -307,6 +307,41 @@
     },
     {
       "available": true,
+      "description": "Deploy the mission's work to a granted target. Needs mission level 3. `local` runs `docker compose up -d` in the sandbox for the granted compose file and port, which may be the only port the file publishes. The previous artifact is recorded first; a failed health probe inside the canary window rolls the deploy back by itself.",
+      "maxResultChars": 2000,
+      "name": "deploy",
+      "schema": {
+        "properties": {
+          "compose": {
+            "description": "local: the compose file, relative to the workspace, e.g. docker-compose.yml",
+            "type": "string"
+          },
+          "port": {
+            "description": "local: the one host port the compose file may publish",
+            "type": "integer"
+          },
+          "project": {
+            "description": "vercel: the project name",
+            "type": "string"
+          },
+          "target": {
+            "description": "Where to deploy",
+            "enum": [
+              "local",
+              "vercel"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
       "description": "Diagnose where your commands run and whether the sandbox works: execution backend, visible mounts, Docker daemon and image checks, each with the fix when Ethos knows it. Read-only; takes no arguments. Call it when a tool fails with a sandbox or Docker error.",
       "maxResultChars": 10000,
       "name": "diagnose",
@@ -469,6 +504,62 @@
         "type": "object"
       },
       "toolset": null
+    },
+    {
+      "available": true,
+      "description": "Fast-forward the default branch of the mission's granted local bare repository to a branch already pushed there. Needs mission level 2, a goal verified by the sandboxed verifier at that commit, and green CI for it. Only that remote is allowed; a merge that is not a fast-forward is refused. The merge is recorded and can be undone (the branch moves back).",
+      "maxResultChars": 2000,
+      "name": "git_merge",
+      "schema": {
+        "properties": {
+          "branch": {
+            "description": "Branch on the remote to merge, e.g. feat/login",
+            "type": "string"
+          },
+          "remote": {
+            "description": "Absolute path of the granted local bare repo, e.g. /srv/repos/app.git",
+            "type": "string"
+          },
+          "sha": {
+            "description": "Optional: the commit the branch must be at; any other head is refused",
+            "type": "string"
+          }
+        },
+        "required": [
+          "remote",
+          "branch"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Push a branch of the workspace repository to the mission's granted local bare repository. Only that remote is allowed; a URL or any other path is refused. The branch must not exist on the remote yet, and `main`/`master` are not pushable. The push is recorded and can be undone (the branch is deleted). With `sha` (a commit a goal of this mission verified, already in the mission staging repo) the push needs no box.",
+      "maxResultChars": 2000,
+      "name": "git_push",
+      "schema": {
+        "properties": {
+          "branch": {
+            "description": "Local branch to push, e.g. feat/login",
+            "type": "string"
+          },
+          "remote": {
+            "description": "Absolute path of the granted local bare repo, e.g. /srv/repos/app.git",
+            "type": "string"
+          },
+          "sha": {
+            "description": "Optional: a verified commit already in the mission staging repo; pushed from there, not from the box",
+            "type": "string"
+          }
+        },
+        "required": [
+          "remote",
+          "branch"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
     },
     {
       "available": true,
@@ -1357,6 +1448,84 @@
     },
     {
       "available": true,
+      "description": "Draft a mission from the conversation. Pass the full charter as YAML. It is saved as a draft only: nothing starts until the owner confirms it, and a change that gives the mission more power (a higher level, more access, yolo mode) needs the owner to confirm it.",
+      "maxResultChars": 2000,
+      "name": "mission_define",
+      "schema": {
+        "properties": {
+          "charter_yaml": {
+            "description": "The whole charter, as YAML",
+            "type": "string"
+          }
+        },
+        "required": [
+          "charter_yaml"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Ask for a progress report on a mission. The report is queued and arrives with the next update; nothing is sent right now.",
+      "maxResultChars": 1000,
+      "name": "mission_report",
+      "schema": {
+        "properties": {
+          "mission_id": {
+            "description": "The mission id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mission_id"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Ask to be woken again at a later time, with a reason. Limited by the mission charter: a few wakes at once, none after the end date, and each must fit the budget.",
+      "maxResultChars": 1000,
+      "name": "mission_schedule",
+      "schema": {
+        "properties": {
+          "at": {
+            "description": "When to wake, an ISO 8601 date and time",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, in one sentence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Say where a mission stands, in one sentence. Without mission_id it answers for this personality's mission.",
+      "maxResultChars": 1000,
+      "name": "mission_status",
+      "schema": {
+        "properties": {
+          "mission_id": {
+            "description": "The mission id (optional)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
       "description": "Run multiple sub-agents in parallel, each with a different prompt or personality, then synthesise their outputs into a final answer. Use for tasks that benefit from diverse perspectives or parallel research. Maximum 3 total spawn depth. Maximum 5 agents per call.",
       "maxResultChars": 40000,
       "name": "mixture_of_agents",
@@ -1426,6 +1595,69 @@
         "type": "object"
       },
       "toolset": "file"
+    },
+    {
+      "available": true,
+      "description": "Merge a pull request on the mission's granted GitHub repository. Needs mission level 2, a goal verified by the sandboxed verifier, and green CI on the PR head. The merge is recorded with a revert recipe.",
+      "maxResultChars": 2000,
+      "name": "pr_merge",
+      "schema": {
+        "properties": {
+          "number": {
+            "description": "Pull request number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "GitHub repository as org/name, e.g. acme/app",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Open a pull request on the mission's granted GitHub repository. `repo` is `org/name`; `head` is the branch you pushed and `base` the branch to merge into. The call is recorded and can be undone (the PR is closed).",
+      "maxResultChars": 2000,
+      "name": "pr_open",
+      "schema": {
+        "properties": {
+          "base": {
+            "description": "Branch to merge into, e.g. main",
+            "type": "string"
+          },
+          "body": {
+            "description": "Pull request description",
+            "type": "string"
+          },
+          "head": {
+            "description": "Branch with the changes, e.g. feat/login",
+            "type": "string"
+          },
+          "repo": {
+            "description": "GitHub repository as org/name, e.g. acme/app",
+            "type": "string"
+          },
+          "title": {
+            "description": "Pull request title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "head",
+          "base",
+          "title",
+          "body"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
     },
     {
       "available": true,
@@ -1946,6 +2178,65 @@
     },
     {
       "available": true,
+      "description": "Create a new private, empty GitHub repository in the mission's granted organization. `repo` is `org/name` and must match the grant. The call is recorded and can be undone (the repo is archived, not deleted).",
+      "maxResultChars": 2000,
+      "name": "repo_create",
+      "schema": {
+        "properties": {
+          "repo": {
+            "description": "New repository as org/name, e.g. acme/habit-app",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
+      "description": "Roll back a deploy this mission made: restores the artifact recorded before it. Needs mission level 3. The rollback is recorded as its own action, linked to the deploy.",
+      "maxResultChars": 2000,
+      "name": "rollback",
+      "schema": {
+        "properties": {
+          "compose": {
+            "description": "local: the compose file, relative to the workspace, e.g. docker-compose.yml",
+            "type": "string"
+          },
+          "deploy_action_id": {
+            "description": "The ledger id of the deploy to roll back",
+            "type": "string"
+          },
+          "port": {
+            "description": "local: the one host port the compose file may publish",
+            "type": "integer"
+          },
+          "project": {
+            "description": "vercel: the project name",
+            "type": "string"
+          },
+          "target": {
+            "description": "Where to deploy",
+            "enum": [
+              "local",
+              "vercel"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "deploy_action_id"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
+    },
+    {
+      "available": true,
       "description": "Route a task to the best available mesh agent advertising a given capability. Agents register via `ethos serve`; routing is scoped to the caller's mesh. Returns the remote agent's full response. Does not fall back to local execution if no matching agent is found.",
       "maxResultChars": 20000,
       "name": "route_to_agent",
@@ -2295,6 +2586,29 @@
         "type": "object"
       },
       "toolset": "messaging"
+    },
+    {
+      "available": true,
+      "description": "Sign up for a named service the grant allows (for example a database). `usd` is the cost you expect to incur; a paid service needs the owner to have named payments with a cap. The call is recorded and can be undone (the service is archived, not deleted).",
+      "maxResultChars": 2000,
+      "name": "service_create",
+      "schema": {
+        "properties": {
+          "name": {
+            "description": "Service name as listed in the grant, e.g. postgres-neon",
+            "type": "string"
+          },
+          "usd": {
+            "description": "Expected cost in USD; omit for a free service",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "toolset": "missions"
     },
     {
       "available": true,

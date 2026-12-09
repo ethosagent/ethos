@@ -44,7 +44,7 @@ import { settleTextEnd } from './agent-loop/stages/text-end';
 import { processTools } from './agent-loop/stages/tool-processing';
 import { persistAbortedToolCalls } from './agent-loop/stages/tool-rejection';
 import { createTurnUsage, finalizeTurn, flushTurnUsage } from './agent-loop/stages/turn-finalizer';
-import { resolvePersonality, setupTurn } from './agent-loop/stages/turn-setup';
+import { type ExecReadmit, resolvePersonality, setupTurn } from './agent-loop/stages/turn-setup';
 import { replyAfterWatcherPause } from './agent-loop/stages/watcher-pause';
 import { steerVisionFor } from './agent-loop/steer';
 import { DEFAULT_STREAMING_TIMEOUT_MS } from './agent-loop/streaming-timeout';
@@ -279,7 +279,7 @@ export interface AgentLoopConfig {
   };
 }
 
-export interface RunOptions extends MemoryPrefetchGate {
+export interface RunOptions extends MemoryPrefetchGate, ExecReadmit {
   /** Plan 08 D9 — tool-result image aging window (`ageRunImages`); default 3/6. */
   runImageWindow?: RunImageWindow;
   sessionKey?: string;

@@ -165,7 +165,8 @@ export interface AgentSafety {
 
 /**
  * The row identities of the published guarantee register
- * (`docs/content/security/security-boundary.md`), in register order.
+ * (`docs/content/security/security-boundary.md` and its mission rows subpage
+ * `security-boundary/mission-guarantees.md`), in register order.
  *
  * WHY HERE. The register's *prose* lives in the doc and its *citations* live in
  * `.architecture-state.yaml` (`register_anchors`), which the architecture
@@ -201,6 +202,38 @@ export const GUARANTEE_IDS = [
   'G-WORLD-AUD',
   'G-INIT-RO',
   'G-INIT-CFG',
+  'G-MSN-GRANT',
+  'G-MSN-SESSION',
+  'G-MSN-LEVEL',
+  'G-MSN-ACTIVE',
+  'G-MSN-IRREV',
+  'G-MSN-HARDLINE',
+  'G-MSN-YOLO',
+  'G-MSN-APPROVE',
+  'G-MSN-OWNER',
+  'G-MSN-CHARTER',
+  'G-MSN-SURFACE',
+  'G-MSN-TAP',
+  'G-MSN-LEDGER',
+  'G-MSN-BUDGET',
+  'G-MSN-WAKE',
+  'G-MSN-HOOK',
+  'G-MSN-POSTURE',
+  'G-MSN-NET',
+  'G-MSN-BREAKER',
+  'G-MSN-ACP',
+  'G-MSN-GITREPO',
+  'G-MSN-GITHOST',
+  'G-MSN-CI',
+  'G-MSN-EXEC',
+  'G-MSN-VERIFY',
+  'G-MSN-LOCK',
+  'G-MSN-THINK',
+  'G-MSN-LAND',
+  'G-MSN-GOALAPPROVE',
+  'G-MSN-BLOCKED',
+  'G-MSN-WSFOLDER',
+  'G-MSN-WSNET',
 ] as const;
 
 /** One published guarantee's id. See {@link GUARANTEE_IDS}. */

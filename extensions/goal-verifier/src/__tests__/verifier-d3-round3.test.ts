@@ -2,9 +2,10 @@ import type { ExecutableCheck } from '@ethosagent/types';
 import { describe, expect, it } from 'vitest';
 import { serializeListing } from '../manifest-listing';
 import {
-  baselined,
+  baselinedAnchored as baselined,
   build,
   type FakeSandbox,
+  infraFlagged,
   LISTING,
   lockedGoal,
   RUBRIC,
@@ -34,8 +35,7 @@ describe('createGoalVerifier', () => {
     });
     const pk = (scripts: unknown, extra: Record<string, unknown> = {}) =>
       JSON.stringify({ scripts, ...extra });
-    const isFlagged = (r: { flags?: readonly string[] }) =>
-      (r.flags ?? []).includes('test_infra_changed');
+    const isFlagged = infraFlagged;
 
     // Item 1 (P25 amendment 2): a failing exit wins over any report cause.
     it.each([
@@ -323,7 +323,7 @@ describe('createGoalVerifier', () => {
         truncated: false,
       };
       const r = await verifyOnce(goal);
-      expect(r.reviewReason).toContain('test_infra_changed');
+      expect(r.reviewReason).toContain('runner_config_changed');
       expect(r.reviewReason).not.toContain('AKIAIOSFODNN7EXAMPLE');
     });
 

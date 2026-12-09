@@ -25,7 +25,6 @@ import type {
   Storage,
   VoiceOutboundAdapter,
 } from '@ethosagent/types';
-import { INITIATIVE_ACTION_PREFIX, parseInitiativeAction } from '@ethosagent/types';
 import { CardEnvelopeSchema } from '@ethosagent/web-contracts';
 import type { Bot, InputFile } from 'grammy';
 import { formatApprovalCardText } from './blocks/approval';
@@ -39,8 +38,20 @@ import {
   DEFAULT_CHANNEL_MODE,
   type RoomModeDefault,
 } from './config';
+import {
+  isNotModifiedTelegramError,
+  isRejectedTelegramToken,
+  telegramFailure,
+  telegramPartial,
+  telegramTokenRejected,
+} from './delivery-errors';
 import { chunkHash, markdownToTelegramHtml } from './format';
 import { digestPieces, type InitiativeActionEvent } from './initiative-card';
+import {
+  type MissionActionEvent,
+  type MissionCardView,
+  sendMissionCardMessage,
+} from './mission-card';
 import type {
   OutboxCardBody,
   OutboxCardInput,
@@ -57,6 +68,7 @@ import {
 import { grammy } from './sdk';
 import { CardActionStore } from './store/card-actions';
 import { ThreadStateStore } from './store/thread-state';
+import { routeCardTap } from './tap-dispatch';
 
 // ---------------------------------------------------------------------------
 // Clarify interactive shapes — used by the Telegram clarify surface to post
@@ -519,88 +531,6 @@ const MENU_EXCLUDED = new Set(['allow', 'deny', 'communications']);
 
 /** Bound on `TelegramAdapter.approvalDeciders` — distinct recent clickers. */
 const APPROVAL_DECIDER_CAP = 256;
-/**
- * Bot API 400 descriptions that no retry fixes: the chat is gone, or the bot
- * lacks the right to post in it until an operator changes that.
- */
-const PERMANENT_TELEGRAM_400 =
-  /chat not found|not enough rights to send|need administrator rights|CHAT_WRITE_FORBIDDEN|CHAT_RESTRICTED/i;
-
-/**
- * Does `err` (grammy's `GrammyError`, read by shape: `error_code` +
- * `description`) say this bot can never post to this chat as things stand?
- * Every 403 does — blocked, kicked, user deactivated, can't initiate, not a
- * member — and so do the 400s in {@link PERMANENT_TELEGRAM_400}. A 429 or a
- * 5xx is transient, and any other 400 (message too long, bad markup) is about
- * this message, not the chat.
- */
-function isPermanentTelegramError(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const code = 'error_code' in err ? err.error_code : undefined;
-  const description = 'description' in err ? err.description : undefined;
-  if (code === 403) return true;
-  return (
-    code === 400 && typeof description === 'string' && PERMANENT_TELEGRAM_400.test(description)
-  );
-}
-
-/**
- * Did the Bot API refuse the bot TOKEN itself? It answers a wrong or revoked
- * token with 401 Unauthorized and a malformed one with 404 Not Found, on every
- * method. Read by grammy's `GrammyError` shape (`error_code`); a network
- * failure has no `error_code` and is never this.
- */
-function isRejectedTelegramToken(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const code = 'error_code' in err ? err.error_code : undefined;
-  return code === 401 || code === 404;
-}
-
-/**
- * The error `start()` throws for a refused token: carries `permanent: true`,
- * so the gateway's adapter-start retry (`isPermanentAdapterStartError`,
- * apps/ethos/src/commands/gateway-adapters.ts) gives up instead of retrying for ever.
- */
-function telegramTokenRejected(err: unknown): Error & { permanent: true } {
-  const detail = err instanceof Error ? err.message : String(err);
-  return Object.assign(new Error(`Telegram refused the bot token: ${detail}`, { cause: err }), {
-    permanent: true as const,
-  });
-}
-
-/**
- * Telegram's 400 for an edit whose text and markup equal what is on screen.
- * The content is already there, so callers treat it as success (plan
- * telegram-live-cards D14; pinned by `__tests__/edit-not-modified.test.ts`).
- */
-export function isNotModifiedTelegramError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-  return /message is not modified/i.test(message);
-}
-
-/** `{ ok: false }` for a failed Bot API call, marked `permanent` when it is. */
-function telegramFailure(err: unknown): DeliveryResult {
-  const error = err instanceof Error ? err.message : String(err);
-  return isPermanentTelegramError(err)
-    ? { ok: false, error, permanent: true }
-    : { ok: false, error };
-}
-
-/**
- * Once any part of a reply has reached the chat, report it delivered: the
- * gateway's delivery sweep redelivers a whole `ok: false` reply, which would
- * re-post the parts that landed on every retry. The lost tail is named in
- * `error`.
- */
-function telegramPartial(ids: string[], total: number, err: unknown): DeliveryResult {
-  const error = err instanceof Error ? err.message : String(err);
-  return {
-    ok: true,
-    messageId: ids[0],
-    error: `partial: ${ids.length} of ${total} chunks delivered; ${error}`,
-  };
-}
-
 function telegramMenuCommands(): Array<{ command: string; description: string }> {
   return slashCommandsForSurface('gateway')
     .filter((c) => !c.aliasOf && !MENU_EXCLUDED.has(c.name))
@@ -684,6 +614,8 @@ export class TelegramAdapter
   private outboxDecisionHandler?: (event: OutboxDecisionEvent) => void | Promise<void>;
   /** Initiative digest / brief button handler, wired by the app's initiative wiring. */
   private initiativeActionHandler?: (event: InitiativeActionEvent) => void | Promise<void>;
+  /** Mission card (`msn:`) button handler, wired by the app's mission wiring. */
+  private missionActionHandler?: (event: MissionActionEvent) => void | Promise<void>;
   /** Chunk-id ledger so editMessage can re-flow multi-chunk responses. */
   private readonly chunkMap = new Map<string, string[]>();
   private readonly chunkMapMaxEntries = 1024;
@@ -1374,45 +1306,11 @@ export class TelegramAdapter
         return;
       }
 
-      // Initiative digest / brief buttons. Parsing is the adapter's whole job: the owner check
-      // and the decision live in the app's initiative wiring (`parseInitiativeAction`).
-      if (data.startsWith(`${INITIATIVE_ACTION_PREFIX}:`)) {
-        const parsed = parseInitiativeAction(data);
-        const handler = this.initiativeActionHandler;
-        if (!parsed || !handler) {
-          void event.answer(parsed ? 'No initiative handler registered.' : 'Unrecognised button.');
-          return;
-        }
-        let answered = false;
-        const actionEvent: InitiativeActionEvent = {
-          verb: parsed.verb,
-          target: parsed.target,
-          userId: event.userId,
-          chatId: event.chatId,
-          messageId: event.messageId,
-          answer: async (text) => {
-            answered = true;
-            await event.answer(text);
-          },
-          reply: async (text) => {
-            try {
-              await this.bot.api.sendMessage(Number(event.chatId), text);
-              return true;
-            } catch {
-              return false;
-            }
-          },
-        };
-        void (async () => {
-          try {
-            await handler(actionEvent);
-          } catch {
-            // A failing handler must not leave the spinner turning.
-          }
-          if (!answered) await event.answer();
-        })();
-        return;
-      }
+      // Initiative (`init:`) and mission (`msn:`) card buttons, routed here and never to the
+      // clarify fallback below (tap-dispatch.ts `routeCardTap`). Parsing is the adapter's whole
+      // job: the owner check and the decision are the host's wiring.
+      const handlers = { init: this.initiativeActionHandler, msn: this.missionActionHandler };
+      if (routeCardTap(data, event, handlers, this.bot.api)) return;
 
       // Everything else → clarify surface.
       if (this.callbackQueryHandler) {
@@ -2322,6 +2220,20 @@ export class TelegramAdapter
     this.initiativeActionHandler = handler;
   }
 
+  /** Register the mission card button handler (`msn:<verb>:<target>` taps). */
+  onMissionAction(handler: (event: MissionActionEvent) => void | Promise<void>): void {
+    this.missionActionHandler = handler;
+  }
+
+  /** A mission question or FYI as an inline-keyboard card (`Gateway.notifyTracked`). */
+  sendMissionCard(
+    chatId: string,
+    card: MissionCardView,
+    fallback: { text: string; threadId?: string },
+  ): Promise<DeliveryResult> {
+    return sendMissionCardMessage(this.bot.api, chatId, card, fallback);
+  }
+
   /** Register the outbox-card button-click handler. The outbox wiring plugs in
    *  here and owns the owner check, the revision check and the store writes. */
   onOutboxDecision(handler: (event: OutboxDecisionEvent) => void | Promise<void>): void {
@@ -2350,7 +2262,16 @@ export class TelegramAdapter
 
 export { chunkText } from './chunk';
 export { CHANNEL_MODES, type RoomModeDefault } from './config';
+export { isNotModifiedTelegramError } from './delivery-errors';
 export type { InitiativeActionEvent } from './initiative-card';
+export {
+  type MissionActionEvent,
+  type MissionCardAction,
+  type MissionCardMessage,
+  type MissionCardView,
+  missionCardMessage,
+  parseMissionAction,
+} from './mission-card';
 export type {
   OutboxCardBody,
   OutboxCardDestination,

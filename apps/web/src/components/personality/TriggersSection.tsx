@@ -32,7 +32,7 @@ type ConfigWebhooks = Awaited<ReturnType<typeof rpc.config.get>>['webhooks'];
 
 function rowsFromConfig(webhooks: ConfigWebhooks, personalityId: string): TriggerRow[] {
   return Object.entries(webhooks)
-    .filter(([, h]) => h.personalityId === personalityId)
+    .filter(([, h]) => h.personalityId === personalityId && !h.mission)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([hookId, h]) => ({
       _id: nextRowId++,
@@ -141,6 +141,19 @@ export function TriggersSection({ personalityId }: { personalityId: string }) {
         runs a turn as this personality. Other personalities&apos; hooks are untouched by saves
         here.
       </Typography.Paragraph>
+      {Object.entries(configQuery.data.webhooks)
+        .filter(([, h]) => h.personalityId === personalityId && h.mission)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([hookId, h]) => (
+          <div key={hookId} style={ROW_BOX_STYLE} data-mission-hook={hookId}>
+            <Typography.Text style={{ fontFamily: 'Geist Mono, monospace', fontSize: 12 }}>
+              /webhook/{hookId}
+            </Typography.Text>
+            <div>
+              <RowLabel>Wakes mission {h.mission} (read-only; edit in config.yaml)</RowLabel>
+            </div>
+          </div>
+        ))}
       {rows.map((row, idx) => (
         <div key={row._id} style={ROW_BOX_STYLE}>
           <div

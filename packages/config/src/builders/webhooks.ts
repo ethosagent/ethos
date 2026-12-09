@@ -37,6 +37,11 @@ export interface WebhookHookConfig {
    *  target is private (`webhookAudienceHint`, apps/ethos/src/webhook-server.ts);
    *  otherwise it runs shared. Only `true` is carried. */
   private?: boolean;
+  /** Route a verified request to this mission's wake-up queue instead of a turn
+   *  (`webhooks.<id>.mission`, plan missions Task 4.6). Excludes every setting
+   *  that shapes a turn: prefilter, mode, deliverOnly, deliver, private,
+   *  sessionKey. `personalityId` stays required and is unused by the route. */
+  mission?: string;
   /** Payload-integrity signing, ADDITIVE to the bearer `secret` and never a
    *  replacement for it: when set, both gates must pass. Written as nested
    *  keys: `webhooks.<id>.hmac.secret` etc. */
@@ -187,6 +192,9 @@ function buildWebhookDeliverTargets(
   return { targets, errors };
 }
 
+/** Hook keys that start or shape an agent turn; a `mission` hook refuses them. */
+const TURN_KEYS = new Set(['prefilter', 'mode', 'deliverOnly', 'private', 'sessionKey']);
+
 export function buildWebhooks(kv: Record<string, Record<string, string>>): {
   webhooks: Record<string, WebhookHookConfig> | undefined;
   errors: string[];
@@ -205,6 +213,27 @@ export function buildWebhooks(kv: Record<string, Record<string, string>>): {
     if (!entry.secret) {
       errors.push(`webhooks.${hookId}: missing required field 'secret'.`);
       continue;
+    }
+    if (entry.mission !== undefined) {
+      const turnKeys = Object.keys(entry).filter(
+        (k) => TURN_KEYS.has(k) || k.startsWith('deliver.'),
+      );
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(entry.mission)) {
+        errors.push(`webhooks.${hookId}: mission must be a mission id (letters, digits, - and _).`);
+        continue;
+      }
+      if (!entry['hmac.secret']) {
+        errors.push(
+          `webhooks.${hookId}: mission requires hmac.secret; the signature is the only gate against a forged or replayed event.`,
+        );
+        continue;
+      }
+      if (turnKeys.length > 0) {
+        errors.push(
+          `webhooks.${hookId}: mission cannot be combined with ${turnKeys.join(', ')}; a mission hook runs no turn.`,
+        );
+        continue;
+      }
     }
     if (entry.mode !== undefined && entry.mode !== 'sync' && entry.mode !== 'ack') {
       errors.push(`webhooks.${hookId}: mode must be 'sync' or 'ack'.`);
@@ -346,6 +375,7 @@ export function buildWebhooks(kv: Record<string, Record<string, string>>): {
       // Same collapse as `deliverOnly`: absent and `false` both mean shared.
       ...(isPrivate ? { private: true } : {}),
       ...(deliver.length > 0 ? { deliver } : {}),
+      ...(entry.mission ? { mission: entry.mission } : {}),
       ...(hmac ? { hmac } : {}),
       ...(rateLimit ? { rateLimit } : {}),
     };

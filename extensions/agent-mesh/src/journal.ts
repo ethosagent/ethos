@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ethosDir } from '@ethosagent/config';
 
 /**
  * Minimal observability surface the mesh journal needs. Defined locally so
@@ -45,7 +45,7 @@ export interface MeshJournalEntry {
 }
 
 export function meshJournalPath(): string {
-  return join(homedir(), '.ethos', 'logs', 'mesh.jsonl');
+  return join(ethosDir(), 'logs', 'mesh.jsonl');
 }
 
 /**

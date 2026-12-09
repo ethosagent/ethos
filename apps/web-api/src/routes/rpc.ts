@@ -132,11 +132,15 @@ export function rpcRoutes(opts: RpcRoutesOptions) {
     // (the chat initiator) requires `'cookie'` and treats absent as not one.
     const requestId: string | undefined = c.get('requestId');
     const authMethod: string | undefined = c.get('authMethod');
+    const apiKeyRecord: { id?: unknown } | undefined = c.get('apiKey');
+    const apiKeyId = typeof apiKeyRecord?.id === 'string' ? apiKeyRecord.id : undefined;
     const context: ServiceContainer = Object.assign(
       Object.create(null) as ServiceContainer,
       opts.services,
       requestId ? { _requestId: requestId } : {},
       authMethod ? { _authMethod: authMethod } : {},
+      // The id of the API key behind a bearer call (`dualAuth` sets `apiKey`), for audit payloads.
+      authMethod === 'bearer' && apiKeyId ? { _apiKeyId: apiKeyId } : {},
       mcpPendingState ? { _mcpPendingState: mcpPendingState } : {},
       mcpPendingPersonalityId ? { _mcpPendingPersonalityId: mcpPendingPersonalityId } : {},
       mcpRequestOrigin ? { _mcpRequestOrigin: mcpRequestOrigin } : {},

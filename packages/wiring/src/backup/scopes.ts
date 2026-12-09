@@ -122,6 +122,14 @@ export const WAL_STORES: readonly WalStoreRecord[] = [
       'Eval run history, scores and regression alerts; trend and nightly compare depend on it surviving a move.',
   },
   {
+    source: 'extensions/mission-store/src/index.ts',
+    sites: 1,
+    database: 'missions.db',
+    scope: 'state',
+    reason:
+      'Mission ledger: the action ledger, the append-only audit trail and version locks cannot be rebuilt.',
+  },
+  {
     source: 'extensions/goal-store/src/index.ts',
     sites: 1,
     database: 'goals.db',

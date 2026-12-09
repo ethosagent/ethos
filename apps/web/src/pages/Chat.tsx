@@ -16,6 +16,7 @@ import { ContextMeter } from '../components/chat/ContextMeter';
 import { CredentialCard } from '../components/chat/CredentialCard';
 import { GoalIntakeModal } from '../components/chat/GoalIntakeModal';
 import { MessageList } from '../components/chat/MessageList';
+import { MissionReportRows } from '../components/chat/MissionReportRows';
 import {
   PersonalityBar,
   type PersonalityBarCoordinatorOf,
@@ -73,6 +74,7 @@ import { INCOGNITO_PARAM, INCOGNITO_PLACEHOLDER } from '../lib/incognito';
 import { clearLastSessionId, setLastSessionId } from '../lib/lastSession';
 import { buildNewSessionPath } from '../lib/newSessionPicker';
 import { rewindPromptAt } from '../lib/rewind';
+import { capitalize } from '../lib/scopeNav';
 import { accentVars, personalityTheme } from '../lib/theme';
 import { buildTeamPath } from '../lib/workspaceRoutes';
 import { mostRecentSessionIdForPersonality, shouldRestoreLastSession } from '../lib/workspaceScope';
@@ -1205,6 +1207,8 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
             }
           : {})}
       />
+      {/* key: MissionReportRows reads its seen cursor once per mount, so a personality switch must remount it. */}
+      <MissionReportRows key={personalityId} personalityId={personalityId} />
       <StatusLine
         phase={state.phase}
         label={state.currentOp}
@@ -1272,8 +1276,4 @@ export function Chat({ personalityId: personalityIdProp, teamContext }: ChatProp
       </div>
     </div>
   );
-}
-
-function capitalize(s: string): string {
-  return s ? s[0]?.toUpperCase() + s.slice(1) : '';
 }

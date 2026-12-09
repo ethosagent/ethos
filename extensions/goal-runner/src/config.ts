@@ -3,6 +3,7 @@
 // Split out of index.ts to hold the source-size gate; index.ts re-exports the public types.
 import type {
   AgentEvent,
+  Goal,
   GoalCheckLock,
   GoalOrigin,
   GoalReviewRecord,
@@ -12,6 +13,7 @@ import type {
   Logger,
   SteerSink,
 } from '@ethosagent/types';
+import type { OnGoalEnded } from './ended';
 import type { CheckJudge, CommandResult } from './judge';
 import type { GoalVerifierPort } from './verifier-port';
 import type { GoalWorkspacePort } from './workspace-port';
@@ -48,8 +50,9 @@ export interface LeasedGoalStore extends GoalStore {
    *  False when the goal is in any other status (so a second approval resumes nothing). */
   resumeAwaitingApproval(goalId: string, owner: string): boolean;
   /** Claim an `interrupted` / `needs_clarification` goal for an operator's check drafting (`ethos goals checks draft`):
-   *  `running`, resume count +1, lease taken, in one conditional UPDATE. Optional: a store without it makes drafting `unavailable`. */
-  resumeForDrafting?(goalId: string, owner: string): boolean;
+   *  `running`, resume count +1, lease taken, in one conditional UPDATE. `fromParked` also claims an `awaiting_approval` goal
+   *  (the caller, `preflightDraft`, proved it has no draft). Optional: a store without it makes drafting `unavailable`. */
+  resumeForDrafting?(goalId: string, owner: string, fromParked?: boolean): boolean;
   /** End `owner`'s drafting run without parking: status back to `status` (the one `resumeForDrafting` claimed it from) and the
    *  lease dropped in ONE conditional UPDATE. False when the goal was cancelled or another run holds it. Optional like
    *  `resumeForDrafting`: a store without it makes drafting `unavailable`. */
@@ -116,8 +119,16 @@ export interface GoalRunnerConfig {
       /** `Goal.origin`, so the wiring can derive the attempt's room audience
        *  (plan personality-memory-boundary step 5; goals have no stamp column). */
       origin?: GoalOrigin;
+      /** ADR 0015 (G-MSN-EXEC): the attempt's exec was shown to run in the mission's box. Set only
+       *  by `MissionActBinding.attempt` (wiring), the one setter; `createGoalAttempt` forwards it
+       *  only for a mission origin. The goal runner itself never sets it. */
+      containedExec?: true;
     },
   ) => AsyncGenerator<AgentEvent>;
+  /** True for a goal whose attempt runs no turn by design (a mission version's verify goal: wiring's
+   *  `MissionActBinding.verifyOnly`): its tool-less attempt is judged by the verifier as is, never
+   *  nudged or failed as `no_work` (./no-work.ts). Absent: false for every goal. */
+  verifyOnly?: (goal: Goal) => boolean;
   /** Read-only planning turn. When wired, every goal runs a planning phase
    *  BEFORE its first attempt: the plan is produced, persisted, and injected
    *  into execution — no plan, no execution. When ABSENT (store-only and most
@@ -134,6 +145,9 @@ export interface GoalRunnerConfig {
       userId?: string;
       /** `Goal.origin` — see `runAttempt`. */
       origin?: GoalOrigin;
+      /** ADR 0015 (G-MSN-EXEC): as on `runAttempt`; set only by `MissionActBinding.wrapPlan` (wiring),
+       *  so a mission goal's planning turn can look at the repo in the box. The runner never sets it. */
+      containedExec?: true;
     },
   ) => AsyncGenerator<AgentEvent>;
   /** Judge for acceptance checks that carry no `command`. Production wiring
@@ -153,6 +167,11 @@ export interface GoalRunnerConfig {
   execAcceptanceCheck?: AcceptanceCheckExecutor;
   /** The goal's cloud workspace (plan 08 Task 0.12, ./workspace-port); absent → no calls. */
   workspace?: GoalWorkspacePort;
+  /**
+   * Called once at each terminal transition (completed, exhausted, failed, cancelled), after the
+   * status write applied, with the goal as stored. A throw is logged and swallowed (`./ended`).
+   */
+  onGoalEnded?: OnGoalEnded;
   logger?: Logger;
 }
 

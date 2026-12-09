@@ -10,21 +10,37 @@ import {
   type GoalStore,
   type HookRegistry,
 } from '@ethosagent/types';
+import { budgetStopEvent, budgetStopOf, costCapText, stopForBudget } from './budget-stop';
 import type { GoalRunnerConfig, GoalRunnerVerifierMode } from './config';
 import type { GoalHookEmitter } from './goal-hooks';
+import { noChecksSummary, noteRefused } from './plan-refusals';
 import {
   GOAL_AUTONOMY_DIRECTIVE,
   planningDirective,
   renderGoalPrompt,
   renderPlanPrompt,
 } from './prompts';
+import { abortedPromise, isTransientError, TRANSIENT_RETRY_DELAYS_MS } from './run-support';
 import type { GoalVerifierPort } from './verifier-port';
 import type { GoalWorkspaceHooks } from './workspace-port';
+
+/**
+ * The cost to write onto a goal that ends `failed`, only when something was spent. `onGoalEnded`
+ * settles a mission goal's budget hold with `goal.costUsd`, and a null cost settles the WHOLE hold
+ * (mission-runner `createOnGoalEnded`). Pinned by `__tests__/planning.test.ts` (c2, c3, c4).
+ */
+export const spent = (costUsd: number): { costUsd?: number } => (costUsd > 0 ? { costUsd } : {});
 
 export interface PlanStreamResult {
   planText: string;
   accumulated: string;
   planError: string | undefined;
+  /** The `code` of the `error` event behind `planError`. */
+  planErrorCode: string | undefined;
+  /** The sum of the turn's `usage` events. */
+  costUsd: number;
+  /** The short names of the calls the unattended approval gate refused (`refusedLabel`), one per call. */
+  refused: string[];
 }
 
 export async function drainPlanStream(
@@ -37,11 +53,15 @@ export async function drainPlanStream(
   controller: AbortController,
   sessionKey: string,
   prompt: string,
+  /** Spend of the earlier tries of this plan phase, so the budget cap sees the running total. */
+  priorUsd = 0,
 ): Promise<PlanStreamResult> {
   let planText = '';
   let accumulated = '';
   let costUsd = 0;
   let planError: string | undefined;
+  let planErrorCode: string | undefined;
+  const refused: string[] = [];
   // Drained to the end, never `return` on `error` inside the loop: AgentLoop
   // yields `error` before its usage flush and trace close (and `done` before
   // its turn-end work), and closing the generator skips them (F07). The goal
@@ -53,10 +73,14 @@ export async function drainPlanStream(
     ...(goal.personalityId ? { personalityId: goal.personalityId } : {}),
     ...(goal.userId ? { userId: goal.userId } : {}),
   })) {
-    if (planError !== undefined) continue;
+    // After an error only `usage` is still read: a failed try's spend counts toward the cap.
+    if (planError !== undefined && event.type !== 'usage') continue;
     switch (event.type) {
       case 'text_delta':
         accumulated += event.text;
+        break;
+      case 'tool_end':
+        if (!event.ok) noteRefused(refused, event.error ?? event.result);
         break;
       case 'usage':
         costUsd += event.estimatedCostUsd;
@@ -65,14 +89,17 @@ export async function drainPlanStream(
           outputTokens: event.outputTokens,
           estimatedCostUsd: event.estimatedCostUsd,
         });
-        if (deps.ws.overBudget(goal, costUsd)) {
-          controller.abort();
+        if (deps.ws.overBudget(goal, priorUsd + costUsd)) {
+          stopForBudget(controller, deps.ws, goal, priorUsd + costUsd);
         }
         break;
-      case 'error':
-        deps.store.appendEvent(goal.id, 'error', { error: event.error, code: event.code });
-        planError = event.error;
+      case 'error': {
+        const stopped = budgetStopEvent(controller.signal, event);
+        deps.store.appendEvent(goal.id, 'error', stopped);
+        planError = stopped.error;
+        planErrorCode = stopped.code;
         break;
+      }
       case 'done':
         // A `returnDirect` tool's answer arrives only as `done.text`, after
         // any preamble that streamed: the plan is the whole reply
@@ -83,7 +110,53 @@ export async function drainPlanStream(
         break;
     }
   }
-  return { planText, accumulated, planError };
+  return { planText, accumulated, planError, planErrorCode, costUsd, refused };
+}
+
+/**
+ * `drainPlanStream` with the attempt loop's bounded transient retry (`isTransientError`,
+ * `TRANSIENT_RETRY_DELAYS_MS`): a transient `error` event re-runs the SAME plan session with a
+ * continuation message after a backoff that an abort cuts short. Spend and text accumulate across
+ * tries. Pinned by `__tests__/planning-transient.test.ts`.
+ */
+export async function drainPlanStreamWithRetry(
+  deps: Parameters<typeof drainPlanStream>[0] & {
+    sleep: (ms: number) => Promise<void>;
+    onSpend: (costUsd: number) => void;
+  },
+  goal: Goal,
+  controller: AbortController,
+  sessionKey: string,
+  prompt: string,
+): Promise<PlanStreamResult> {
+  let spentUsd = 0;
+  let text = '';
+  const refused: string[] = [];
+  let message = prompt;
+  for (let retries = 0; ; retries++) {
+    const r = await drainPlanStream(deps, goal, controller, sessionKey, message, spentUsd);
+    spentUsd += r.costUsd;
+    deps.onSpend(spentUsd);
+    text += r.accumulated;
+    refused.push(...r.refused);
+    const out = { ...r, accumulated: text, costUsd: spentUsd, refused: [...refused] };
+    if (
+      r.planError === undefined ||
+      controller.signal.aborted ||
+      retries >= TRANSIENT_RETRY_DELAYS_MS.length ||
+      !isTransientError(r.planError, r.planErrorCode ?? '')
+    ) {
+      return out;
+    }
+    const delayMs = TRANSIENT_RETRY_DELAYS_MS[retries] ?? 0;
+    deps.store.appendEvent(goal.id, 'turn_text', {
+      text: `↻ Transient error while planning — retrying (${retries + 1}/${TRANSIENT_RETRY_DELAYS_MS.length}) after ${delayMs / 1000}s: ${r.planError}`,
+    });
+    message =
+      `The previous request failed transiently (${r.planError}). ` +
+      'Continue planning from where you left off.';
+    await Promise.race([deps.sleep(delayMs), abortedPromise(controller.signal)]);
+  }
 }
 
 /** What `runPlanningPhase` uses of the runner: its stores and ports, and its bound status/lease closures. */
@@ -91,6 +164,8 @@ export interface PlanPhaseDeps<C extends AbortController> {
   store: Pick<GoalStore, 'appendEvent' | 'get'>;
   ws: GoalWorkspaceHooks;
   runPlan: GoalRunnerConfig['runPlan'];
+  /** Backoff sleep for transient-error retries (the runner's `sleepFn`). */
+  sleep: (ms: number) => Promise<void>;
   hooks: HookRegistry | undefined;
   verifier: GoalVerifierPort | undefined;
   verifierMode: GoalRunnerVerifierMode;
@@ -140,8 +215,10 @@ export async function runPlanningPhase<C extends AbortController>(
     });
   }
 
+  // What the planning turn spent is written onto the failed goal (`spent`).
+  let planCostUsd = 0;
   const finalizeFailed = (errorText: string): false => {
-    if (d.setStatus(controller, goal.id, 'failed', { errorText })) {
+    if (d.setStatus(controller, goal.id, 'failed', { errorText, ...spent(planCostUsd) })) {
       d.notify.fireGoalFailed(goal, errorText, '');
     }
     cleanupInjector?.();
@@ -152,10 +229,25 @@ export async function runPlanningPhase<C extends AbortController>(
   let planText = '';
   let accumulated = '';
   let planError: string | undefined;
+  let refused: string[] = [];
 
   try {
-    ({ planText, accumulated, planError } = await drainPlanStream(
-      { store: d.store, ws: d.ws, runPlan },
+    ({
+      planText,
+      accumulated,
+      planError,
+      refused,
+      costUsd: planCostUsd,
+    } = await drainPlanStreamWithRetry(
+      {
+        store: d.store,
+        ws: d.ws,
+        runPlan,
+        sleep: d.sleep,
+        onSpend: (usd) => {
+          planCostUsd = usd;
+        },
+      },
       goal,
       controller,
       sessionKey,
@@ -178,6 +270,9 @@ export async function runPlanningPhase<C extends AbortController>(
   }
   // Cancelled mid-plan (the abort also surfaces as an `aborted` error event).
   if (d.endIfStopped(goal.id, controller)) return false;
+  // The cost cap stopped the plan: say so, whether or not the abort surfaced as an error event.
+  const capStop = budgetStopOf(controller.signal);
+  if (capStop !== undefined) return finalizeFailed(costCapText(capStop));
   if (planError !== undefined) return finalizeFailed(`Planning failed: ${planError}`);
 
   // Aborted mid-plan: cancel() already set 'cancelled'; a budget abort leaves
@@ -196,7 +291,22 @@ export async function runPlanningPhase<C extends AbortController>(
   }
 
   // Persist the plan and return to 'running'; the attempt loop takes over.
+  // The plan turn's cost is a `usage` event: `stampSpend` (goal-cost.ts) adds it to every later total.
+  if (planCostUsd > 0)
+    d.store.appendEvent(goal.id, 'usage', { source: 'plan', costUsd: planCostUsd });
   d.setStatus(controller, goal.id, 'running', { planMd: plan });
-  d.store.appendEvent(goal.id, 'plan_ready', { summary: plan.slice(0, 200) });
+  // Checks are owed but the turn saved none: say so plainly, with the refused calls, instead of a summary cut
+  // from whatever text the turn streamed (the plan itself is still `planMd`).
+  const noChecks =
+    d.verifier !== undefined &&
+    d.verifier.latestDraftRev(goal.id) === 0 &&
+    d.verifier.needsApproval(goal).outcome === 'park';
+  d.store.appendEvent(
+    goal.id,
+    'plan_ready',
+    noChecks
+      ? { summary: noChecksSummary(refused), noChecks: true, refused }
+      : { summary: plan.slice(0, 200) },
+  );
   return true;
 }

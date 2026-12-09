@@ -12,10 +12,14 @@ Scope is defined by **what we published as a guarantee**, not by which directory
 
 <!-- register-claim
      ids: G-TOOLS, G-CAP, G-FS, G-NET, G-INJ, G-SEC, G-RED, G-APP, G-EXEC, G-WATCH, G-CHAN, G-AUDIT, G-MEM,
-          G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG
+          G-WORLD-WRITE, G-WORLD-AUD, G-INIT-RO, G-INIT-CFG, G-MSN-GRANT, G-MSN-SESSION, G-MSN-LEVEL,
+          G-MSN-ACTIVE, G-MSN-IRREV, G-MSN-HARDLINE, G-MSN-YOLO, G-MSN-APPROVE, G-MSN-OWNER,
+          G-MSN-CHARTER, G-MSN-SURFACE, G-MSN-TAP, G-MSN-LEDGER, G-MSN-BUDGET, G-MSN-WAKE, G-MSN-HOOK, G-MSN-POSTURE,
+          G-MSN-NET, G-MSN-BREAKER, G-MSN-ACP, G-MSN-GITREPO, G-MSN-GITHOST, G-MSN-CI, G-MSN-EXEC, G-MSN-VERIFY,
+          G-MSN-LOCK, G-MSN-THINK, G-MSN-LAND, G-MSN-GOALAPPROVE, G-MSN-BLOCKED, G-MSN-WSFOLDER, G-MSN-WSNET
 -->
-- **The guarantee register** — seventeen named guarantees, each with the `file:line` that enforces it, in [docs/content/security/security-boundary.md](docs/content/security/security-boundary.md#register). Anything not in the register is not guaranteed.
-- **The tier roster** — every workspace package carries a tier in [`.architecture-state.yaml`](.architecture-state.yaml), committed and dated before any report arrives. 173 packages: 11 at Tier 0, 39 at Tier 1, 123 at Tier 2.
+- **The guarantee register** — 49 named guarantees, each with the `file:line` that enforces it, in [docs/content/security/security-boundary.md](docs/content/security/security-boundary.md#register). Anything not in the register is not guaranteed.
+- **The tier roster** — every workspace package carries a tier in [`.architecture-state.yaml`](.architecture-state.yaml), committed and dated before any report arrives. 177 packages: 11 at Tier 0, 41 at Tier 1, 125 at Tier 2.
 
 | Tier | What we promise | Disclosure treatment |
 |---|---|---|
@@ -23,7 +27,7 @@ Scope is defined by **what we published as a guarantee**, not by which directory
 | **1 — guarded surfaces** | We review this on a trust boundary and respond to reports | In disclosure scope; fix-or-ETA commitment, **no correctness guarantee** |
 | **2 — extensions** | Nothing beyond what the kernel enforces | Out of scope; triaged as a normal bug |
 
-**Tier 0** is `@ethosagent/types`, the seven `@ethosagent/safety-*` packages, the named enforcement files in `@ethosagent/core` and `@ethosagent/wiring`, and `@ethosagent/storage-fs`. **Tier 1** is the gateway and its seven platform adapters, the execution backends (`execution-docker`, `execution-local`, `execution-ssh`, `execution-node`, `execution-pi`, `execution-coding-agents`, `execution-sandbox`, `execution-e2b`, `execution-modal`, `execution-daytona`, `execution-vercel`, `execution-agentcore`, `execution-fly-machines`) and the exec-bearing tools, the third-party-code loaders (`tools-mcp`, `skills`, `skill-evolver`, `plugin-loader`, `plugin-host`), `apps/web-api`, the credential and data-at-rest packages (including `plugin-sdk`, which writes plugin credential material, and `worker-router`, which decides whether a worker's question reaches a human), and the audit and delivery stores. Everything else is **Tier 2**. The sidecar is authoritative per package.
+**Tier 0** is `@ethosagent/types`, the seven `@ethosagent/safety-*` packages, the named enforcement files in `@ethosagent/core` and `@ethosagent/wiring`, and `@ethosagent/storage-fs`. **Tier 1** is the gateway and its seven platform adapters, the execution backends (`execution-docker`, `execution-local`, `execution-ssh`, `execution-node`, `execution-pi`, `execution-coding-agents`, `execution-sandbox`, `execution-e2b`, `execution-modal`, `execution-daytona`, `execution-vercel`, `execution-agentcore`, `execution-fly-machines`, `execution-docker-box`) and the exec-bearing tools, the third-party-code loaders (`tools-mcp`, `skills`, `skill-evolver`, `plugin-loader`, `plugin-host`), `apps/web-api`, the credential and data-at-rest packages (including `plugin-sdk`, which writes plugin credential material, and `worker-router`, which decides whether a worker's question reaches a human), and the audit and delivery stores. Everything else is **Tier 2**. The sidecar is authoritative per package.
 
 > **A Tier 2 finding that reaches a Tier 0 guarantee is a Tier 0 finding.** The tiers bound what we promise to be *correct*, not what we promise to *look at*. When an extension bug composes into a kernel breach, the extension is not the vulnerability — the kernel's failure to contain it is, and that is where the fix lands.
 

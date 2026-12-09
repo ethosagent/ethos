@@ -9,7 +9,15 @@ export interface JUnitSummary {
   failed: number;
   errored: number;
   skipped: number;
-  cases: Array<{ name: string; classname: string; status: 'pass' | 'fail' | 'error' | 'skip' }>;
+  cases: Array<{
+    name: string;
+    classname: string;
+    status: 'pass' | 'fail' | 'error' | 'skip';
+    /** The testcase's `file` attribute, else its nearest testsuite's; absent when neither has one. */
+    file?: string;
+    /** The nearest enclosing testsuite's `name`; absent when it has none. */
+    suite?: string;
+  }>;
 }
 
 type CaseStatus = JUnitSummary['cases'][number]['status'];
@@ -207,8 +215,8 @@ export function parseJUnit(
   const xml = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
 
   const cases: JUnitSummary['cases'] = [];
-  const stack: Array<{ name: string; local: string }> = [];
-  let cur: { name: string; classname: string; status: CaseStatus } | null = null;
+  const stack: Array<{ name: string; local: string; suite?: { name: string; file: string } }> = [];
+  let cur: JUnitSummary['cases'][number] | null = null;
   let skipBase = -1; // stack depth at which the skipped element was opened; -1 when not skipping
   let rootSeen = false;
   let pos = 0;
@@ -256,10 +264,14 @@ export function parseJUnit(
     const local = t.local;
     if (local === 'testcase') {
       if (cur) return { error: 'nested testcase' };
-      const made = {
+      const suite = [...stack].reverse().find((s) => s.suite !== undefined)?.suite;
+      const file = t.attrs?.get('file') || suite?.file || '';
+      const made: JUnitSummary['cases'][number] = {
         name: t.attrs?.get('name') ?? '',
         classname: t.attrs?.get('classname') ?? '',
         status: 'pass' as CaseStatus,
+        ...(file === '' ? {} : { file }),
+        ...(suite?.name ? { suite: suite.name } : {}),
       };
       if (t.kind === 'selfclose') cases.push(made);
       else cur = made;
@@ -270,7 +282,13 @@ export function parseJUnit(
     }
     if (t.kind === 'open') {
       if (SKIPPED_ELEMENTS.has(local)) skipBase = depth;
-      stack.push({ name: t.name, local: t.local });
+      stack.push({
+        name: t.name,
+        local: t.local,
+        ...(local === 'testsuite'
+          ? { suite: { name: t.attrs?.get('name') ?? '', file: t.attrs?.get('file') ?? '' } }
+          : {}),
+      });
     }
   }
   if (stack.length > 0) return { error: `unclosed element <${stack[stack.length - 1]?.name}>` };
@@ -323,4 +341,55 @@ export function judgeTestReport(
     }
   }
   return { pass: true, detail: `${junit.passed} passed`, strength };
+}
+
+/** A test source file by name: `*.test.*` / `*.spec.*` / `*-test.*` JS or TS, `test_*.py`, `*_test.py`, `*_test.go`, or a JS/TS file under `__tests__/`. */
+const TEST_FILE_RE =
+  /(^|\/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*[._-](test|spec)\.[cm]?[jt]sx?|__tests__\/[^/]+\.[cm]?[jt]sx?)$/i;
+export const isTestFilePath = (path: string): boolean =>
+  TEST_FILE_RE.test(path.replace(/\\/g, '/'));
+
+const norm = (s: string) => s.replace(/\\/g, '/').toLowerCase();
+
+/**
+ * Whether a case belongs to `path`: its `file` ends with the path, or its classname or suite names the path
+ * itself, its dotted module form (`tests.test_api`), or its file stem as one segment (`test_api`).
+ */
+function caseOf(c: JUnitSummary['cases'][number], path: string): boolean {
+  const p = norm(path);
+  const noExt = p.replace(/\.[^./]+$/, '');
+  const dotted = noExt.replace(/\//g, '.');
+  const stem = noExt.split('/').pop() ?? '';
+  if (c.file !== undefined) {
+    const f = norm(c.file);
+    if (f === p || f.endsWith(`/${p}`)) return true;
+  }
+  for (const raw of [c.classname, c.suite ?? '']) {
+    if (raw === '') continue;
+    const s = norm(raw);
+    if (s.includes(p) || s === dotted || s.startsWith(`${dotted}.`) || s.endsWith(`.${dotted}`)) {
+      return true;
+    }
+    if (s.includes(`.${dotted}.`) || (stem !== '' && s.split(/[/.:\s]+/).includes(stem))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Which locked test files ran no case in a report. `attributed` is false when no case carries a `file` and no
+ * case matches any of the files (`caseOf`): the report cannot tell files apart, so nothing is called unseen.
+ * The verifier's `locked_tests_unseen` flag (verifier.ts, `lockedTestsUnseen`). Pinned by junit.test.ts
+ * "locked test attribution" and verifier-infra-changed.test.ts "locked_tests_unseen".
+ * LIMITATION (no enforcer): attribution is by name; a runner that names suites after `describe` titles and
+ * writes no `file` attribute is `attributed: false`, and a stem shared by two files counts for both.
+ */
+export function lockedTestCoverage(
+  files: readonly string[],
+  cases: JUnitSummary['cases'],
+): { attributed: boolean; unseen: string[] } {
+  const seen = files.filter((f) => cases.some((c) => caseOf(c, f)));
+  const attributed = seen.length > 0 || cases.some((c) => c.file !== undefined);
+  return { attributed, unseen: attributed ? files.filter((f) => !seen.includes(f)) : [] };
 }

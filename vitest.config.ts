@@ -70,6 +70,7 @@ export const srcAliases = {
   '@ethosagent/catalog': resolve('./packages/catalog/src'),
   '@ethosagent/pricing': resolve('./packages/pricing/src'),
   '@ethosagent/acp-server': resolve('./apps/acp-server/src'),
+  '@ethosagent/tui': resolve('./apps/tui/src'),
 };
 
 export default defineConfig({

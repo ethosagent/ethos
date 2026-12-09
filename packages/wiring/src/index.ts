@@ -36,6 +36,7 @@ import type { LoopGoals } from './goal-verification-loop';
 export { platformOfAdapterId } from '@ethosagent/gateway';
 export * from './goal-verifier-exports';
 export * from './initiative-exports';
+export * from './mission-exports';
 export type { WiringContext } from './types';
 
 import {
@@ -48,6 +49,7 @@ import { buildAgentLoop, type JobAffinityOptions } from './build-agent-loop';
 import { buildWiringContext } from './build-context';
 import { buildInfrastructure } from './build-infrastructure';
 import { selectServingProviderEntries } from './chain-hops';
+import type { MissionsRuntime } from './compose-missions';
 import { composeAllTools, type OutboxWiring } from './compose-tools';
 import { DisposerStack } from './disposer-stack';
 import type { InitiativeResult } from './initiative-runtime';
@@ -878,19 +880,6 @@ export interface CreateAgentLoopOptions extends JobAffinityOptions {
 // LLM provider construction
 // ---------------------------------------------------------------------------
 
-// The chat-audience helpers apps need beside it (Law 5: apps reach core through wiring).
-export {
-  INCOGNITO_MAX_AGE_MS,
-  INCOGNITO_REFUSAL,
-  incognitoSessionMetadata,
-  isIncognitoSession,
-  isSharedSession,
-  laneKeyChatId,
-  type PrivateChatSet,
-  privateChatSetFrom,
-  targetAudience,
-  turnWasShared,
-} from '@ethosagent/core';
 // L-T8 — inbox types, re-exported so web-api reaches the review inbox via wiring.
 export {
   AWAITING_DECISION,
@@ -952,6 +941,7 @@ export {
   PERSONALITY_DELETED_REASON,
   retireDeletedPersonality,
 } from './amendments';
+export * from './chat-audience-exports';
 // plan personality-memory-boundary G1-6 — the room audience a cron firing runs under.
 export { type CronRunAudienceOptions, cronRunAudience } from './cron-audience';
 export { DISPOSE_STEP_TIMEOUT_MS, DisposerStack } from './disposer-stack';
@@ -1601,6 +1591,8 @@ export { complementExclude } from './tool-scope';
 
 export interface CreateAgentLoopResult extends InitiativeResult {
   loop: AgentLoop;
+  /** The missions engine (plan missions Task 1.7): the tick, the charter save path, the bound ports. Lazy and inert until `missions.enabled`. */
+  missions: MissionsRuntime;
   /**
    * The ONE owner of how a model call outside a turn's own `streamStep` is
    * recorded (plan background-usage-accounting §5.4, D4): `meter(provider,
@@ -2257,6 +2249,8 @@ export {
   hardlineReason,
   hasHostApprovalGate,
   LOCAL_POSTURE_CONSEQUENTIAL_TOOLS,
+  type MissionAsk,
+  type MissionAskVerdict,
   markHostApprovalGate,
   SMART_MODE_CONSEQUENTIAL_TOOLS,
   type SmartApprovalCallback,

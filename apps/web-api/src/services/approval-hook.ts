@@ -1,6 +1,6 @@
 import { formatApprovalDenial } from '@ethosagent/surface-kit';
 import type { BeforeToolCallPayload, BeforeToolCallResult } from '@ethosagent/types';
-import { ALWAYS_HUMAN_TOOLS } from '@ethosagent/wiring';
+import { ALWAYS_HUMAN_TOOLS, isMissionSessionKey } from '@ethosagent/wiring';
 import type { ApprovalsService } from './approvals.service';
 
 // `before_tool_call` hook handler used by the web profile. Replaces the
@@ -45,6 +45,21 @@ export interface CreateApprovalHookOptions {
    * asked to approve a command they cannot read. Pinned by `__tests__/services/approval-hook.test.ts`.
    */
   describeFix?: (id: string) => { summary: string; command: string } | null;
+  /**
+   * The session key for a session id (`createWebApi` reads it from the session store). A goal
+   * (`goal:<id>:…`) or mission (`mission:…`) session has no one watching its SSE stream, so a
+   * flagged call there is refused at once instead of parking the turn on a modal until the
+   * approval timeout, unless a stored lease or allowlist entry covers it
+   * (`ApprovalsService.storedDecision`). A lookup that throws counts as unattended. Absent →
+   * every session is asked. Pinned by
+   * `__tests__/services/approval-hook.test.ts` ('unattended goal and mission sessions').
+   */
+  sessionKeyOf?: (sessionId: string) => Promise<string | undefined>;
+}
+
+/** True for a session no human watches: a native goal turn or a mission-owned turn. */
+function isUnattendedSessionKey(key: string | undefined): boolean {
+  return key !== undefined && (key.startsWith('goal:') || isMissionSessionKey(key));
 }
 
 export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
@@ -54,6 +69,46 @@ export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
 
     const refused = opts.refusedAnyway?.(payload);
     if (refused) return { error: refused };
+
+    // The one request shape, for the stored-answer lookup below and the modal after it.
+    const request = {
+      sessionId: payload.sessionId,
+      toolCallId: payload.toolCallId,
+      toolName: payload.toolName,
+      args: payload.args,
+      reason,
+      // A human-only tool is always hardline: no lease or allowlist entry can approve it.
+      ...(ALWAYS_HUMAN_TOOLS.includes(payload.toolName) || opts.isHardline(payload)
+        ? { hardline: true }
+        : {}),
+      // A lease binds to the personality running the turn (3b, D3-7).
+      ...(payload.personalityId !== undefined ? { personalityId: payload.personalityId } : {}),
+    };
+
+    // Never park a goal/mission turn on a modal nobody sees. A lease or allowlist entry the
+    // operator stored ahead of time still applies (`ApprovalsService.storedDecision`); with no
+    // match the call is refused as a normal tool_result error, so the model can rewrite it.
+    // A session key that cannot be read counts as unattended: fail closed. Wording follows the
+    // gateway's unattended gate (`wireUnattendedApprovalGate`,
+    // apps/ethos/src/unattended-approval-gate.ts).
+    let sessionKey: string | undefined;
+    let keyUnreadable = false;
+    try {
+      sessionKey = await opts.sessionKeyOf?.(payload.sessionId);
+    } catch {
+      keyUnreadable = true;
+    }
+    if (keyUnreadable || isUnattendedSessionKey(sessionKey)) {
+      if (await opts.approvals.storedDecision(request)) return null;
+      const what = sessionKey?.startsWith('mission:') ? 'this mission' : 'this goal';
+      return {
+        error: reason.includes('command substitution')
+          ? `refused: this command needs a person's approval (${reason}) and no one is watching ${what}. ` +
+            'Rewrite it without $(…) or backticks, or write files with the file-write tool.'
+          : `refused: this call needs a person's approval (${reason}) and no one is watching ${what}. ` +
+            'The owner can grant it ahead of time with an approval rule.',
+      };
+    }
 
     // `apply_remedy`: the modal shows what runs, read from config by id. The id is the only arg.
     let fix: { summary: string; command: string } | undefined;
@@ -66,20 +121,7 @@ export function createWebApprovalHook(opts: CreateApprovalHookOptions) {
       fix = described;
     }
 
-    const decision = await opts.approvals.requestApproval({
-      sessionId: payload.sessionId,
-      toolCallId: payload.toolCallId,
-      toolName: payload.toolName,
-      args: payload.args,
-      reason,
-      // A human-only tool is always hardline: no lease or allowlist entry can approve it.
-      ...(ALWAYS_HUMAN_TOOLS.includes(payload.toolName) || opts.isHardline(payload)
-        ? { hardline: true }
-        : {}),
-      ...(fix ? { fix } : {}),
-      // A lease binds to the personality running the turn (3b, D3-7).
-      ...(payload.personalityId !== undefined ? { personalityId: payload.personalityId } : {}),
-    });
+    const decision = await opts.approvals.requestApproval({ ...request, ...(fix ? { fix } : {}) });
 
     if (decision.decision === 'allow') return null;
     // Relay the SPECIFIC danger reason alongside the decision. `decision.reason`

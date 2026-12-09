@@ -1,6 +1,7 @@
 import { access, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Session, StoredMessage } from '@ethosagent/types';
+import { MISSION_SESSION_REFUSAL } from '@ethosagent/wiring';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseLocalArgs } from '../eval';
 import {
@@ -88,6 +89,16 @@ describe('draftEvalFromSession', () => {
     });
 
     await expect(access(join(outDir, sessionIdToDraftSlug(id)))).rejects.toThrow();
+  });
+
+  it('refuses a mission report session with its own wording', async () => {
+    const store = memorySessionStore();
+    const id = 'mission-turn';
+    store.sessions.set(id, baseSession(id, { key: 'mission:m1:report:r1:a1' }));
+    const outDir = await tempOutDir();
+    await expect(
+      draftEvalFromSession(store, { personality: 'muse', sessionId: id, outDir }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT', cause: MISSION_SESSION_REFUSAL });
   });
 
   it('refuses an incognito session', async () => {

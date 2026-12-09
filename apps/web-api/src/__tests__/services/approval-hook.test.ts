@@ -4,6 +4,7 @@ import { InMemoryStorage } from '@ethosagent/storage-fs';
 import type { BeforeToolCallPayload } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AllowlistRepository } from '../../repositories/allowlist.repository';
+import { LeaseRepository } from '../../repositories/lease.repository';
 import { createWebApprovalHook, type DangerPredicate } from '../../services/approval-hook';
 import { ApprovalsService } from '../../services/approvals.service';
 
@@ -102,6 +103,130 @@ describe('createWebApprovalHook', () => {
     expect(pending).toBe(0);
     expect(await hookPromise).toEqual({
       error: 'Tool terminal is not permitted for this personality',
+    });
+  });
+
+  // A goal or mission turn has no person watching its session, so a modal there
+  // would park the turn until the approval timeout. Enforcer: the `sessionKeyOf`
+  // branch of `createWebApprovalHook`.
+  describe('unattended goal and mission sessions', () => {
+    const SUBST = 'terminal requires explicit approval (command substitution)';
+    const refusal = (reason: string, what = 'goal') =>
+      `refused: this command needs a person's approval (${reason}) and no one is watching this ${what}. ` +
+      'Rewrite it without $(…) or backticks, or write files with the file-write tool.';
+
+    function hookFor(
+      key: string | (() => Promise<string>),
+      over: { approvals?: ApprovalsService; reason?: string } = {},
+    ) {
+      return createWebApprovalHook({
+        approvals: over.approvals ?? approvals,
+        isDangerous: async () => over.reason ?? SUBST,
+        isHardline: () => false,
+        sessionKeyOf: typeof key === 'function' ? key : async () => key,
+      });
+    }
+
+    it.each([
+      ['goal:g1:attempt-1', 'goal'],
+      ['goal:g1:plan', 'goal'],
+      ['mission:m1:report:r1:a1', 'mission'],
+    ])('%s is refused at once and requestApproval is never called', async (key, what) => {
+      let asked = false;
+      approvals.onPending(() => {
+        asked = true;
+      });
+      const result = await hookFor(key)(payload());
+      expect(asked).toBe(false);
+      expect(approvals.pendingCount()).toBe(0);
+      expect(result).toEqual({ error: refusal(SUBST, what) });
+    });
+
+    it.each(['goal:g1:attempt-1', 'mission:m1:report:r1:a1'])(
+      'an any-args allowlist grant on terminal still allows a call on %s',
+      async (key) => {
+        const storage = new InMemoryStorage();
+        const allowlist = new AllowlistRepository({ dataDir: DATA, storage });
+        await allowlist.add({
+          personalityId: 'p1',
+          toolName: 'terminal',
+          scope: 'any-args',
+          args: null,
+        });
+        const granted = new ApprovalsService({ allowlist });
+        expect(
+          await hookFor(key, { approvals: granted })(payload({ personalityId: 'p1' })),
+        ).toBeNull();
+        expect(granted.pendingCount()).toBe(0);
+      },
+    );
+
+    it('an active 1h lease on terminal still allows a call on a goal session', async () => {
+      const storage = new InMemoryStorage();
+      const leases = new LeaseRepository({ dataDir: DATA, storage });
+      await leases.grant(
+        { toolName: 'terminal', sessionId: 'sess_1', personalityId: 'p1', grantedBy: 'tab-A' },
+        3_600_000,
+      );
+      const granted = new ApprovalsService({
+        allowlist: new AllowlistRepository({ dataDir: DATA, storage }),
+        leases,
+      });
+      const hook = hookFor('goal:g1:attempt-1', { approvals: granted });
+      expect(await hook(payload({ personalityId: 'p1' }))).toBeNull();
+    });
+
+    it('a grant for another personality does not apply: refused', async () => {
+      const storage = new InMemoryStorage();
+      const allowlist = new AllowlistRepository({ dataDir: DATA, storage });
+      await allowlist.add({
+        personalityId: 'other',
+        toolName: 'terminal',
+        scope: 'any-args',
+        args: null,
+      });
+      const granted = new ApprovalsService({ allowlist });
+      const result = await hookFor('goal:g1:attempt-1', { approvals: granted })(
+        payload({ personalityId: 'p1' }),
+      );
+      expect(result).toEqual({ error: refusal(SUBST) });
+    });
+
+    it('a sessionKeyOf that throws is treated as unattended and refused', async () => {
+      const hook = hookFor(async () => {
+        throw new Error('session store down');
+      });
+      const result = await hook(payload());
+      expect(approvals.pendingCount()).toBe(0);
+      expect(result).toEqual({ error: refusal(SUBST) });
+    });
+
+    it('the wording follows the reason: no substitution advice for another reason', async () => {
+      const reason = 'terminal requires explicit approval (recursive force-delete)';
+      const result = await hookFor('goal:g1:attempt-1', { reason })(payload());
+      expect(result).toEqual({
+        error:
+          `refused: this call needs a person's approval (${reason}) and no one is watching this goal. ` +
+          'The owner can grant it ahead of time with an approval rule.',
+      });
+      const mission = await hookFor('mission:m1:x', { reason })(payload());
+      expect((mission as { error: string }).error).toContain('watching this mission.');
+    });
+
+    it('a chat session still requests approval', async () => {
+      let approvalId = '';
+      approvals.onPending((_, req) => {
+        approvalId = req.approvalId;
+      });
+      const hookPromise = hookFor('web:chat-1')(payload());
+      await tickUntil(() => approvalId !== '');
+      await approvals.approve(approvalId, 'once', 'tab-A');
+      expect(await hookPromise).toBeNull();
+    });
+
+    it('createWebApi gives the hook the session store lookup', async () => {
+      const src = await readFile(join(import.meta.dirname, '..', '..', 'index.ts'), 'utf-8');
+      expect(src).toMatch(/createWebApprovalHook\(\{[\s\S]*?sessionKeyOf:/);
     });
   });
 

@@ -1,4 +1,4 @@
-import type { GoalCheckDraft, VerifierSpec } from '@ethosagent/types';
+import type { ExecutableCheck, GoalCheckDraft, VerifierSpec } from '@ethosagent/types';
 import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../canonical';
 import { evaluateApproval, goalChecksCardId, parseGoalCardId } from '../review-service';
@@ -94,6 +94,16 @@ describe('GoalReviewService', () => {
     // P28: only the decision is recorded; the goal stays parked until a host's sweep resumes it.
     expect(resume).not.toHaveBeenCalled();
     expect(store.get(goal.id)?.status).toBe('awaiting_approval');
+  });
+
+  it('rowVia: the review row says mission_yolo, the lock keeps its own via', async () => {
+    const { goal, draft } = goalWith(spec(STRONG));
+    await service().approveDraft({
+      ...approve(goal.id, draft, { via: 'cli' as const }),
+      rowVia: 'mission_yolo',
+    });
+    expect(store.getLock(goal.id)?.approvedVia).toBe('cli');
+    expect(store.listReviews(goal.id).map((r) => r.via)).toEqual(['mission_yolo']);
   });
 
   it('R4 stale approval refused', async () => {
@@ -255,6 +265,24 @@ describe('GoalReviewService', () => {
 
     const lock = await svc.approveDraft(approve(goal.id, draft, { operator: true }));
     expect(lock.tier).toBe('T2');
+  });
+
+  it('YOLO locks the live draft shape: a fail_to_pass exit-code test with a locked test file is strong', async () => {
+    const live: ExecutableCheck = {
+      id: 'ci',
+      kind: 'test',
+      description: 'install and run the CI checks',
+      baseline: 'fail_to_pass',
+      run: 'npm ci && npx tsc --noEmit && npm test',
+      lockFiles: ['tests/a.test.ts'],
+      report: 'exit_code',
+      network: 'egress',
+    };
+    const { goal, draft } = goalWith(spec(live));
+    // As `createGoalChecksApprover` approves for a YOLO mission: operator, never acknowledging a weak spec.
+    const opts = { actor: 'mission:auto', operator: true, acknowledgeWeak: false };
+    await service().approveDraft(approve(goal.id, draft, opts));
+    expect(store.getLock(goal.id)).not.toBeNull();
   });
 
   it('weak spec needs acknowledge', async () => {
