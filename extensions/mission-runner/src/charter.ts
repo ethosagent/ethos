@@ -3,7 +3,8 @@ import type { Constitution, MissionCharter } from '@ethosagent/types';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { LEVEL_LABELS, MODE_LABELS } from './tell/labels';
-import { isIanaZone, localDay, parseMissionOwnerChannel } from './tell/reporter';
+import { isIanaZone, localDay } from './tell/report-time';
+import { parseMissionOwnerChannel } from './tell/reporter-types';
 
 /**
  * Strict schema for `~/.ethos/missions/<id>/charter.yaml`. `.strict()` on the root and every
