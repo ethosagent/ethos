@@ -107,6 +107,7 @@ export type YoloPolicy =
   | 'retry_specific'
   | 'reject_tamper'
   | 'reject_lock_reset'
+  | 'item_retry'
   | 'item_skip';
 
 export interface YoloReviewDecision {
@@ -136,8 +137,10 @@ const clipLine = (s: string, n = 300) => s.replace(/\s+/g, ' ').trim().slice(0, 
  *   - unjudged rubric items with every check passing and `scoreJudged` at the threshold: accept (`accept_unjudged`);
  *   - otherwise landable: `accept_runner_config` (owner decision 1: also when attribution is unknown, and said so),
  *     `accept_deps`, or `accept`; contested items are waived.
- * Every retry with no attempt left (`attemptsLeft` false) is a skip instead. Pinned by goal-approval-yolo.test.ts
- * ("yoloReviewPolicy") and mission-human-accept-gate.test.ts.
+ * Every retry with no attempt left (`attemptsLeft` false) rejects the goal instead (`item_retry`, never a skip: the
+ * gaps are fixable): the item fails and `retryFailedItems` diagnoses it and retries it with a fresh goal whose brief
+ * carries the failing checks (`previousAttemptOf`), at most `AUTO_RETRIES` times. Pinned by
+ * goal-review-policy.test.ts and mission-human-accept-gate.test.ts.
  */
 export function yoloReviewPolicy(
   v: GoalReviewVerdictFacts,
@@ -153,7 +156,13 @@ export function yoloReviewPolicy(
   const retry = (policy: YoloPolicy, feedback: string, why: string): YoloReviewDecision =>
     o.attemptsLeft
       ? { action: 'retry', policy, waived: [], feedback: clipLine(feedback, 1000), why }
-      : skip(`${why}, and no attempt is left`);
+      : {
+          action: 'reject',
+          policy: 'item_retry',
+          waived: [],
+          feedback: clipLine(feedback, 1000),
+          why: `${why}, and no attempt is left, so a fresh goal retries the item`,
+        };
   if (o.sandboxed !== undefined && o.sandboxed !== true) {
     return skip('the attempt was not verified in the sandbox');
   }
@@ -276,7 +285,8 @@ export interface MissionGoalApproverDeps {
  * A goal in `needs_review` (`port.reviewOf`): a standard mission only reports it (one `fyi`
  * `goal_needs_review` per goal and reason, which opens the blocked code). A YOLO mission decides it from
  * the last verdict with `yoloReviewPolicy` through `port.decideReview` (the review service, no second writer of
- * goal status): accept, retry with the gaps as the reviewer note, reject (tamper, lock reset) or skip (a reject whose
+ * goal status): accept, retry with the gaps as the reviewer note, reject (tamper, lock reset; `item_retry` when no
+ * attempt is left, the payload then carries the verdict's `gaps` verbatim) or skip (a reject whose
  * decision has tool `item_skip`, so `retryFailedItems` skips the item instead of retrying it). One `decision` event
  * (tool `goal_review` or `item_skip`, via `mission_yolo`, with `policy`, `waived` and `feedback`) records it. At most one decision per goal and
  * attempt: its `refId` is `goal-review:<goal>:<attempts used>`, checked with `view.hasEvent` before
@@ -518,6 +528,10 @@ export class MissionGoalApprover {
         policy: decision.policy,
         waived: decision.waived,
         ...(decision.feedback === undefined ? {} : { feedback: decision.feedback }),
+        // The verdict's failing checks, verbatim (`reviewFactsOf`), for the item retry's record.
+        ...(decision.policy === 'item_retry' && verdict.gaps.length > 0
+          ? { gaps: [...verdict.gaps] }
+          : {}),
         class: null,
         target: goalId,
         reasoning,

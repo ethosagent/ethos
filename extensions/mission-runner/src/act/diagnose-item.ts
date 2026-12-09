@@ -3,6 +3,7 @@ import type { BacklogItem, Mission, MissionCharter, MissionEvent } from '@ethosa
 import type { MissionAudit } from '../tell/audit';
 import { lastGoalError } from '../tell/blocked';
 import type { AskInput } from '../tell/questions';
+import { oneLine } from '../think/model-text';
 import { isVersionVerifyItem } from '../think/version-plan';
 import {
   classifyFailure,
@@ -10,6 +11,8 @@ import {
   diagnosesOf,
   diagnosisRef,
   ethosBugSentence,
+  GAP_MAX,
+  GAPS_KEPT,
   ownerPausedIn,
   type StoredDiagnosis,
 } from './diagnose';
@@ -69,12 +72,14 @@ export async function writeDiagnosis(
             at: Number.MAX_SAFE_INTEGER,
           },
         ];
+  const gaps = verdictGaps(deps.diagnose, goalId);
   const ruled = classifyFailure({
     signals,
     interrupted: pack.restarted || paused,
     previous: diagnosesOf(events, item.id).map((x) => x.rule),
     // Finding 7: only YOLO moves the mission's own leftovers (`strandLeftovers` in wiring); standard mode keeps the fix.
     ownSeedLeftovers: yolo && ownAbandonedGoal(events, goalId),
+    failingChecks: gaps,
   });
   // A version's verify item is never split (plan C2 answers it with fix items instead).
   const splittable = !isVersionVerifyItem(item);
@@ -116,6 +121,7 @@ export async function writeDiagnosis(
     ethos_bug: d.ethosBug,
     counted: d.counted,
     ...(d.action === 'split' && d.split !== undefined ? { split: d.split } : {}),
+    ...(gaps.length > 0 ? { gaps } : {}),
   };
   deps.audit.append({
     missionId: mission.id,
@@ -130,6 +136,23 @@ export async function writeDiagnosis(
     },
   });
   return stored;
+}
+
+/**
+ * The goal's newest judged verdict's failing checks (`pass: false` or `status: 'fail'`), each `<id>: <gap>` as the
+ * verifier wrote it, redacted with the mission's patterns, one line, at most `GAPS_KEPT` of `GAP_MAX` characters.
+ * Empty without per-check verdicts (`reads.attempts` absent or no verdict). Read only.
+ */
+export function verdictGaps(d: Pick<DiagnoseDeps, 'reads' | 'redactPatterns'>, goalId: string) {
+  const verdict = [...(d.reads.attempts?.(goalId) ?? [])]
+    .reverse()
+    .find((a) => a.verdict !== null)?.verdict;
+  return (verdict?.perCriterion ?? [])
+    .filter((c) => c.pass === false || c.status === 'fail')
+    .slice(0, GAPS_KEPT)
+    .map((c) =>
+      oneLine(redactString(`${c.id}: ${c.gap ?? 'the check failed'}`, d.redactPatterns), GAP_MAX),
+    );
 }
 
 /** The labels of a diagnosis question's options: index 0 does the action, index 1 leaves the item failed. */

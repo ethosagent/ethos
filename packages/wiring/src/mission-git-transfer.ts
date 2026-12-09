@@ -73,6 +73,8 @@ const MOUNTED_PROBE_SCRIPT = `if test -n "$GIT_DIR"; then echo ${MOUNTED_PROBE_Y
  * Pinned by mission-seed.test.ts ("(d) ... nothing is deleted").
  */
 const FOLDER_DIVERGED_EXIT = 7;
+/** Strand passes a seed makes: a pass that moved a `.gitignore` can reveal files it ignored (`seedGoalWorkspace`). */
+const STRAND_PASSES = 3;
 /** A commit of the folder's own files was not made because nothing was staged (all ignored): the README commit follows. */
 const NOTHING_STAGED_EXIT = 9;
 const MAX_DIVERGED_PATHS = 5;
@@ -123,8 +125,9 @@ const MOUNTED_CLONE_SCRIPT =
   // A `git status` that FAILS is a refusal, never a clean folder: `[ -n "$(git status ...)" ]` would read its
   // empty output as "no change". Pinned by mission-seed.test.ts ("a failing `git status` ... refuses").
   `s=$(git status --porcelain --untracked-files=all) || { ${FOLDER_REFUSE}; }; ` +
-  // `$4` `list`: every changed path, NUL-separated with its status, for `strandLeftovers` (not just five).
-  `if [ -n "$s" ] && [ "$4" = list ]; then git status --porcelain -z --untracked-files=all; ${FOLDER_REFUSE}; fi; ` +
+  // `$4` `list` (and `restore`, which lists again): every changed path, NUL-separated with its status, for
+  // `strandLeftovers` (not just five).
+  `if [ -n "$s" ] && [ "$4" != "" ]; then git status --porcelain -z --untracked-files=all; ${FOLDER_REFUSE}; fi; ` +
   `if [ -n "$s" ]; then ${FOLDER_DIVERGED}; fi; ` +
   // An empty-looking folder is populated with `checkout`, never `reset --hard`: it refuses to overwrite an untracked
   // file that appeared after the emptiness check. Pinned by mission-seed.test.ts ("never overwrites an untracked file").
@@ -450,7 +453,8 @@ export async function seedGoalWorkspace(
     if (bytes.length > MAX_BUNDLE_BYTES) return failed('bundle_too_large');
     // A non-mounted repo dir may not exist yet: the earlier-work script makes it and enters it ($3).
     // Finding 13: a mounted folder with a `strandLeftovers` port lists every changed path (`$4` `list`), so a
-    // failed goal's leftovers can be moved out and the seed run once more (`restore`). Pinned by mission-seed-strand.test.ts.
+    // failed goal's leftovers can be moved out and the seed run again (`restore`, which lists again, at most
+    // `STRAND_PASSES` moves). Pinned by mission-seed-strand.test.ts.
     const strand = mounted ? d.strandLeftovers : undefined;
     const mountedRun = (mode: '' | 'list' | 'restore') =>
       inBox(d.boxes, ['sh', '-c', MOUNTED_CLONE_SCRIPT, 'sh', MISSION_MARKER, ref, '', mode], {
@@ -461,18 +465,14 @@ export async function seedGoalWorkspace(
         cwd: MISSION_REPO_DIR,
       });
     if (strand !== undefined) {
-      const listed = await mountedRun('list');
-      if (listed.code === FOLDER_DIVERGED_EXIT) {
+      let listed = await mountedRun('list');
+      // Moving the goal's own `.gitignore` (or a nested one) out shows the files it ignored, e.g. its junit report:
+      // each pass restores the base and lists again, so those are moved too (live: `junit.xml` after `.gitignore`).
+      for (let pass = 0; listed.code === FOLDER_DIVERGED_EXIT; pass++) {
         const entries = porcelainEntries(listed.stdout);
-        const moved = await strand(missionId, entries);
+        const moved = pass < STRAND_PASSES ? await strand(missionId, entries) : null;
         if (moved === null) return diverged(entries.map((e) => e.path).join('\n'));
-        const again = await mountedRun('restore');
-        if (again.code === FOLDER_DIVERGED_EXIT) return diverged(again.stdout);
-        if (again.code !== 0) {
-          await abandon('clone');
-          return failed('clone_failed');
-        }
-        return finishClone();
+        listed = await mountedRun('restore');
       }
       if (listed.code !== 0) {
         await abandon('clone');

@@ -181,7 +181,7 @@ export function blockedCopy(
     case 'seed_parked':
       return seedParkedCopy(id, item, yolo);
     case 'waiting_earlier_item':
-      return waitingEarlierCopy(detail, yolo);
+      return waitingEarlierCopy(detail, yolo, id);
     case 'verifier_unverifiable':
       return {
         sentence: 'The finished version cannot be proven to work.',
@@ -591,7 +591,7 @@ export class BlockedTracker {
             : facts.start?.code === code && code === 'seed_waiting'
               ? facts.start.detail
               : facts.start?.code === code && code === 'waiting_earlier_item'
-                ? `${facts.start.title}\n${facts.start.earlierTitle ?? ''}\n${facts.start.earlierWhy ?? 'review'}`
+                ? `${facts.start.title}\n${facts.start.earlierTitle ?? ''}\n${facts.start.earlierWhy ?? 'review'}\n${facts.start.earlierId ?? ''}`
                 : facts.land?.blocked && code === 'land_blocked'
                   ? `${facts.land.blocked.code}\n${facts.land.blocked.goalId}`
                   : facts.goal?.review && code === 'goal_needs_review'

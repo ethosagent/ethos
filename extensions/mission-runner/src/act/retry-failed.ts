@@ -7,7 +7,13 @@ import type {
 } from '@ethosagent/types';
 import { isOwnerActor, missionActor } from '../actor';
 import { currentVersion } from '../current-version';
-import { AUTO_RETRIES, retryCounts, skipRequested } from '../retry-item';
+import {
+  AUTO_RETRIES,
+  dependentsOf,
+  retryCounts,
+  skipOnlyByMission,
+  skipRequested,
+} from '../retry-item';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
 import { ownerAnswerIn } from '../tell/question-rows';
@@ -48,7 +54,9 @@ export interface RetryFailedDeps {
  * - `retry`: under YOLO back to `adopted` as `mission:auto` with the reason `retry n of 2`, at most
  *   `AUTO_RETRIES` times (the machine refuses a third, `retry_limit`); the next goal's brief carries the
  *   diagnosis ("## Previous attempt", `buildGoalBrief`). Past the retries the item is skipped
- *   (`skipByMission`: `rejected` with a loud `fyi`), so the version goes on without it.
+ *   (`skipByMission`: `rejected` with a loud `fyi`), so the version goes on without it; an item later items build
+ *   on (`dependentsOf`) is parked instead (`dependency_stop`) and its dependents wait for the owner's retry.
+ *   First, YOLO undoes its own earlier skip of an item later items build on (`reopenSkipped`).
  * - `park` (an Ethos bug): `parkByMission` (reason `ethos_bug`) and a loud alert at once (`tellDiagnosis`);
  *   `BlockedTracker` shows `ethos_bug_suspected`. Never retried until the owner retries it.
  * - `block` (environment, a repeated tamper, `unknown`): the item stays `failed`; `BlockedTracker` shows
@@ -58,7 +66,8 @@ export interface RetryFailedDeps {
  * In standard mode the diagnosis is written the same way, but a `retry` or `park` is an owner question with
  * the action recommended; the owner's "yes" (option 0) is carried out here as `mission:<id>` on a later run.
  * A version's verify item goes to `verifyFailed` instead (plan C2): fix items, never a skip or a blind retry.
- * Under YOLO an item the mission's review asked to skip (`skipRequested`) is skipped first, and an item that
+ * Under YOLO an item the mission's review asked to skip (`skipRequested`) is skipped first (unless later items build
+ * on it), and an item that
  * failed on a seed block is retried (counted) once the mission merged into main after it (`seedBlockMayHaveCleared`). Returns the
  * retried item ids. Pinned by `diagnose-item.test.ts`, `retry-item.test.ts` and `skip-item.test.ts`.
  */
@@ -72,6 +81,7 @@ export async function retryFailedItems(
   const current = currentVersion(store.listVersions(mission.id));
   if (current === undefined) return [];
   const out: string[] = [];
+  if (yolo && !(await reopenSkipped(deps, mission, current.versionId, out, charter))) return out;
   const failed = store
     .listBacklog(mission.id, 'failed')
     .filter((i) => i.versionId === current.versionId)
@@ -81,7 +91,10 @@ export async function retryFailedItems(
     // A version's verify item is never skipped and never blindly retried: its failure becomes fix items (plan C2).
     const verify = isVersionVerifyItem(item);
     if (verify && (await verifyFailed(deps, mission, item, events, yolo, out, charter))) continue;
-    if (!verify && yolo && item.goalId !== null && skipRequested(events, item.goalId)) {
+    // A skip the review asked for is honoured only when no later item builds on the item; otherwise it is diagnosed
+    // and retried like any failure (bounded by `AUTO_RETRIES`), then parked (`skipFailedItem`), never skipped.
+    const needed = dependentsOf(store.listBacklog(mission.id), item).length > 0;
+    if (!verify && yolo && !needed && item.goalId !== null && skipRequested(events, item.goalId)) {
       machine.skipByMission?.(
         mission.id,
         item.id,
@@ -129,6 +142,45 @@ export async function retryFailedItems(
     }
   }
   return out;
+}
+
+/**
+ * YOLO undoes its own skip of an item later items build on (`skipOnlyByMission`, `dependentsOf`): a skip recorded
+ * before that guard existed, or one an owner's retry did not reach. The item's goal is diagnosed first (one
+ * `item_diagnosed` per goal, within `DIAGNOSIS_CAP`), so the fresh goal's brief carries the failing checks; a `retry`
+ * diagnosis with retries left (`AUTO_RETRIES`) retries it as `mission:auto` from `rejected`. Anything else leaves it
+ * `rejected`, and its dependents wait for the owner (`startWaitOf`, `waiting_earlier_item` with the retry command).
+ * False when the tick's lock was lost during a model call. Pinned by `item-retry-dependents.test.ts`.
+ */
+async function reopenSkipped(
+  deps: RetryFailedDeps,
+  mission: Mission,
+  versionId: string,
+  out: string[],
+  charter?: Pick<MissionCharter, 'grant' | 'workspace'>,
+): Promise<boolean> {
+  const { store, machine } = deps;
+  for (const item of store.listBacklog(mission.id, 'rejected')) {
+    const events = store.listEvents(mission.id);
+    if (item.versionId !== versionId || !skipOnlyByMission(events, item.id)) continue;
+    if (dependentsOf(store.listBacklog(mission.id), item).length === 0) continue;
+    const goalId = item.goalId ?? 'none';
+    let d: StoredDiagnosis | null | undefined = diagnosesOf(events, item.id).find(
+      (x) => x.goal_id === goalId,
+    );
+    if (d === undefined) {
+      if (countedDiagnoses(events, item.id) >= DIAGNOSIS_CAP) continue;
+      d = await writeDiagnosis(deps, mission, item, events, true, charter);
+      if (d === null) return false;
+      await tellDiagnosis(deps, mission, item, d, true);
+    }
+    const { auto } = retryCounts(events, item.id);
+    if (d.action !== 'retry' || auto >= AUTO_RETRIES) continue;
+    const reason = `retry ${auto + 1} of ${AUTO_RETRIES}: later items build on it, so the mission's skip is undone`;
+    machine.retryByMission(mission.id, item.id, 'mission:auto', reason);
+    out.push(item.id);
+  }
+  return true;
 }
 
 /**

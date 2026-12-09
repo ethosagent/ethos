@@ -63,6 +63,21 @@ export function stampSpend(
   return total > 0 ? { ...extra, costUsd: total } : extra;
 }
 
+/**
+ * What the goal spent before its attempt `n` runs: its plan turns and judge calls (`usage` events) and every earlier
+ * attempt's row (compute is added by `ws.spend`). The cost cap (`maxCostUsd`) compares this plus the running
+ * attempt's spend (`GoalRunner.runAttemptLoop`), so the cap holds across attempts, not per attempt. Pinned by
+ * `__tests__/budget-stop.test.ts` ("the cap counts earlier attempts").
+ */
+export function priorSpendUsd(
+  store: Pick<GoalStore, 'getEvents' | 'getAttempts'>,
+  goalId: string,
+  n: number,
+): number {
+  const attempts = store.getAttempts(goalId).filter((a) => a.n < n);
+  return eventUsd(store, goalId) + attempts.reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+}
+
 /** The usage scope of a judge or verifier call: billed to the goal, and its spend recorded on it. */
 export function judgeScope(
   store: Pick<GoalStore, 'appendEvent'>,

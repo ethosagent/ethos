@@ -68,12 +68,11 @@ describe('yoloReviewPolicy: one row per rule', () => {
     expect(d.policy).toBe(rule);
   });
 
-  it('a retry with no attempt left is a skip', () => {
-    expect(policy(review({ score: 0.5 }), false)).toMatchObject({
-      action: 'skip',
-      policy: 'item_skip',
-    });
-    expect(policy(review({ lockedTestsUnseen: true }), false).action).toBe('skip');
+  it('a retry with no attempt left rejects the goal so a fresh goal retries the item (item_retry), never a skip', () => {
+    const d = policy(review({ score: 0.5, gaps: ['c2: the junit report is missing'] }), false);
+    expect(d).toMatchObject({ action: 'reject', policy: 'item_retry' });
+    expect(d.feedback).toContain('c2: the junit report is missing');
+    expect(policy(review({ lockedTestsUnseen: true }), false).policy).toBe('item_retry');
   });
 
   it('a retry carries the gaps as feedback; an unseen-tests retry names the runner config', () => {
@@ -175,11 +174,21 @@ describe('MissionGoalApprover: YOLO decides a goal in needs_review', () => {
     });
   });
 
-  it('a failing attempt with no attempt left is skipped', async () => {
-    const r = rig({ results: NOT_PARKED, reviewOf: () => review({ score: 0.5, used: 3, max: 3 }) });
+  it('a failing attempt with no attempt left rejects the goal for an item retry, with the verdict gaps verbatim', async () => {
+    const gaps = ['session-auth-suite: the junit report is missing'];
+    const r = rig({
+      results: NOT_PARKED,
+      reviewOf: () => review({ score: 0.5, used: 3, max: 3, gaps }),
+    });
     await r.run();
     expect(r.decided.map((d) => d.kind)).toEqual(['reject']);
-    expect(r.decisions[0]).toMatchObject({ action: 'skip', tool: ITEM_SKIP_TOOL });
+    expect(r.decisions[0]).toMatchObject({
+      action: 'reject',
+      tool: 'goal_review',
+      policy: 'item_retry',
+      gaps,
+    });
+    expect(r.decisions[0]?.tool).not.toBe(ITEM_SKIP_TOOL);
   });
 
   it('a standard mission is untouched: the blocked code opens, no decision', async () => {

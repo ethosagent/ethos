@@ -3,7 +3,7 @@ import type { AgentEvent, GoalStore } from '@ethosagent/types';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { COST_CAP_PREFIX } from '../budget-stop';
 import { GoalRunner } from '../index';
-import { passJudge } from './helpers/judges';
+import { failJudge, passJudge } from './helpers/judges';
 
 // A goal stopped by its `maxCostUsd` ends `failed` with the cap text and the `budget_exceeded` code,
 // never the bare "Aborted" the real AgentLoop surfaces for the abort. Enforcer: `budget-stop.ts`
@@ -82,6 +82,40 @@ describe('a budget stop says so', () => {
     expect(final?.errorText).toBe("Stopped at the goal's cost cap: spent $1.32 of $1.00.");
     expect(final?.errorText).not.toMatch(/Aborted|Planning/);
     expect(store.getEvents(goal.id).some((e) => e.payload.code === 'budget_exceeded')).toBe(true);
+  });
+
+  it('the cap counts earlier attempts: three attempts at $3 each stop in the second, at $6 of $5', async () => {
+    // Live goal g_a93bc9c5e07e406e: attempts of $3.98, $1.37 and $2.51 each stayed under a $5 cap that was
+    // compared per attempt, so the goal spent $8.41. The cap is the goal's, so attempt 2 now stops at it.
+    const goal = store.create({
+      userId: 'user-1',
+      personalityId: 'tester',
+      origin: 'cli',
+      title: 'T',
+      goalText: 'do',
+      maxCostUsd: 5,
+      maxAttempts: 3,
+    });
+    let attempts = 0;
+    const runner = new GoalRunner({
+      store,
+      judgeCheck: failJudge('the junit report is missing'),
+      runAttempt: async function* (_sk: string, _m: string, opts: { abortSignal: AbortSignal }) {
+        attempts++;
+        yield usage(3);
+        if (opts.abortSignal.aborted) {
+          yield { type: 'error', error: 'Aborted', code: 'aborted' } as AgentEvent;
+          return;
+        }
+        yield { type: 'done', text: 'tried', turnCount: 1 } as AgentEvent;
+      },
+    });
+    await runner.startGoal(goal.id);
+    await waitForStatus(store, goal.id, 'failed');
+    expect(attempts).toBe(2);
+    expect(store.get(goal.id)?.errorText).toBe(
+      "Stopped at the goal's cost cap: spent $6.00 of $5.00.",
+    );
   });
 
   it('a goal under its cap is untouched', async () => {

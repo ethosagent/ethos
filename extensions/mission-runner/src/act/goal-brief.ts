@@ -73,7 +73,8 @@ export function redraftNoteOf(
 
 /**
  * The "## Previous attempt" line for `item` (plan D1): from its NEWEST `item_diagnosed` when that one sent the
- * item back to work (`retry`): "Previous attempt failed because <summary>. Do: <fix>. Evidence: <excerpt>".
+ * item back to work (`retry`): "Previous attempt failed because <summary>. Do: <fix>. Evidence: <excerpt>", then the
+ * verdict's failing checks it stored (`gaps`, `<check id>: <gap>`), one per line, as the verifier wrote them.
  */
 export function previousAttemptOf(
   item: Pick<BacklogItem, 'id'>,
@@ -82,7 +83,14 @@ export function previousAttemptOf(
   const d = diagnosesOf(events, item.id).at(-1);
   if (d === undefined || d.action !== 'retry') return undefined;
   const fix = d.fix === undefined ? '' : ` Do: ${oneLine(d.fix, OUTCOME_MAX)}.`;
-  return `Previous attempt failed because ${oneLine(d.summary, OUTCOME_MAX)}.${fix} Evidence: ${d.evidence_excerpt}`;
+  const line = `Previous attempt failed because ${oneLine(d.summary, OUTCOME_MAX)}.${fix} Evidence: ${d.evidence_excerpt}`;
+  const gaps = d.gaps ?? [];
+  if (gaps.length === 0) return line;
+  return [
+    line,
+    'Failing checks (check id: what the verifier found):',
+    ...gaps.map((g) => `- ${g}`),
+  ].join('\n');
 }
 
 export interface GoalBriefInput {

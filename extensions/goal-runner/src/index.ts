@@ -30,7 +30,7 @@ import {
   preflightDraft,
   settleDrafting,
 } from './draft-checks';
-import { judgeScope, stampSpend } from './goal-cost';
+import { judgeScope, priorSpendUsd, stampSpend } from './goal-cost';
 import { GoalHookEmitter } from './goal-hooks';
 import { heldText, RunController, refusedByOwner } from './hold';
 import { type CheckJudge, isConverged, judge, unlockedLevel } from './judge';
@@ -807,6 +807,7 @@ export class GoalRunner {
     let turns = 0;
     let tools = 0;
     let costUsd = 0;
+    const priorUsd = priorSpendUsd(this.store, goal.id, n); // cap: plan + earlier attempts
     let inputTokens = 0;
     let outputTokens = 0;
     let pendingText = '';
@@ -942,9 +943,9 @@ export class GoalRunner {
                 outputTokens: event.outputTokens,
                 estimatedCostUsd: event.estimatedCostUsd,
               });
-              if (this.ws.overBudget(goal, costUsd)) {
+              if (this.ws.overBudget(goal, priorUsd + costUsd)) {
                 budgetCapped = true;
-                stopForBudget(controller, this.ws, goal, costUsd);
+                stopForBudget(controller, this.ws, goal, priorUsd + costUsd);
               }
               break;
             case 'error': {
@@ -1078,7 +1079,7 @@ export class GoalRunner {
         });
         this.setStatus(controller, goal.id, 'interrupted', {
           outputPartial: accumulated || output,
-          errorText: this.ws.budgetText(goal, costUsd),
+          errorText: this.ws.budgetText(goal, priorUsd + costUsd),
         });
         cleanupInjector?.();
         this.release(goal.id, controller);

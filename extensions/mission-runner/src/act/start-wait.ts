@@ -1,17 +1,66 @@
 import type { BacklogItem, Mission, MissionCharter, MissionEvent } from '@ethosagent/types';
 import { payloadOf } from '../event-payload';
+import { skipOnlyByMission } from '../retry-item';
+import { isVersionVerifyItem } from '../think/version-plan';
 import { repairItemIds } from './adopt-conditions';
 import type { ActBridgeDeps, ActBridgeResult } from './bridge';
 import { SEED_RETRY_MS } from './goal-ended';
 import { ciFixInFlight, landableCommit, landableLevel, landedGoals } from './landed';
 
-/** What an earlier item's goal is waiting for, which decides the words and the fix the owner is shown. */
-export type EarlierWhy = 'review' | 'approval' | 'recording' | 'landing' | 'ci_fixing';
+/**
+ * What an earlier item's goal is waiting for, which decides the words and the fix the owner is shown. `failed`: the
+ * earlier item failed and the mission is still diagnosing or retrying it; `stopped`: it is parked or was skipped, so
+ * only the owner's retry moves it (`stoppedEarlierOf`).
+ */
+export type EarlierWhy =
+  | 'review'
+  | 'approval'
+  | 'recording'
+  | 'landing'
+  | 'ci_fixing'
+  | 'failed'
+  | 'stopped';
+
+/**
+ * The first earlier plan item of `item`'s version (rank order) that `item` builds on (`dependentsOf`, retry-item.ts)
+ * and that stopped without finishing: `failed`, `parked`, or `rejected` by the mission's own skip
+ * (`skipOnlyByMission`). An owner's reject or a split releases it (the parts take its place). Never for a verify
+ * item (`othersFinished` gates it) or a repair item the mission wrote (`repairItemIds`).
+ */
+export function stoppedEarlierOf(
+  backlog: readonly BacklogItem[],
+  events: readonly MissionEvent[],
+  item: BacklogItem,
+): { earlier: BacklogItem; why: 'failed' | 'stopped' } | undefined {
+  if (
+    item.sourceKind !== 'plan' ||
+    isVersionVerifyItem(item) ||
+    repairItemIds(events).has(item.id)
+  ) {
+    return undefined;
+  }
+  const earlier = backlog
+    .filter(
+      (i) =>
+        i.sourceKind === 'plan' &&
+        i.versionId === item.versionId &&
+        i.rank < item.rank &&
+        !isVersionVerifyItem(i) &&
+        (i.state === 'failed' ||
+          i.state === 'parked' ||
+          (i.state === 'rejected' && skipOnlyByMission(events, i.id))),
+    )
+    .sort((a, b) => a.rank - b.rank)[0];
+  return earlier === undefined
+    ? undefined
+    : { earlier, why: earlier.state === 'failed' ? 'failed' : 'stopped' };
+}
 
 /**
  * Why `item` must not start now, or undefined (`ActBridge.#startGoals`). `seed_waiting`: its newest `goal_ended`
  * was a requeue after a seed block less than `SEED_RETRY_MS` ago (derived from events, so it survives a restart).
- * `waiting_earlier_item`: only at level 2+ (nothing lands below it) and only for a boxed mission, an earlier-rank
+ * `waiting_earlier_item` with `failed` / `stopped`: at any level, an earlier item it builds on stopped
+ * (`stoppedEarlierOf`; pinned by `item-retry-dependents.test.ts`). Otherwise `waiting_earlier_item`: only at level 2+ (nothing lands below it) and only for a boxed mission, an earlier-rank
  * done plan item whose goal (`deps.goalWorkOf`) is still in review (`needs_review`, `awaiting_approval`), is
  * `verified`/`human` with no commit recorded yet (`recording`), or has a checked commit the lander has not put on
  * the default branch yet (`landing`; `ci_fixing` while the mission's CI repair runs on it), and only with a git
@@ -46,6 +95,18 @@ export async function startWaitOf(
       return { code: 'seed_waiting', itemId: item.id, title: item.title, detail };
     }
     break;
+  }
+  // An item never starts while an earlier item it builds on stopped (any kind, level and box).
+  const stopped = stoppedEarlierOf(store.listBacklog(item.missionId), events, item);
+  if (stopped !== undefined) {
+    return {
+      code: 'waiting_earlier_item',
+      itemId: item.id,
+      title: item.title,
+      earlierTitle: stopped.earlier.title,
+      earlierId: stopped.earlier.id,
+      earlierWhy: stopped.why,
+    };
   }
   if (item.kind !== 'code' || goalWorkOf === undefined || mission.level < 2) return undefined;
   if (hasBox !== undefined && !(await hasBox(charter))) return undefined;

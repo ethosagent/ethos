@@ -215,13 +215,18 @@ function fyiRow(p: Record<string, unknown>, items: FeedInput['items']): Row | nu
   const code = str(p.code);
   if (code === undefined) return null;
   const title = str(p.title) ?? code;
-  if (code === 'item_skipped') {
+  if (code === 'item_skipped' || code === 'item_stopped') {
     const itemId = str(p.backlog_item_id);
     const goalId = str(p.goal_id);
+    const stopped = code === 'item_stopped';
     return {
       category: 'blocked',
-      tone: 'warning',
-      sentence: clip(`${itemName(items, itemId)} skipped: ${str(p.reason) ?? title}.`),
+      tone: stopped ? 'error' : 'warning',
+      sentence: clip(
+        stopped
+          ? `${title}. Why: ${str(p.reason) ?? 'its retries ran out'}.`
+          : `${itemName(items, itemId)} skipped: ${str(p.reason) ?? title}.`,
+      ),
       ...(itemId ? { itemId } : {}),
       ...(goalId ? { goalId } : {}),
     };

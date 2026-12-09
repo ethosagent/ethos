@@ -59,11 +59,34 @@ export function seedParkedCopy(id: string, item: FailedItem | undefined, yolo: b
   };
 }
 
-/** `waiting_earlier_item`. `detail` is `<title>\n<earlier title>\n<why>` (`BlockedTracker`, `startWaitOf`). */
-export function waitingEarlierCopy(detail: string | undefined, yolo: boolean): Copy {
-  const [title = 'An item', earlier = 'an earlier item', why = 'review'] = (detail ?? '').split(
-    '\n',
-  );
+/**
+ * `waiting_earlier_item`. `detail` is `<title>\n<earlier title>\n<why>\n<earlier id>` (`BlockedTracker`,
+ * `startWaitOf`); `missionId` names the mission in the retry command of a stopped earlier item.
+ */
+export function waitingEarlierCopy(
+  detail: string | undefined,
+  yolo: boolean,
+  missionId = '<mission id>',
+): Copy {
+  const [title = 'An item', earlier = 'an earlier item', why = 'review', earlierId = ''] = (
+    detail ?? ''
+  ).split('\n');
+  const retry = `\`ethos missions idea ${missionId} ${earlierId || '<item id>'} retry\``;
+  // A stopped dependency holds its dependents until the owner retries it (`stoppedEarlierOf`).
+  if (why === 'stopped') {
+    return {
+      sentence: `${title} waits for ${earlier}, which it builds on: ${earlier} stopped without finishing, so the version cannot go on.`,
+      fix: `Read ${earlier}'s goals on the Goals page, then run ${retry} to try it again with a fresh goal.`,
+    };
+  }
+  if (why === 'failed') {
+    return {
+      sentence: `${title} waits for ${earlier}, which it builds on and which failed.`,
+      fix: yolo
+        ? `Nothing to do while the mission diagnoses and retries it; if it stops, run ${retry}.`
+        : `Answer the mission's question about ${earlier} (\`ethos missions questions\`), or run ${retry}.`,
+    };
+  }
   // Each wait has the fix that works for ITS state (`startWaitOf`, pinned by seed-requeue.test.ts).
   if (why === 'landing') {
     return {

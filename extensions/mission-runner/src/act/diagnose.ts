@@ -76,6 +76,11 @@ export interface ClassifyInput {
    * is the mission's own leftovers, which the seed moves out (`strandLeftovers`, wiring), so it is a free retry.
    */
   ownSeedLeftovers?: boolean;
+  /**
+   * The goal's last verdict's failing checks, `<id>: <gap>` (`failingChecks`, act/version-fix.ts). When no rule
+   * matched a signal, they are the cause: the checks still failed (rule `failing_checks`, a retry), never `unknown`.
+   */
+  failingChecks?: readonly string[];
 }
 
 type Verdict = Omit<Diagnosis, 'excerpt' | 'counted'> & { counted?: boolean };
@@ -369,6 +374,20 @@ export function classifyFailure(input: ClassifyInput): Diagnosis {
       return { ...v, counted: v.counted ?? true, excerpt: oneLine(s.text, EXCERPT_MAX) };
     }
   }
+  // A review reason (`runner_config_changed: ...`) matches no rule, yet the verdict names the checks that failed.
+  const failing = input.failingChecks ?? [];
+  if (failing.length > 0) {
+    return {
+      cause: 'agent_code',
+      rule: 'failing_checks',
+      summary: 'its checks still failed when its attempts ran out',
+      fix: `make the failing checks pass: ${oneLine(failing[0] ?? '', 200)}`,
+      action: 'retry',
+      ethosBug: false,
+      counted: true,
+      excerpt: oneLine(failing.join('; '), EXCERPT_MAX),
+    };
+  }
   const newest = input.signals.at(-1);
   return {
     cause: 'unknown',
@@ -396,7 +415,13 @@ export interface StoredDiagnosis {
   counted: boolean;
   /** With action `split`: the parts (`splitItem`), so a later owner answer can carry the split out. */
   split?: SplitPart[];
+  /** The goal's failing checks, `<id>: <gap>`, verbatim but one line each (`writeDiagnosis`); the next brief lists them. */
+  gaps?: string[];
 }
+
+/** The longest failing-check line a diagnosis keeps, and how many. */
+export const GAP_MAX = 600;
+export const GAPS_KEPT = 5;
 
 /** The stored `split` parts, each re-checked as one-line clipped text; anything else is dropped. */
 function splitOf(v: unknown): SplitPart[] | undefined {
@@ -431,6 +456,12 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
       continue;
     }
     const split = splitOf(p.split);
+    const gaps = Array.isArray(p.gaps)
+      ? p.gaps
+          .filter((g): g is string => typeof g === 'string')
+          .slice(0, GAPS_KEPT)
+          .map((g) => oneLine(g, GAP_MAX))
+      : [];
     out.push({
       item_id: itemId,
       goal_id: p.goal_id,
@@ -447,6 +478,7 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
       ethos_bug: p.ethos_bug === true,
       counted: p.counted !== false,
       ...(split !== undefined ? { split } : {}),
+      ...(gaps.length > 0 ? { gaps } : {}),
     });
   }
   return out;

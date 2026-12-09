@@ -147,6 +147,24 @@ describe("a failed goal's leftovers in the mission's own folder (finding 13)", (
     expect(existsSync(join(rig.boxRepo, 'src', 'auth', 'session.ts'))).toBe(false);
   });
 
+  it("files the failed goal's own .gitignore hid are moved too, so the next seed starts clean (live: junit.xml)", async () => {
+    // Live goal g_a93bc9c5e07e406e added `/junit.xml` and `/test-results/` to `.gitignore`: the first list did not
+    // show its junit reports, the move took `.gitignore` out, and the re-seed refused on the files it had hidden.
+    rig = folderWithLeftovers();
+    writeFileSync(join(rig.boxRepo, '.gitignore'), '/junit.xml\n/test-results/\n');
+    mkdirSync(join(rig.boxRepo, 'test-results'));
+    writeFileSync(join(rig.boxRepo, 'junit.xml'), '<testsuites/>');
+    writeFileSync(join(rig.boxRepo, 'test-results', 'junit.xml'), '<testsuites/>');
+    const backupRoot = join(rig.root, 'state', 'stranded');
+    expect(await seedWith(rig, WINDOWS, backupRoot)).toEqual({ ok: true });
+    const dir = join(backupRoot, `g-failed-${new Date(NOW).toISOString().replace(/[:.]/g, '-')}`);
+    for (const f of ['.gitignore', 'junit.xml', join('test-results', 'junit.xml')]) {
+      expect(existsSync(join(dir, f))).toBe(true);
+      expect(existsSync(join(rig.boxRepo, f))).toBe(false);
+    }
+    expect(rig.boxGit('status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
   it('strandWindowOf takes the widest of started, completed and event times', () => {
     expect(
       strandWindowOf('g', { startedAt: 500, completedAt: 900 }, [

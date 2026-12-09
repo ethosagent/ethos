@@ -294,8 +294,9 @@ export interface ActBridgeResult {
     title: string;
     /** `seed_waiting`: `<title>\n<folder>\n<remote>\n<paths>`. */
     detail?: string;
-    /** `waiting_earlier_item`: the earlier item's title. */
+    /** `waiting_earlier_item`: the earlier item's title and id (the id names it in the retry command). */
     earlierTitle?: string;
+    earlierId?: string;
     /** `waiting_earlier_item`: what the earlier goal waits for, which decides the fix the owner is shown. */
     earlierWhy?: EarlierWhy;
   };

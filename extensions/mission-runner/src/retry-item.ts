@@ -4,10 +4,12 @@ import { redraftStopped } from './act/redraft';
 import { isOwnerActor } from './actor';
 import { clip } from './state-reason';
 import type { MissionAudit } from './tell/audit';
+import { isVersionVerifyItem } from './think/version-plan';
 
 // The two moves out of `failed`: back to `adopted`, with a `decision` event of `retry` (called only by
 // `MissionStateMachine.decideIdea`, the owner, and `.retryByMission`, YOLO), or YOLO's skip to `rejected`
-// (`skipFailedItem`, called only by `.skipByMission`). Split out of `state-machine.ts` (size gate).
+// (`skipFailedItem`, called only by `.skipByMission`; `parked` instead when later items build on the item).
+// Split out of `state-machine.ts` (size gate).
 // Pinned by `retry-item.test.ts` and `skip-item.test.ts`.
 
 type RetryStore = Pick<
@@ -70,6 +72,46 @@ export function skippedByMission(events: readonly MissionEvent[], itemId: string
 /** The `tool` of the mission's split of a failed item into smaller plan items (`splitFailedItem`, plan D2). */
 export const ITEM_SPLIT_TOOL = 'item_split';
 
+/** The `tool` of the park a skip becomes when later items build on the item (`skipFailedItem`). */
+export const DEPENDENCY_STOP = 'dependency_stop';
+
+/** The tool of the item's NEWEST `decision` when the mission made it (`mission:auto`), else undefined. */
+function newestMissionTool(events: readonly MissionEvent[], itemId: string): unknown {
+  const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
+  return last?.actor === 'mission:auto' ? payloadField(last.payloadJson, 'tool') : undefined;
+}
+
+/** The item is `rejected` by the mission's own skip (tool `item_skip`), not by a split: the skip can be undone. */
+export const skipOnlyByMission = (events: readonly MissionEvent[], itemId: string): boolean =>
+  newestMissionTool(events, itemId) === ITEM_SKIP_TOOL;
+
+/** The item is `parked` by the mission because later items build on it (`DEPENDENCY_STOP`). */
+export const stoppedForDependents = (events: readonly MissionEvent[], itemId: string): boolean =>
+  newestMissionTool(events, itemId) === DEPENDENCY_STOP;
+
+/**
+ * The items that build on `item`: a version plan is an ordered sequence (each brief "Builds on" the earlier items,
+ * `buildGoalBrief` lists them as done before it), so every later-ranked plan item of its version that is not
+ * finished (`done`, `rejected`) depends on it. The version's verify item is not counted (it checks the version as
+ * achieved, with or without a skipped item) and a verify item has no dependents. No other dependency is modelled.
+ */
+export function dependentsOf(
+  backlog: readonly BacklogItem[],
+  item: Pick<BacklogItem, 'id' | 'sourceKind' | 'versionId' | 'rank'>,
+): BacklogItem[] {
+  if (item.sourceKind !== 'plan' || isVersionVerifyItem(item)) return [];
+  return backlog.filter(
+    (i) =>
+      i.id !== item.id &&
+      i.sourceKind === 'plan' &&
+      i.versionId === item.versionId &&
+      i.rank > item.rank &&
+      !isVersionVerifyItem(i) &&
+      i.state !== 'done' &&
+      i.state !== 'rejected',
+  );
+}
+
 /**
  * True when the mission asked to skip the item whose goal is `goalId` (`MissionGoalApprover`: a `decision` by
  * `mission:auto` on the goal with tool `item_skip`). `retryFailedItems` then skips the failed item instead of retrying it.
@@ -87,9 +129,12 @@ export function skipRequested(events: readonly MissionEvent[], goalId: string): 
 /**
  * YOLO's skip (owner decision 3): `failed` to `rejected` in ONE transaction with a `decision` event by `mission:auto`
  * (`decision` `reject`, tool `item_skip`, the reason) and a loud `fyi` (`item_skipped`), so the version goes on
- * without the item (`skippedByMission`). Throws `mission_not_found`, `illegal_transition` (terminal mission, or an
- * item that is not `failed`) and `backlog_item_not_found`. Who may call is the caller's check
- * (`MissionStateMachine.skipByMission`). Pinned by `skip-item.test.ts`.
+ * without the item (`skippedByMission`). An item later items build on (`dependentsOf`) is NEVER skipped: it is
+ * `parked` instead (`decision` `park`, tool `dependency_stop`, the dependents' ids) with a loud `fyi`
+ * (`item_stopped`), so its dependents wait (`startWaitOf`, `waiting_earlier_item` with the retry command) until the
+ * owner retries it. Throws `mission_not_found`, `illegal_transition` (terminal mission, or an item that is not
+ * `failed`) and `backlog_item_not_found`. Who may call is the caller's check (`MissionStateMachine.skipByMission`).
+ * Pinned by `skip-item.test.ts` and `item-retry-dependents.test.ts`.
  */
 export function skipFailedItem(
   deps: RetryDeps,
@@ -100,6 +145,7 @@ export function skipFailedItem(
   return rejectFailedItem(deps, missionId, itemId, reason, {
     tool: ITEM_SKIP_TOOL,
     via: true,
+    dependentsPark: true,
     fyi: (title) => ({
       code: 'item_skipped',
       title: `Skipped "${title}": the version goes on without it`,
@@ -143,6 +189,8 @@ function rejectFailedItem(
     via: boolean;
     extra?: Record<string, unknown>;
     fyi: (title: string) => Record<string, unknown>;
+    /** Park instead when later items build on the item (`dependentsOf`): the skip's guard. */
+    dependentsPark?: true;
   },
 ): BacklogItem {
   const { store, audit } = deps;
@@ -153,11 +201,14 @@ function rejectFailedItem(
     if (mission.state === 'stopped' || mission.state === 'ended') {
       throw new Error(`illegal_transition: ${mission.state} is terminal`);
     }
-    const item = store.listBacklog(missionId).find((i) => i.id === itemId);
+    const backlog = store.listBacklog(missionId);
+    const item = backlog.find((i) => i.id === itemId);
     if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
     if (item.state !== 'failed') {
       throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
     }
+    const after = how.dependentsPark ? dependentsOf(backlog, item).map((i) => i.id) : [];
+    const stop = after.length > 0;
     const event = audit.append({
       missionId,
       kind: 'decision',
@@ -165,17 +216,34 @@ function rejectFailedItem(
       refStore: 'missions',
       refId: itemId,
       ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
-      payload: {
-        decision: 'reject',
-        tool: how.tool,
-        ...(how.via ? { via: 'mission_yolo' } : {}),
-        item_id: itemId,
-        title: item.title,
-        reason: note,
-        ...how.extra,
-      },
+      payload: stop
+        ? {
+            decision: 'park',
+            tool: DEPENDENCY_STOP,
+            via: 'mission_yolo',
+            reason_code: DEPENDENCY_STOP,
+            item_id: itemId,
+            title: item.title,
+            reason: note,
+            dependents: after,
+          }
+        : {
+            decision: 'reject',
+            tool: how.tool,
+            ...(how.via ? { via: 'mission_yolo' } : {}),
+            item_id: itemId,
+            title: item.title,
+            reason: note,
+            ...how.extra,
+          },
     });
-    const fyi = how.fyi(item.title);
+    const fyi = stop
+      ? {
+          code: 'item_stopped',
+          title: `Stopped "${item.title}": ${after.length} later item${after.length === 1 ? ' builds' : 's build'} on it, so the version waits for you to retry it`,
+          dependents: after,
+        }
+      : how.fyi(item.title);
     audit.append({
       missionId,
       kind: 'fyi',
@@ -189,7 +257,7 @@ function rejectFailedItem(
         ...(item.goalId !== null ? { goal_id: item.goalId } : {}),
       },
     });
-    const moved = store.setBacklogState(itemId, 'rejected', event.id);
+    const moved = store.setBacklogState(itemId, stop ? 'parked' : 'rejected', event.id);
     if (moved === null) throw new Error(`backlog_item_not_found: ${itemId}`);
     return moved;
   });
@@ -255,7 +323,8 @@ export function parkFailedItem(
 }
 
 /**
- * `failed` to `adopted` in ONE transaction: a `decision` event (`payload.decision` `retry`, child of
+ * `failed` (or `rejected` by the mission's own skip, `skipOnlyByMission`; or, for an owner, `parked` by an Ethos-bug,
+ * redraft or dependency stop) to `adopted` in ONE transaction: a `decision` event (`payload.decision` `retry`, child of
  * the item's last decision) and the item's new state, its goal cleared so the next goal is a new
  * one and the old goal's end can never touch the item again. The rank is kept, so the item runs
  * before later-ranked ones. Throws `mission_not_found`, `illegal_transition` (terminal mission, or
@@ -279,17 +348,21 @@ export function retryFailedItem(
     }
     const item = store.listBacklog(missionId).find((i) => i.id === itemId);
     if (item === undefined) throw new Error(`backlog_item_not_found: ${itemId}`);
-    // The owner's Retry after an Ethos-bug park (plan D1) or a redraft stop (`checks_redraft_exhausted`, whose
-    // blocked reason tells the owner to retry) is the one way out of that `parked`.
+    const events = store.listEvents(missionId);
+    // The owner's Retry after an Ethos-bug park (plan D1), a redraft stop (`checks_redraft_exhausted`, whose
+    // blocked reason tells the owner to retry) or a dependency stop is the one way out of that `parked`.
     const ownerPark =
       item.state === 'parked' &&
       isOwnerActor({ id: actor }) &&
-      (parkedAsEthosBug(store.listEvents(missionId), itemId) ||
-        redraftStopped(store.listEvents(missionId), itemId));
-    if (item.state !== 'failed' && !ownerPark) {
+      (parkedAsEthosBug(events, itemId) ||
+        redraftStopped(events, itemId) ||
+        stoppedForDependents(events, itemId));
+    // The mission's own skip is undone by a retry (the owner's, or the mission's when later items build on it).
+    const skipped = item.state === 'rejected' && skipOnlyByMission(events, itemId);
+    if (item.state !== 'failed' && !ownerPark && !skipped) {
       throw new Error(`illegal_transition: item ${itemId} is ${item.state}, not failed`);
     }
-    const spent = retryCounts(store.listEvents(missionId), itemId).auto;
+    const spent = retryCounts(events, itemId).auto;
     if (actor === 'mission:auto' && spent >= AUTO_RETRIES) {
       throw new Error(`retry_limit: item ${itemId} was already retried ${AUTO_RETRIES} times`);
     }
