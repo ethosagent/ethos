@@ -42,7 +42,10 @@ describe('vetBindMountSource', () => {
   });
 
   it('refuses a source that is or contains the docker socket directory (M1)', () => {
-    for (const p of ['/var/run', '/private/var/run', '/run', '/var', '/private/var']) {
+    // `/private/var` is macOS's real name for `/var`; on Linux it is an ordinary (absent) path that
+    // holds no socket, so it is judged only where it is an alias.
+    const macAliases = process.platform === 'darwin' ? ['/private/var/run', '/private/var'] : [];
+    for (const p of ['/var/run', '/run', '/var', ...macAliases]) {
       expect(() => vetBindMountSource(p, { ethosHome: home })).toThrow(ForbiddenMountError);
       expect(() => vetBindMountSource(p, { ethosHome: home, denyEthosHome: false })).toThrow(
         ForbiddenMountError,
