@@ -65,6 +65,11 @@ export type LandStall = (typeof LAND_STALLS)[number];
 
 export interface LandResult {
   ciNotGreen: boolean;
+  /**
+   * True when this call wrote a `commit_landed` marker: a commit the bridge's `landing` wait (`startWaitOf`) saw as
+   * unmerged earlier in the tick is now on the default branch, so the runner re-runs the start step once.
+   */
+  landedNow?: true;
   blocked?: { goalId: string; code: LandStall };
   /**
    * YOLO spent its CI fix rounds on this goal's lineage, or (`refused`) its fix item was turned down for good
@@ -178,7 +183,7 @@ export class MissionLander {
       }
       if (await port.onDefault(mission.id, remote, goal.verifiedSha)) {
         // Landed (by this lander, a fix item that carried it, or by hand): the bridge's `landing` wait reads this.
-        this.#landed(mission.id, item, goalId, goal.verifiedSha);
+        this.#landed(mission.id, item, goalId, goal.verifiedSha, out);
         continue;
       }
       // The goal's branch is `mission/<goalId>` (the seed's `onGoalBranch`); the commit is the checked
@@ -220,7 +225,7 @@ export class MissionLander {
       }
       const merged = await port.call(mission.id, goalId, 'git_merge', args);
       if (merged.ok) {
-        this.#landed(mission.id, item, goalId, goal.verifiedSha);
+        this.#landed(mission.id, item, goalId, goal.verifiedSha, out);
         return false;
       }
       // Another process's tick landed it (or is landing it) between our check and the call: not a block.
@@ -323,9 +328,16 @@ export class MissionLander {
   }
 
   /** The `commit_landed` marker (`landedRef`), once per goal: the commit is on the default branch. */
-  #landed(missionId: string, item: BacklogItem, goalId: string, sha: string): void {
+  #landed(
+    missionId: string,
+    item: BacklogItem,
+    goalId: string,
+    sha: string,
+    out: LandResult,
+  ): void {
     const refId = landedRef(goalId);
     if (this.#deps.view.hasEvent(missionId, 'fyi', refId)) return;
+    out.landedNow = true;
     this.#deps.audit.append({
       missionId,
       kind: 'fyi',

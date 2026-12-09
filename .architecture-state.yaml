@@ -344,8 +344,8 @@ register_anchors:
     - { path: packages/wiring/src/mission-think-turn.ts, line: 79, contains: "export function createMissionThinkTurn" }
     - { path: extensions/mission-runner/src/think/version-plan.ts, line: 77, contains: "export function parseVersionPlan" }
   G-MSN-LAND:
-    - { path: extensions/mission-runner/src/act/land.ts, line: 133, contains: "export class MissionLander" }
-    - { path: extensions/mission-runner/src/act/land.ts, line: 189, contains: "const names = [base" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 138, contains: "export class MissionLander" }
+    - { path: extensions/mission-runner/src/act/land.ts, line: 194, contains: "const names = [base" }
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 300, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:

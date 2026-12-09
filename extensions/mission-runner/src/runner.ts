@@ -552,6 +552,21 @@ export class MissionRunner {
           if (goal !== undefined) facts.goal = goal;
           const land = await this.#deps.lander?.landVerified(current);
           if (land !== undefined) facts.land = land;
+          // A start that waited on an earlier item's unmerged commit was decided before this merge: start again
+          // once, so the dependent begins in the tick its predecessor lands (`landing-wait.test.ts`). The claims
+          // are idempotent, so nothing starts twice.
+          if (
+            land?.landedNow === true &&
+            ran.startBlocked?.code === 'waiting_earlier_item' &&
+            !this.#gone(mission.id, signal, checked.charterSha256)
+          ) {
+            const again = await this.#deps.act.run(current, checked.charter);
+            if (this.#stopped(signal)) return null;
+            this.#deps.versions?.markStarted(current, again);
+            facts.budget =
+              again.budgetRefused === undefined ? {} : { refused: again.budgetRefused };
+            facts.start = again.startBlocked;
+          }
           if (this.#gone(mission.id, signal, checked.charterSha256)) return null;
           const achieve = await this.#deps.versions?.achieveIfDone?.(current);
           if (achieve !== undefined) facts.achieve = achieve;
