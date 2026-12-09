@@ -60,6 +60,10 @@ export function shQuote(s: string): string {
  * dir ends it; a `stop` that exists before the agent is forked means the agent never starts.
  * Feeding runs `cat` in the background with a watcher that kills it once `exit` or `stop` appears,
  * so an agent that dies with an unread inbox (FIFO full) cannot wedge the loop.
+ * The agent is started with a plain `exec "$@"`, never `exec -- "$@"`: dash (`sh` on Debian and
+ * Ubuntu images) has no `--` on `exec` and runs a program named `--` (exit 127). A program name
+ * starting with `-` is refused as not found (127) instead, so it is never read as an option
+ * (relay-script.test.ts, "a command starting with "-" is the program, not an option").
  */
 export const RELAY_SCRIPT = `
 umask 077
@@ -69,7 +73,7 @@ mkdir -p "$D/inbox" || exit 70
 [ -e "$D/stop" ] && exit 0
 exec 3<>"$D/in.fifo"
 rm -f "$D/exit"
-( sh -c 'echo $$ > "$0"; exec -- "$@"' "$D/agent.pid" "$@" <"$D/in.fifo" 3>&-; echo $? > "$D/exit" ) &
+( sh -c 'echo $$ > "$0"; case $1 in -*) echo "ethos-acp-relay: $1: not found" >&2; exit 127;; esac; exec "$@"' "$D/agent.pid" "$@" <"$D/in.fifo" 3>&-; echo $? > "$D/exit" ) &
 echo $$ > "$D/relay.pid"
 c=; w=
 ka() { p=$(cat "$D/agent.pid" 2>/dev/null); case $p in ''|*[!0-9]*) ;; *) kill "$p" 2>/dev/null;; esac; }
