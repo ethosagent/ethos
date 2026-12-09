@@ -150,7 +150,9 @@ describe.skipIf(!posix)('relay + writer scripts (local sh)', () => {
 
   it('a failed feed ends the relay (71) instead of advancing the seq, and kills the agent', async () => {
     if (process.getuid?.() === 0) return; // root reads mode-000 files; the fault cannot be injected
-    const relay = spawnRelay('sh', ['-c', 'sleep 30']);
+    // `sleep` itself, not `sh -c 'sleep 30'`: dash does not exec the last command of `-c`, so the
+    // killed agent pid would be the shell and the orphaned sleep would hold the relay's stdout open.
+    const relay = spawnRelay('sleep', ['30']);
     await new Promise((r) => setTimeout(r, 200));
     const f = join(dir, 'inbox', `${seqName(1)}.json`);
     writeFileSync(f, '{"x":1}\n', { mode: 0 });
@@ -177,7 +179,7 @@ describe.skipIf(!posix)('relay + writer scripts (local sh)', () => {
   });
 
   it('cleanup removes the dir once the relay had started, and kills the agent', async () => {
-    const relay = spawnRelay('sh', ['-c', 'sleep 30']);
+    const relay = spawnRelay('sleep', ['30']); // not `sh -c`: see the failed-feed case above
     await new Promise((r) => setTimeout(r, 300));
     expect(existsSync(join(dir, 'agent.pid'))).toBe(true);
     const c = await endsWithin(sh(buildCleanupCommand(dir)), 5_000);
