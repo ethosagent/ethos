@@ -1,8 +1,10 @@
 import type {
+  BacklogItem,
   Constitution,
   Mission,
   MissionActor,
   MissionCharter,
+  MissionEvent,
   MissionStoreNoUpdate,
   MissionVersion,
   VerificationLevel,
@@ -10,6 +12,7 @@ import type {
 import { missionActor } from '../actor';
 import { canonicalJson, MAX_AVAILABLE_LEVEL } from '../charter';
 import { currentVersion } from '../current-version';
+import { payloadOf } from '../event-payload';
 import { skippedByMission } from '../retry-item';
 import { sha256 } from '../sha256';
 import type { MissionAudit } from '../tell/audit';
@@ -24,9 +27,32 @@ import {
   premortemsOf,
   unmappedRisks,
 } from '../think/premortem';
+import { isVersionVerifyItem } from '../think/version-plan';
 import { yoloActive } from '../yolo-active';
 import { type ActivationSignature, signedActivation } from './activation';
 import type { ActBridgeResult } from './bridge';
+import { reissuedFixes } from './ci-repair';
+
+const DEAD: ReadonlyArray<BacklogItem['state']> = ['failed', 'parked', 'rejected'];
+
+/** A plan item that ended without being done, as the blocked reason names it: the newest decision's reason, if any. */
+export interface DeadItem {
+  id: string;
+  title: string;
+  state: BacklogItem['state'];
+  reason?: string;
+}
+
+function deadItem(events: readonly MissionEvent[], i: BacklogItem): DeadItem {
+  const last = events.filter((e) => e.kind === 'decision' && e.refId === i.id).at(-1);
+  const why = i.state === 'rejected' && last !== undefined ? payloadOf(last).reason : undefined;
+  return {
+    id: i.id,
+    title: i.title,
+    state: i.state,
+    ...(typeof why === 'string' && why !== '' ? { reason: why } : {}),
+  };
+}
 
 /** The verifier behind `achieve`: plan 03's goal verifier running the locked version suite in its sandbox. */
 export interface VersionVerifierPort {
@@ -398,29 +424,49 @@ export class MissionVersions {
   /**
    * The tick's achieve step: the CURRENT version, when it is locked or in progress and has plan
    * items, is achieved once every one of them is `done` and `achieve` (the aggregate verifier) says
-   * so. An item still moving (`proposed`, `adopted`, `in_goal`) waits and returns `{}`; one that
-   * ended `failed`, `parked` or `rejected` returns `{ blocked: 'item_not_done' }` and the verifier is
-   * never asked, so a version never passes over a dead item. The one exemption (owner decision 3): a
+   * so. An item still moving (`proposed`, `adopted`, `in_goal`; the verify item only once it runs)
+   * waits and returns `{}`, even beside a dead one; once nothing moves, one that ended `failed`,
+   * `parked` or `rejected` returns `{ blocked: 'item_not_done', dead }` (each dead item and why) and
+   * the verifier is never asked, so a version never passes over a dead item. The one exemption (owner decision 3): a
    * `rejected` item the MISSION skipped (`skippedByMission`, its newest decision is `item_skip` by
    * `mission:auto`) is not dead; it is left out, passed to the verifier as `skipped` and listed in
    * `version_achieved`. A version with no plan item (brief items only), or whose items were all skipped,
    * is not achieved here. Enforcer of "achieved only when verified and merged" with
    * `createVersionVerifier`; pinned by `version-achieve-tick.test.ts`.
    */
-  async achieveIfDone(mission: Mission): Promise<{ achieved?: string; blocked?: string }> {
+  async achieveIfDone(
+    mission: Mission,
+  ): Promise<{ achieved?: string; blocked?: string; dead?: DeadItem[] }> {
     const { store } = this.#deps;
     const current = currentVersion(store.listVersions(mission.id));
     if (current === undefined || (current.state !== 'locked' && current.state !== 'in_progress'))
       return {};
     const skipped = new Set(this.#skipped(mission.id, current.versionId));
+    const events = store.listEvents(mission.id);
+    // A turned-down CI fix the mission issued again (`reissuedFixes`) is replaced, not part of the version.
+    const replaced = reissuedFixes(events);
     const items = store
       .listBacklog(mission.id)
       .filter(
-        (i) => i.sourceKind === 'plan' && i.versionId === current.versionId && !skipped.has(i.id),
+        (i) =>
+          i.sourceKind === 'plan' &&
+          i.versionId === current.versionId &&
+          !skipped.has(i.id) &&
+          !replaced.has(i.id),
       );
     if (items.length === 0) return {};
-    const DEAD = ['failed', 'parked', 'rejected'];
-    if (items.some((i) => DEAD.includes(i.state))) return { blocked: 'item_not_done' };
+    // Work still moving waits, whatever else ended: a dead item blocks only once nothing else can move. The verify
+    // item waiting to start is not moving: it starts only after every other item finished (`othersFinished`).
+    const moving = items.some(
+      (i) =>
+        (i.state === 'in_goal' || i.state === 'adopted' || i.state === 'proposed') &&
+        !(isVersionVerifyItem(i) && i.state !== 'in_goal'),
+    );
+    if (moving) return {};
+    const dead = items.filter((i) => DEAD.includes(i.state));
+    if (dead.length > 0) {
+      return { blocked: 'item_not_done', dead: dead.map((i) => deadItem(events, i)) };
+    }
     if (items.some((i) => i.state !== 'done')) return {};
     const result = await this.achieve(mission, current.versionId);
     return result.ok ? { achieved: current.versionId } : { blocked: result.code };

@@ -5,7 +5,6 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
-import { CI_FIX_ROUNDS } from '../act/ci-repair';
 import { breakerEthosBug } from '../act/circuit-breaker';
 import {
   countedDiagnoses,
@@ -22,6 +21,7 @@ import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
 import { budgetRefusedCopy } from './budget-copy';
 import { planningDetail, planPendingCopy } from './plan-pending';
+import { ciRepairExhaustedCopy, versionStopCopy, versionStopDetail } from './stop-copy';
 
 /**
  * The live "blocked" reason (P7): a condition that stops a mission, shown while it runs with what to
@@ -132,10 +132,7 @@ export function blockedCopy(
     case 'goal_budget_refused':
       return budgetRefusedCopy(detail);
     case 'all_items_parked':
-      return {
-        sentence: 'Every item in this version failed or was set aside.',
-        fix: `Run \`ethos missions show ${id}\` to see which, then change the version's \`done_when\` in the mission file.`,
-      };
+      return versionStopCopy(id, detail);
     case 'item_failed': {
       const ref = item?.id ?? '<item id>';
       // The goal never started: its workspace folder held files it did not start from (`seedGoalWorkspace`).
@@ -306,16 +303,8 @@ export function blockedCopy(
         fix: `Read the failing checks on the Goals page, fix them, then run \`ethos missions idea ${id} ${ref} retry\`.`,
       };
     }
-    case 'ci_repair_exhausted': {
-      // `detail` is `<goal id>\n<command>\n<reason>` (`BlockedTracker`, `repairCiRed`).
-      const [goal = '<goal id>', command = 'the repository checks', reason = 'see its output'] = (
-        detail ?? ''
-      ).split('\n');
-      return {
-        sentence: `The repository checks still fail on the work of goal ${goal} after ${CI_FIX_ROUNDS} rounds of fixes by the mission, so nothing more is merged and the items after it wait. Failing: ${command}. Cause: ${reason}.`,
-        fix: `Read the output with \`git notes --ref=ci-log show mission/${goal}\` in the repository, fix it on the branch \`mission/${goal}\`, then run \`ethos missions show ${id}\` to watch the merge.`,
-      };
-    }
+    case 'ci_repair_exhausted':
+      return ciRepairExhaustedCopy(id, detail);
   }
 }
 
@@ -431,8 +420,11 @@ export function lastGoalError(events: readonly MissionEvent[], itemId: string): 
 
 /** What one tick learned. A field that is absent was not checked this tick: its code is left alone. */
 export interface BlockedFacts {
-  /** `achieveIfDone`'s answer; `blocked` is its refusal code, absent when nothing refused. */
-  achieve?: { blocked?: string };
+  /** `achieveIfDone`'s answer; `blocked` is its refusal code, absent when nothing refused; `dead` names the items. */
+  achieve?: {
+    blocked?: string;
+    dead?: ReadonlyArray<{ title: string; state: string; reason?: string }>;
+  };
   /**
    * Whether a goal's checks are waiting for a person; `noChecks`: one is parked with none drafted at all;
    * `others`: one is parked for another reason (absent: no other goal, when `noChecks` is set).
@@ -458,8 +450,8 @@ export interface BlockedFacts {
   land?: {
     ciNotGreen: boolean;
     blocked?: { goalId: string; code: LandStall };
-    /** YOLO spent its CI fix rounds (`ci_repair_exhausted`): the goal, the failing command and the cause. */
-    ciRepairExhausted?: { goalId: string; command: string; reason: string };
+    /** YOLO spent its CI fix rounds or its fix was turned down (`ci_repair_exhausted`): goal, command, cause. */
+    ciRepairExhausted?: { goalId: string; command: string; reason: string; refused?: true };
   };
   /** The item the goal starts did not start, and why (`seed_waiting`, `waiting_earlier_item`); absent: none waited. */
   start?: ActBridgeResult['startBlocked'] | undefined;
@@ -577,10 +569,18 @@ export class BlockedTracker {
       ...(ciExhausted === undefined
         ? {}
         : {
-            ci_repair_exhausted: [ciExhausted.goalId, ciExhausted.command, ciExhausted.reason]
+            ci_repair_exhausted: [
+              ciExhausted.goalId,
+              ciExhausted.command,
+              ciExhausted.reason,
+              ...(ciExhausted.refused ? ['refused'] : []),
+            ]
               .map((s) => s.replace(/\n/g, ' '))
               .join('\n'),
           }),
+      ...(facts.achieve?.dead === undefined
+        ? {}
+        : { all_items_parked: versionStopDetail(mission.mode === 'yolo', facts.achieve.dead) }),
     };
     // `start` is set by every run that reached the goal starts (`undefined` then means nothing waited), so
     // the key's presence says whether to end the reasons; `facts.budget` is set on the same runs.

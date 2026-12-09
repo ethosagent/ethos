@@ -4,9 +4,11 @@ import type {
   MissionBudgetCaps,
   MissionCallEffect,
   MissionCharter,
+  MissionEvent,
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { currentVersion } from '../current-version';
+import { payloadOf } from '../event-payload';
 import { grantCovers } from './grant-gate';
 
 /**
@@ -66,6 +68,59 @@ export function optionEffects(option: string): MissionCallEffect[] {
     for (const m of option.matchAll(re)) out.push(of(m));
   }
   return out.length > 0 ? out : [{ class: 'workspace', target: 'workspace:adopt' }];
+}
+
+/**
+ * The `backlog_item` roles of the repair items the mission itself writes: `ci_fix` (`repairCiRed`) and
+ * `version_fix` (`fixVerifyFailure`). Their bodies quote output the mission did not write, under `DATA_HEADING`.
+ */
+const REPAIR_ROLES: ReadonlySet<unknown> = new Set(['ci_fix', 'version_fix']);
+
+/** The headings a repair item's body quotes untrusted output under: a CI log, a diagnosis, a check's evidence. */
+const DATA_HEADING = /^##\s+(?:CI failure|Previous attempt|Evidence)\s*$/;
+
+/**
+ * The ids of the repair items the mission wrote itself: a `backlog_item` event by `system` whose role is in
+ * `REPAIR_ROLES`. Only these have their data sections left out of the grant check (`grantTextOf`); a model-written
+ * item that uses the same headings is read whole, so a heading never hides a target the model named.
+ */
+export function repairItemIds(events: readonly MissionEvent[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of events) {
+    if (e.kind !== 'backlog_item' || e.actor !== 'system' || e.refId === null) continue;
+    // An unreadable payload names no role (`payloadOf` gives `{}`): the item is read whole.
+    if (REPAIR_ROLES.has(payloadOf(e).role)) out.add(e.refId);
+  }
+  return out;
+}
+
+/**
+ * `bodyMd` without its data sections: each runs from a `DATA_HEADING` line to the next `## ` heading outside a
+ * fenced block (a ``` line opens or closes one), so a heading inside the quoted output never ends it early. The
+ * quoted output is data, not what the item intends to touch: a CI log's "github.com/npm/cli" is no target.
+ */
+export function withoutDataSections(bodyMd: string): string {
+  const kept: string[] = [];
+  let data = false;
+  let fenced = false;
+  for (const line of bodyMd.split('\n')) {
+    if (line.trimStart().startsWith('```')) fenced = !fenced;
+    else if (!fenced && line.startsWith('## ')) data = DATA_HEADING.test(line);
+    if (!data) kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+/**
+ * The text a plan item's grant is read over: its title and body, less the body's data sections when the mission
+ * wrote the item itself (`repairItemIds`). Pinned by `repair-item-grant.test.ts`.
+ */
+export function grantTextOf(
+  item: Pick<BacklogItem, 'id' | 'title' | 'bodyMd'>,
+  repairIds: ReadonlySet<string>,
+): string {
+  const body = repairIds.has(item.id) ? withoutDataSections(item.bodyMd) : item.bodyMd;
+  return `${item.title}\n${body}`;
 }
 
 /** Condition 1: every named target is inside the grant at the mission's level. */

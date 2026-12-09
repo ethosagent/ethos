@@ -20,6 +20,7 @@ import {
   type StoredDiagnosis,
 } from './diagnose';
 import { type DiagnoseDeps, tellDiagnosis, writeDiagnosis } from './diagnose-item';
+import { seedBlockMayHaveCleared } from './goal-ended';
 import { splitItem } from './split-item';
 import { fixVerifyFailure } from './version-fix';
 
@@ -57,7 +58,8 @@ export interface RetryFailedDeps {
  * In standard mode the diagnosis is written the same way, but a `retry` or `park` is an owner question with
  * the action recommended; the owner's "yes" (option 0) is carried out here as `mission:<id>` on a later run.
  * A version's verify item goes to `verifyFailed` instead (plan C2): fix items, never a skip or a blind retry.
- * Under YOLO an item the mission's review asked to skip (`skipRequested`) is skipped first. Returns the
+ * Under YOLO an item the mission's review asked to skip (`skipRequested`) is skipped first, and an item that
+ * failed on a seed block is retried (counted) once the mission merged into main after it (`seedBlockMayHaveCleared`). Returns the
  * retried item ids. Pinned by `diagnose-item.test.ts`, `retry-item.test.ts` and `skip-item.test.ts`.
  */
 export async function retryFailedItems(
@@ -86,6 +88,16 @@ export async function retryFailedItems(
         `the mission's review of goal ${item.goalId} found nothing a retry could fix`,
       );
       continue;
+    }
+    // A seed block is the folder, not the work: once the mission merged into main after it, YOLO tries again.
+    if (!verify && yolo && seedBlockMayHaveCleared(events, item.id)) {
+      const { auto } = retryCounts(events, item.id);
+      if (auto < AUTO_RETRIES) {
+        const reason = `retry ${auto + 1} of ${AUTO_RETRIES}: the main branch moved since the workspace folder blocked its start`;
+        machine.retryByMission(mission.id, item.id, 'mission:auto', reason);
+        out.push(item.id);
+        continue;
+      }
     }
     const goalId = item.goalId ?? 'none';
     const stored = diagnosesOf(events, item.id).find((d) => d.goal_id === goalId);

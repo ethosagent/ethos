@@ -65,8 +65,11 @@ export type LandStall = (typeof LAND_STALLS)[number];
 export interface LandResult {
   ciNotGreen: boolean;
   blocked?: { goalId: string; code: LandStall };
-  /** YOLO spent its CI fix rounds on this goal's lineage (`repairCiRed`): `ci_repair_exhausted`, a stop. */
-  ciRepairExhausted?: { goalId: string; command: string; reason: string };
+  /**
+   * YOLO spent its CI fix rounds on this goal's lineage, or (`refused`) its fix item was turned down for good
+   * (`repairCiRed`): `ci_repair_exhausted`, a stop.
+   */
+  ciRepairExhausted?: { goalId: string; command: string; reason: string; refused?: true };
 }
 
 /**
@@ -266,7 +269,12 @@ export class MissionLander {
     const raw = (await port.ciLogOf?.(missionId, remote, sha)) ?? '';
     const r = repairCiRed(ciRepair, { id: missionId }, item, goalId, sha, ciFailureOf(raw));
     if (r.kind === 'exhausted') {
-      out.ciRepairExhausted = { goalId, command: r.command, reason: r.reason };
+      out.ciRepairExhausted = {
+        goalId,
+        command: r.command,
+        reason: r.reason,
+        ...(r.refused ? { refused: true as const } : {}),
+      };
       return 'wait';
     }
     return r.done ? 'next' : 'wait';

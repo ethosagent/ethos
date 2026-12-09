@@ -9,13 +9,20 @@ import type {
 import { currentVersion } from '../current-version';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionAudit } from '../tell/audit';
-import { type AdoptVerdict, fitsBudget, inGrant, scopeOpen } from './adopt-conditions';
+import {
+  type AdoptVerdict,
+  fitsBudget,
+  grantTextOf,
+  inGrant,
+  repairItemIds,
+  scopeOpen,
+} from './adopt-conditions';
 import { clipText } from './text-limits';
 
 export interface PlanAdoptDeps {
   store: Pick<
     MissionStoreNoUpdate,
-    'listBacklog' | 'listVersions' | 'spentToday' | 'listReservations'
+    'listBacklog' | 'listVersions' | 'spentToday' | 'listReservations' | 'listEvents'
   >;
   audit: Pick<MissionAudit, 'append'>;
   machine: Pick<MissionStateMachine, 'adoptByMission' | 'rejectByMission'>;
@@ -28,7 +35,7 @@ const DETAIL_MAX = 300;
 
 /**
  * Adopts the version planner's `proposed` items of the CURRENT version (plan D4, `adopt-conditions.ts`):
- * in grant (`inGrant`, over the item body), fits the budget (`fitsBudget`) and the scope check, which
+ * in grant (`inGrant`, over `grantTextOf`: the title and body, less a repair item's quoted output), fits the budget (`fitsBudget`) and the scope check, which
  * exempts an item written for the current version (`scopeOpen`). All hold: `adoptByMission` as
  * `mission:auto` under YOLO and `mission:<id>` otherwise (the machine writes the `decision` event).
  * One fails: YOLO rejects the item through `rejectByMission` with the code and detail in the decision
@@ -84,8 +91,11 @@ async function verdictOf(
   charter: MissionCharter,
   item: BacklogItem,
 ): Promise<AdoptVerdict> {
-  // The title is model text too and reaches the coding goal: the grant is read over both.
-  const grant = inGrant(mission, charter, `${item.title}\n${item.bodyMd}`);
+  // The title is model text too and reaches the coding goal: the grant is read over both. A repair item the
+  // mission wrote itself (a CI fix, a version fix) quotes output it did not write; that output is data, not a
+  // target, so its data sections are left out (`grantTextOf`, `repair-item-grant.test.ts`).
+  const repairIds = repairItemIds(deps.store.listEvents(mission.id));
+  const grant = inGrant(mission, charter, grantTextOf(item, repairIds));
   if (!grant.ok) return grant;
   const budget = await fitsBudget(mission, deps.estimateUsd(item), {
     store: deps.store,

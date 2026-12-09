@@ -19,6 +19,8 @@ export const VERSION_FIX_ROUNDS = 3;
 /** The most characters of a fix item's body (the failing check's gap and evidence, redacted). */
 export const FIX_BODY_MAX = 1_500;
 const TITLE_MAX = 120;
+/** A fix item's own words, before the quoted check output. */
+const FIX_LEAD = "Make this failing check of the version's verify pass.\n\n## Evidence\n";
 
 /** One check the verify goal's newest judged attempt failed: its id, what is missing and its evidence. */
 export interface FailingCheck {
@@ -172,7 +174,9 @@ export function fixVerifyFailure(
         sourceKind: 'plan',
         sourceRef: versionId,
         title: oneLine(`Fix: ${c.id}`, TITLE_MAX),
-        bodyMd: oneLine(`${c.gap} Evidence: ${c.excerpt}`, FIX_BODY_MAX),
+        // The check's gap and evidence are the verify run's output, data and not intent: under `## Evidence`, so
+        // the plan adoption's grant check never reads a target out of them (`grantTextOf`).
+        bodyMd: `${FIX_LEAD}${oneLine(`${c.gap} Evidence: ${c.excerpt}`, FIX_BODY_MAX - FIX_LEAD.length)}`,
         kind: 'code',
         rank: below + step * (j + 1),
       });

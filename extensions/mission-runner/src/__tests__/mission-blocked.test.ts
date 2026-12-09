@@ -74,6 +74,31 @@ describe('blocked events: one case per code', () => {
     expect(r.opened().map((x) => x.p.code)).toEqual(['all_items_parked']);
   });
 
+  it('all_items_parked under YOLO names what ended and is a stop, never "edit the mission file"', () => {
+    const r = rig();
+    withItem(r);
+    r.observe({
+      achieve: {
+        blocked: 'item_not_done',
+        dead: [
+          {
+            title: 'Fix CI',
+            state: 'rejected',
+            reason: 'out_of_grant: github:acme/x: out_of_grant',
+          },
+          { title: 'Sessions', state: 'failed' },
+        ],
+      },
+    });
+    const [open] = r.opened();
+    expect(open?.p.sentence).toBe(
+      'This version cannot finish: nothing else in it is still running, and "Fix CI" was turned down because it would reach github:acme/x, which the mission is not allowed to touch; "Sessions" failed.',
+    );
+    expect(String(open?.p.fix)).toContain("a stop at the mission's limits");
+    expect(String(open?.p.fix)).not.toContain('done_when');
+    expect(String(open?.p.fix)).not.toContain('grant');
+  });
+
   it.each(['not_verified', 'verifier_error', 'no_verifier'])(
     'verifier_unverifiable: the version check answered %s',
     (code) => {

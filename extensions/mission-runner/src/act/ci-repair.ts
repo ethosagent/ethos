@@ -85,8 +85,46 @@ export interface CiRepairDeps {
 export type CiRepairOutcome =
   /** The fix item for this commit (new or already written) and whether it is done (then the lander lands it). */
   | { kind: 'fixing'; itemId: string; done: boolean; round: number }
-  /** `CI_FIX_ROUNDS` rounds were spent on the lineage: no new item; `ci_repair_exhausted` names the cause. */
-  | { kind: 'exhausted'; command: string; reason: string };
+  /**
+   * `CI_FIX_ROUNDS` rounds were spent on the lineage, or (`refused`) the fix item was turned down and is not issued
+   * again: no new item; `ci_repair_exhausted` names the cause.
+   */
+  | { kind: 'exhausted'; command: string; reason: string; refused?: true };
+
+/** The suffix of a fix item issued again after the mission turned the first one down before it ran. */
+export const REISSUE_SUFFIX = '-2';
+
+/** A fix item turned down before any goal ran it (`rejected` with no goal): it spent no round. */
+const refusedUnrun = (i: BacklogItem): boolean => i.state === 'rejected' && i.goalId === null;
+
+/** The newest `decision` on `itemId`: its reason (one line) and whether a mission actor made it. */
+function refusalOf(
+  events: readonly MissionEvent[],
+  itemId: string,
+): { reason: string; byMission: boolean } {
+  const last = events.filter((e) => e.kind === 'decision' && e.refId === itemId).at(-1);
+  const why = last === undefined ? undefined : payloadOf(last).reason;
+  return {
+    reason: clipLine(
+      typeof why === 'string' && why !== '' ? why : 'no reason recorded',
+      REASON_MAX,
+    ),
+    byMission: last?.actor.startsWith('mission:') === true,
+  };
+}
+
+/**
+ * The fix items another one replaced (`reissue_of` on a `ci_fix` `backlog_item` event): a turned-down fix that was
+ * issued again is not part of its version, so it neither blocks the version (`MissionVersions.achieveIfDone`) nor
+ * its verify item (`othersFinished`). Pinned by `repair-item-grant.test.ts`.
+ */
+export function reissuedFixes(events: readonly MissionEvent[]): Set<string> {
+  const out = new Set<string>();
+  for (const p of ciFixes(events).values()) {
+    if (typeof p.reissue_of === 'string') out.add(p.reissue_of);
+  }
+  return out;
+}
 
 /** The `ci_fix` backlog_item payloads of the mission, by fix item id. */
 function ciFixes(events: readonly MissionEvent[]): Map<string, Record<string, unknown>> {
@@ -106,7 +144,9 @@ function ciFixes(events: readonly MissionEvent[]): Map<string, Record<string, un
  * Rounds count per lineage: the root is the first red item, and a fix item that goes red itself is the next
  * round of the same root (`root` in its `backlog_item` payload). Past `CI_FIX_ROUNDS` nothing is written but
  * ONE `fyi` `land_ci_repair_exhausted` (`ciRepairExhaustedRef`) naming the command and the output; the lander
- * reports `ci_repair_exhausted`, a stop, never a question.
+ * reports `ci_repair_exhausted`, a stop, never a question. A fix item the mission itself turned down before it
+ * ran is issued again once as `<id>-2` (`reissue_of` on its event; no round spent); a person's refusal, a second
+ * refusal or a skip after it ran ends the same way, `refused`, with the decision's reason.
  */
 export function repairCiRed(
   deps: CiRepairDeps,
@@ -117,15 +157,30 @@ export function repairCiRed(
   failure: CiFailure,
 ): CiRepairOutcome {
   const { store, audit } = deps;
-  const id = ciFixItemId(goalId, sha);
   const backlog = store.listBacklog(mission.id);
-  const fixes = ciFixes(store.listEvents(mission.id));
+  const events = store.listEvents(mission.id);
+  const fixes = ciFixes(events);
+  const command = failure.command ?? 'the repository CI';
+  // A fix item the mission turned down before it ran (the plan adoption's checks) is issued again ONCE under a
+  // new id, since `rejected` is final; a second refusal, or a person's, is a stop (`refused`), never a silent wait.
+  const first = ciFixItemId(goalId, sha);
+  const firstRow = backlog.find((i) => i.id === first);
+  const reissue =
+    firstRow !== undefined && refusedUnrun(firstRow) && refusalOf(events, first).byMission;
+  const id = reissue ? `${first}${REISSUE_SUFFIX}` : first;
   const existing = backlog.find((i) => i.id === id);
+  // A rejected fix item that is not issued again (a person's refusal, a second refusal, a skip after it ran).
+  const refused = existing?.state === 'rejected' ? refusalOf(events, id).reason : undefined;
   const own = fixes.get(item.id);
   const root = typeof own?.root === 'string' ? own.root : item.id;
-  const rounds = [...fixes.entries()].filter(([fixId, p]) => p.root === root && fixId !== id);
-  const command = failure.command ?? 'the repository CI';
-  if (existing === undefined && rounds.length >= CI_FIX_ROUNDS) {
+  // A fix item refused before it ran spent no round.
+  const unrun = new Set(backlog.filter(refusedUnrun).map((i) => i.id));
+  const rounds = [...fixes.entries()].filter(
+    ([fixId, p]) => p.root === root && fixId !== id && !unrun.has(fixId),
+  );
+  const spent = existing === undefined && rounds.length >= CI_FIX_ROUNDS;
+  if (refused !== undefined || spent) {
+    const reason = refused ?? failure.reason;
     const ref = ciRepairExhaustedRef(goalId, sha);
     if (!store.hasEvent(mission.id, 'fyi', ref)) {
       audit.append({
@@ -137,19 +192,27 @@ export function repairCiRed(
         payload: {
           code: 'land_ci_repair_exhausted',
           title: oneLine(
-            `CI still fails on goal ${goalId} after ${CI_FIX_ROUNDS} fix rounds, so nothing more is merged: ${failure.reason}`,
+            refused === undefined
+              ? `CI still fails on goal ${goalId} after ${CI_FIX_ROUNDS} fix rounds, so nothing more is merged: ${reason}`
+              : `CI fails on goal ${goalId} and its fix item ${id} was turned down (${reason}), so nothing more is merged`,
             300,
           ),
           goal_id: goalId,
           backlog_item_id: item.id,
           sha,
           command,
-          reason: failure.reason,
+          reason,
+          ...(refused === undefined ? {} : { fix_item_id: id, refused: true }),
           tail: failure.tail,
         },
       });
     }
-    return { kind: 'exhausted', command, reason: failure.reason };
+    return {
+      kind: 'exhausted',
+      command,
+      reason,
+      ...(refused === undefined ? {} : { refused: true }),
+    };
   }
   const round = rounds.length + 1;
   const rootTitle = backlog.find((i) => i.id === root)?.title ?? item.title;
@@ -188,6 +251,7 @@ export function repairCiRed(
         root,
         round,
         sha,
+        ...(reissue ? { reissue_of: first } : {}),
       },
     });
   }

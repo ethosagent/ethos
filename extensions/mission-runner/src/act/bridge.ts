@@ -25,9 +25,10 @@ import {
   scopeOpen,
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
+import { reissuedFixes } from './ci-repair';
 import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
-import { SEED_RETRY_MS } from './goal-ended';
+import { releaseEndedLinks, SEED_RETRY_MS, seedRequeues } from './goal-ended';
 import { findGoalHold, GOAL_HOLD_TTL_MS, newGoalHoldId } from './goal-hold';
 import { adoptPlanItems } from './plan-adopt';
 import {
@@ -78,7 +79,7 @@ export interface MissionGoalPort {
     runner: MissionGoalRunner;
     /** Advisory per-goal cost ceiling: the item's estimate. */
     maxCostUsd: number;
-    /** Set for a retried item (its retry count, 1 and up): a new goal, not the failed one it already had. */
+    /** Set for a restarted item (its retries plus seed requeues, 1 and up): a new goal, not the ended one it already had. */
     attempt?: number;
     /** The goal's attempt budget; set to 1 for a version's verify item, so a failure makes fix items, never a patch. */
     maxAttempts?: number;
@@ -201,7 +202,7 @@ export interface ActBridgeDeps {
     | 'linkBacklogGoal'
     | 'releaseBacklogClaim'
   > &
-    Partial<Pick<MissionStateMachine, 'skipByMission' | 'splitByMission'>>;
+    Partial<Pick<MissionStateMachine, 'skipByMission' | 'splitByMission' | 'requeueAfterSeed'>>;
   briefs: MissionBriefAdoptPort;
   goals: MissionGoalPort;
   /** What a failed item's diagnosis reads and alerts through (plan D1, `retryFailedItems`). */
@@ -336,6 +337,17 @@ export class ActBridge {
     // A failed item is diagnosed before anything retries it (plan D1); under YOLO the diagnosis decides (two more
     // runs, a park as an Ethos bug, or a block), in standard mode it is an owner question (`retryFailedItems`).
     await retryFailedItems(this.#deps, mission, yolo, charter);
+    // An item linked again to a goal that already ended (`releaseEndedLinks`) goes back to `adopted` first.
+    const { requeueAfterSeed } = this.#deps.machine;
+    if (requeueAfterSeed !== undefined) {
+      releaseEndedLinks(
+        {
+          store: this.#deps.store,
+          machine: { requeueAfterSeed: requeueAfterSeed.bind(this.#deps.machine) },
+        },
+        mission.id,
+      );
+    }
     await this.#startGoals(mission, charter, out);
     return out;
   }
@@ -672,7 +684,9 @@ export class ActBridge {
         }
         holdId = held.reservation.id;
       }
-      const attempt = retryCounts(store.listEvents(mission.id), item.id).total;
+      // A seed requeue ended a goal with no retry decision: it counts too, so this start is a new goal (`seedRequeues`).
+      const ends = store.listEvents(mission.id);
+      const attempt = retryCounts(ends, item.id).total + seedRequeues(ends, item.id);
       let goal: { id: string };
       try {
         goal = await goals.create({
@@ -709,7 +723,8 @@ export class ActBridge {
 
 /**
  * True when every OTHER plan item of `verify`'s version is finished: `done`, or `rejected` by the mission's own
- * skip (`skippedByMission`), the same exemption `MissionVersions.achieveIfDone` makes. Anything else (moving,
+ * skip (`skippedByMission`), the same exemption `MissionVersions.achieveIfDone` makes; a turned-down CI fix the
+ * mission issued again (`reissuedFixes`) is left out, as there. Anything else (moving,
  * failed, parked, rejected by a person) keeps the verify item waiting (plan C1).
  */
 export function othersFinished(
@@ -717,9 +732,14 @@ export function othersFinished(
   verify: BacklogItem,
   events: readonly MissionEvent[],
 ): boolean {
+  const replaced = reissuedFixes(events);
   return backlog
     .filter(
-      (i) => i.sourceKind === 'plan' && i.versionId === verify.versionId && i.id !== verify.id,
+      (i) =>
+        i.sourceKind === 'plan' &&
+        i.versionId === verify.versionId &&
+        i.id !== verify.id &&
+        !replaced.has(i.id),
     )
     .every((i) => i.state === 'done' || (i.state === 'rejected' && skippedByMission(events, i.id)));
 }

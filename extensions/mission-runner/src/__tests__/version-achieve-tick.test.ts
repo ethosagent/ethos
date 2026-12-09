@@ -64,7 +64,10 @@ describe('MissionVersions.achieveIfDone', () => {
     'an item that ended %s blocks the version and is never verified past',
     async (state) => {
       const { w, verifier } = await seeded(['done', state]);
-      expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({ blocked: 'item_not_done' });
+      expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({
+        blocked: 'item_not_done',
+        dead: [{ id: 'p1', title: 'p1', state }],
+      });
       expect(verifier.calls).toEqual([]);
       expect(w.h.store.getVersion('m1', 'v0')?.state).toBe('locked');
       expect(w.h.store.listEvents('m1').some((e) => e.kind === 'version_achieved')).toBe(false);
@@ -90,9 +93,42 @@ describe('MissionVersions.achieveIfDone', () => {
       actor: 'cli',
       refStore: 'missions',
       refId: 'p1',
-      payload: { decision: 'reject', item_id: 'p1' },
+      payload: { decision: 'reject', item_id: 'p1', reason: 'not this one' },
     });
-    expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({ blocked: 'item_not_done' });
+    expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({
+      blocked: 'item_not_done',
+      dead: [{ id: 'p1', title: 'p1', state: 'rejected', reason: 'not this one' }],
+    });
+  });
+
+  // Live run 2026-12-09: one fix item turned down while five items were adopted and not started, and the
+  // mission said every item failed. A dead item blocks only once nothing else in the version can move.
+  it.each(['proposed', 'adopted', 'in_goal'] as const)(
+    'a dead item beside one still %s waits: no blocked, no verifier call',
+    async (state) => {
+      const { w, verifier } = await seeded(['done', 'rejected', state, 'failed']);
+      expect(await w.versions.achieveIfDone(w.h.mission())).toEqual({});
+      expect(verifier.calls).toEqual([]);
+    },
+  );
+
+  it('the verify item waiting to start is not moving: a dead item then blocks', async () => {
+    const { w } = await seeded(['done', 'failed']);
+    w.h.store.insertBacklogItem({
+      id: 'vv-v0-1',
+      missionId: 'm1',
+      versionId: 'v0',
+      sourceKind: 'plan',
+      title: 'Verify v0 on main',
+      bodyMd: 'x',
+      kind: 'other',
+      rank: 9,
+    });
+    w.h.store.setBacklogState('vv-v0-1', 'adopted');
+    expect(await w.versions.achieveIfDone(w.h.mission())).toMatchObject({
+      blocked: 'item_not_done',
+      dead: [{ id: 'p1', state: 'failed' }],
+    });
   });
 
   it('a version whose plan items were all skipped is never achieved here', async () => {

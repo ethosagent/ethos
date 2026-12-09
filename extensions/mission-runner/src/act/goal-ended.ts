@@ -6,6 +6,7 @@ import type {
   VerificationLevel,
 } from '@ethosagent/types';
 import { missionActor } from '../actor';
+import { payloadOf } from '../event-payload';
 import type { MissionStateMachine } from '../state-machine';
 import type { MissionBudget } from './budget';
 import { findGoalHold } from './goal-hold';
@@ -52,6 +53,81 @@ function requeuesSinceRetry(events: readonly MissionEvent[], itemId: string): nu
     }
   }
   return n;
+}
+
+/** The goal-ended payloads of `itemId`, oldest first (unreadable payloads skipped). */
+function endedOf(events: readonly MissionEvent[], itemId: string): Array<Record<string, unknown>> {
+  return events
+    .filter((e) => e.kind === 'goal')
+    .map((e) => payloadOf(e))
+    .filter((p) => p.code === 'goal_ended' && p.item_id === itemId);
+}
+
+/**
+ * Every seed requeue the item ever had. A requeue ends a goal with no `retry` decision, so the bridge adds these to
+ * the retry count for the goal port's `attempt`: the next start is a NEW goal, never the ended one the port would
+ * dedupe to (`createMissionGoalPort` keys on the attempt). Pinned by `seed-requeue.test.ts`.
+ */
+export function seedRequeues(events: readonly MissionEvent[], itemId: string): number {
+  return endedOf(events, itemId).filter((p) => p.requeued === true).length;
+}
+
+/**
+ * True when `itemId` FAILED on a seed block (its newest goal end is a seed error past `SEED_REQUEUE_CAP`, not a
+ * requeue) and the mission merged work into the main branch after that (an `action` event `git_merge` `done`):
+ * the folder was checked against an older main, so the block may have cleared. `retryFailedItems` then retries it
+ * under YOLO (counted, so at most `AUTO_RETRIES`). Limitation: a folder cleared by hand is not seen here.
+ * Pinned by `seed-requeue.test.ts`.
+ */
+export function seedBlockMayHaveCleared(events: readonly MissionEvent[], itemId: string): boolean {
+  let failedAt = -1;
+  events.forEach((e, n) => {
+    if (e.kind !== 'goal') return;
+    const p = payloadOf(e);
+    if (p.code !== 'goal_ended' || p.item_id !== itemId) return;
+    failedAt =
+      p.requeued !== true && typeof p.error === 'string' && SEED_BLOCK.test(p.error) ? n : -1;
+  });
+  if (failedAt < 0) return false;
+  return events.slice(failedAt + 1).some((e) => {
+    if (e.kind !== 'action') return false;
+    const p = payloadOf(e);
+    return p.class === 'git_merge' && p.phase === 'done';
+  });
+}
+
+/**
+ * Repairs an item left `in_goal` on a goal that already ended (a start after a seed requeue that the goal port
+ * deduped to the ended goal, before `seedRequeues` keyed it apart): such a goal never ends again, so the item would
+ * wait forever and hold the mission's one code slot. It is requeued like the seed block it came from
+ * (`requeueAfterSeed`, the single writer, `relinked: true`), so the next start is a new goal. Returns the item ids.
+ * Pinned by `seed-requeue.test.ts`.
+ */
+export function releaseEndedLinks(
+  deps: {
+    store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listEvents'>;
+    machine: Pick<MissionStateMachine, 'requeueAfterSeed'>;
+  },
+  missionId: string,
+): string[] {
+  const out: string[] = [];
+  const stuck = deps.store.listBacklog(missionId, 'in_goal').filter((i) => i.goalId !== null);
+  if (stuck.length === 0) return out;
+  const events = deps.store.listEvents(missionId);
+  for (const item of stuck) {
+    const ended = endedOf(events, item.id)
+      .filter((p) => p.goal_id === item.goalId)
+      .at(-1);
+    if (ended === undefined || item.goalId === null) continue;
+    const error = typeof ended.error === 'string' ? { error: ended.error } : {};
+    const moved = deps.machine.requeueAfterSeed(item.goalId, {
+      status: typeof ended.status === 'string' ? ended.status : 'failed',
+      verificationLevel: null,
+      extra: { ...error, relinked: true },
+    });
+    if (moved !== null) out.push(item.id);
+  }
+  return out;
 }
 
 /** The terminal statuses `GoalRunnerConfig.onGoalEnded` reports (goal-runner `GoalTerminalStatus`). */
