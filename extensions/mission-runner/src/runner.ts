@@ -6,6 +6,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import { type ActBridge, type MissionGoalPort, ShadowBridge } from './act/bridge';
+import { budgetFactsOf } from './act/budget-stop';
 import type { MissionGoalApprover } from './act/goal-approval';
 import type { MissionLander } from './act/land';
 import {
@@ -543,7 +544,7 @@ export class MissionRunner {
         const ran = await this.#deps.act.run(current, checked.charter);
         if (this.#stopped(signal)) return null;
         this.#deps.versions?.markStarted(current, ran);
-        facts.budget = ran.budgetRefused === undefined ? {} : { refused: ran.budgetRefused };
+        facts.budget = budgetFactsOf(ran);
         facts.start = ran.startBlocked;
         // Verified commits land (level 2+), then a finished version is achieved. Neither failure
         // stops the tick: both are retried on the next one.
@@ -563,8 +564,7 @@ export class MissionRunner {
             const again = await this.#deps.act.run(current, checked.charter);
             if (this.#stopped(signal)) return null;
             this.#deps.versions?.markStarted(current, again);
-            facts.budget =
-              again.budgetRefused === undefined ? {} : { refused: again.budgetRefused };
+            facts.budget = budgetFactsOf(again);
             facts.start = again.startBlocked;
           }
           if (this.#gone(mission.id, signal, checked.charterSha256)) return null;

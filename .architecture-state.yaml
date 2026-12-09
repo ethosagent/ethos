@@ -219,7 +219,7 @@ register_anchors:
 
   G-MSN-ACTIVE:
     - { path: extensions/mission-runner/src/act/guard.ts, line: 64, contains: "async check(missionId: string)" }
-    - { path: extensions/mission-runner/src/runner.ts, line: 174, contains: "export const MISSIONS_DISABLED" }
+    - { path: extensions/mission-runner/src/runner.ts, line: 175, contains: "export const MISSIONS_DISABLED" }
 
   G-MSN-IRREV:
     - { path: extensions/mission-runner/src/act/grant-gate.ts, line: 66, contains: "export function irreversibleClassOf" }
@@ -274,7 +274,7 @@ register_anchors:
     - { path: extensions/mission-runner/src/act/action-ledger.ts, line: 525, contains: "async undo(actionId: string" }
 
   G-MSN-BUDGET:
-    - { path: extensions/mission-runner/src/act/budget.ts, line: 239, contains: "async reserve(input: ReserveInput)" }
+    - { path: extensions/mission-runner/src/act/budget.ts, line: 257, contains: "async reserve(input: ReserveInput)" }
     - { path: extensions/mission-store/src/reservations.ts, line: 69, contains: "export function reserveBudgetRow" }
 
   G-MSN-WAKE:
@@ -349,7 +349,7 @@ register_anchors:
   G-MSN-GOALAPPROVE:
     - { path: extensions/mission-runner/src/act/goal-approval.ts, line: 300, contains: "export class MissionGoalApprover" }
   G-MSN-BLOCKED:
-    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 318, contains: "export function noteBlocked" }
+    - { path: extensions/mission-runner/src/tell/blocked.ts, line: 322, contains: "export function noteBlocked" }
   G-MSN-WSFOLDER:
     - { path: packages/wiring/src/mission-workspace-folder.ts, line: 431, contains: "export function vetWorkspaceFolder" }
     - { path: extensions/execution-docker-box/src/args.ts, line: 86, contains: "export function assertMountSource" }

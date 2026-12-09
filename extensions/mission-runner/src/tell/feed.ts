@@ -81,6 +81,18 @@ function goalRow(p: Record<string, unknown>, items: FeedInput['items']): Row | n
       ...ids,
     };
   }
+  if (p.code === 'goal_budget_stopped') {
+    // The words were written with the event (`settleBudgetStops`): what bound, what was spent, what happens next.
+    return {
+      category: 'budget',
+      tone: 'warning',
+      sentence: clip(
+        `${str(p.sentence) ?? 'A goal stopped at its cost cap.'} ${str(p.fix) ?? ''}`.trim(),
+        480,
+      ),
+      ...ids,
+    };
+  }
   if (p.code === 'goal_ended') {
     const status = str(p.status) ?? 'ended';
     const state = str(p.item_state);

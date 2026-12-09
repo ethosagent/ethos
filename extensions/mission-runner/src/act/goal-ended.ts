@@ -169,6 +169,8 @@ export interface EndedGoalRow {
   verificationLevel?: string | null | undefined;
   origin?: string | undefined;
   costUsd?: number | null | undefined;
+  /** The goal's cost cap (`Goal.maxCostUsd`); `budget-stop.ts` compares a fresh goal's cap with it. */
+  maxCostUsd?: number | null | undefined;
   errorText?: string | null | undefined;
   completedAt?: number | null | undefined;
 }

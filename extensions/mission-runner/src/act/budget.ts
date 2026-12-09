@@ -215,25 +215,43 @@ export class MissionBudget {
    * `bridge-budget.test.ts` ("sizes the hold").
    */
   async room(missionId: string): Promise<number> {
+    return (await this.roomLimit(missionId)).usd;
+  }
+
+  /** `room` and the limit that sets it (`day`: the mission's day; `global_day`: all missions' day); `day` when no cap binds. */
+  async roomLimit(
+    missionId: string,
+  ): Promise<{ usd: number; limit: 'day' | 'one_off' | 'total' | 'global_day' }> {
     const caps = await this.#capsNow(missionId);
     const { store } = this.#deps;
     const nowMs = (this.#deps.now ?? Date.now)();
     const day = new Date(nowMs).toISOString().slice(0, 10);
     const used = (d: { spentUsd: number; heldUsd: number }) => d.spentUsd + d.heldUsd;
     let room = caps.dayUsd - used(store.spentToday(day, missionId));
-    if (caps.oneOffMaxUsd !== undefined) room = Math.min(room, caps.oneOffMaxUsd);
+    let limit: 'day' | 'one_off' | 'total' | 'global_day' = 'day';
+    if (caps.oneOffMaxUsd !== undefined && caps.oneOffMaxUsd < room) {
+      room = caps.oneOffMaxUsd;
+      limit = 'one_off';
+    }
     if (caps.totalUsd !== undefined) {
       let total = 0;
       for (const r of store.listReservations(missionId)) {
         if (r.state === 'spent') total += r.spentUsd ?? r.reservedUsd;
         else if (r.state === 'held' && Date.parse(r.expiresAt) > nowMs) total += r.reservedUsd;
       }
-      room = Math.min(room, caps.totalUsd - total);
+      if (caps.totalUsd - total < room) {
+        room = caps.totalUsd - total;
+        limit = 'total';
+      }
     }
     if (caps.globalDayUsd !== undefined) {
-      room = Math.min(room, caps.globalDayUsd - used(store.spentToday(day)));
+      const left = caps.globalDayUsd - used(store.spentToday(day));
+      if (left < room) {
+        room = left;
+        limit = 'global_day';
+      }
     }
-    return Math.max(0, room);
+    return { usd: Math.max(0, room), limit };
   }
 
   async reserve(input: ReserveInput): Promise<ReserveOutcome> {

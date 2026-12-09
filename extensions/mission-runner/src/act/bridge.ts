@@ -25,6 +25,7 @@ import {
   scopeOpen,
 } from './adopt-conditions';
 import type { MissionBudget } from './budget';
+import { type BudgetStop, budgetRequeues, budgetStopsOf } from './budget-stop';
 import { reissuedFixes } from './ci-repair';
 import type { DiagnoseDeps } from './diagnose-item';
 import { buildGoalBrief } from './goal-brief';
@@ -39,6 +40,7 @@ import {
   findGoalHold,
   GOAL_HOLD_TTL_MS,
   goalHoldFloor,
+  goalWantUsd,
   newGoalHoldId,
   sizeGoalHold,
 } from './goal-hold';
@@ -64,11 +66,7 @@ export type MissionGoalRunner =
   | { kind: 'native' }
   | { kind: 'verify' };
 
-/**
- * A version's verify goal's cost ceiling and budget hold: it never codes, so only its planning turn
- * (drafting the checks) spends. The charter's `usd_per_goal` when that is lower.
- */
-export const VERIFY_GOAL_USD = 1;
+export { VERIFY_GOAL_USD } from './goal-hold';
 
 /**
  * Write side of the Act link: turns an adopted item into a goal. Satisfied by the goal runner's
@@ -219,7 +217,11 @@ export interface ActBridgeDeps {
     Partial<
       Pick<
         MissionStateMachine,
-        'skipByMission' | 'splitByMission' | 'requeueAfterSeed' | 'settleParkedBacklog'
+        | 'skipByMission'
+        | 'splitByMission'
+        | 'requeueAfterSeed'
+        | 'settleParkedBacklog'
+        | 'settleBacklogForGoal'
       >
     >;
   briefs: MissionBriefAdoptPort;
@@ -230,7 +232,8 @@ export interface ActBridgeDeps {
    * Holds a goal's cap before the goal exists (`goal-hold.ts`); the goal's end settles it (`createOnGoalEnded`).
    * `room` sizes the hold to what the budget has left (`sizeGoalHold`); absent, the whole cap is asked for.
    */
-  budget: Pick<MissionBudget, 'reserve' | 'release'> & Partial<Pick<MissionBudget, 'room'>>;
+  budget: Pick<MissionBudget, 'reserve' | 'release'> &
+    Partial<Pick<MissionBudget, 'room' | 'roomLimit' | 'settle'>>;
   /** Read per run, so turning `missions.allowYolo` off takes effect on the next one. */
   constitution: () => Promise<Constitution>;
   /** The mission's caps now (the same function `MissionBudget` takes). */
@@ -284,6 +287,8 @@ export interface ActBridgeResult {
    * as `goal_budget_refused`; pinned by `bridge-budget.test.ts`.
    */
   budgetRefused?: { code: MissionBudgetRefusalCode; usd: number; capUsd: number; usedUsd: number };
+  /** A goal the runner stopped at its cost cap that still waits for budget (`goal_budget_stopped`; `settleBudgetStops`). */
+  budgetStopped?: BudgetStop | undefined;
   /**
    * An item the run did not start and why (the first one): `seed_waiting` (a seed block, retried within
    * 10 minutes) or `waiting_earlier_item`. `BlockedTracker` shows it as the code of the same name.
@@ -400,6 +405,8 @@ export class ActBridge {
         mission.id,
       );
     }
+    // A goal the runner stopped at its cost cap is told once; its item restarts once the budget allows (`budget-stop.ts`).
+    out.budgetStopped = await budgetStopsOf(this.#deps, mission, charter);
     // An item a YOLO redraft's cancel parked before such a cancel re-queued it goes back too (`releaseRedraftParks`).
     const { settleParkedBacklog } = this.#deps.machine;
     if (settleParkedBacklog !== undefined) {
@@ -654,8 +661,7 @@ export class ActBridge {
       }
       // The hold is taken BEFORE the goal exists (a claim retried after a crash reuses its hold);
       // a refused hold means no goal: the item goes back to `adopted` for a later tick.
-      const estimate = this.#deps.estimateUsd(item, charter);
-      const want = verifyOnly ? Math.min(VERIFY_GOAL_USD, estimate) : estimate;
+      const want = goalWantUsd(item, this.#deps.estimateUsd(item, charter));
       const existing = findGoalHold(store, mission.id, item.id);
       let holdId = existing?.id;
       // Finding 2: the cap cut to what the budget has left, never under the floor (`sizeGoalHold`); a retried
@@ -704,7 +710,10 @@ export class ActBridge {
       // goal (`seedRequeues`, `redraftEnds`).
       const ends = store.listEvents(mission.id);
       const attempt =
-        retryCounts(ends, item.id).total + seedRequeues(ends, item.id) + redraftEnds(ends, item.id);
+        retryCounts(ends, item.id).total +
+        seedRequeues(ends, item.id) +
+        redraftEnds(ends, item.id) +
+        budgetRequeues(ends, item.id);
       let goal: { id: string };
       try {
         goal = await goals.create({

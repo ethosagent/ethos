@@ -58,6 +58,7 @@ export {
   type ReserveInput,
   type ReserveOutcome,
 } from './act/budget';
+export { BUDGET_LIMIT_TEXT_PREFIX } from './act/budget-stop';
 export { createMissionCanStart } from './act/can-start';
 export {
   BREAKER_WINDOW_MS,

@@ -3156,6 +3156,7 @@
       "AutoDecision": "type",
       "BLOCKED_CODES": "value",
       "BREAKER_WINDOW_MS": "value",
+      "BUDGET_LIMIT_TEXT_PREFIX": "value",
       "BUDGET_MILESTONES": "value",
       "BUILTIN_CODING_AGENT": "value",
       "BlockedCode": "type",

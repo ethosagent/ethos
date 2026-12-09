@@ -5,6 +5,7 @@ import type {
   MissionStoreNoUpdate,
 } from '@ethosagent/types';
 import type { ActBridgeResult } from '../act/bridge';
+import { budgetStopDetail } from '../act/budget-stop';
 import { breakerEthosBug } from '../act/circuit-breaker';
 import {
   countedDiagnoses,
@@ -21,7 +22,7 @@ import { currentVersion } from '../current-version';
 import { payloadOf as eventPayload } from '../event-payload';
 import { AUTO_RETRIES, parkedAsEthosBug, retryCounts } from '../retry-item';
 import type { MissionAudit } from './audit';
-import { budgetRefusedCopy } from './budget-copy';
+import { budgetRefusedCopy, budgetStopCopy } from './budget-copy';
 import { planningDetail, planPendingCopy } from './plan-pending';
 import { ciRepairExhaustedCopy, versionStopCopy, versionStopDetail } from './stop-copy';
 import { goalChecksCopy, seedParkedCopy, seedWaitingCopy, waitingEarlierCopy } from './wait-copy';
@@ -39,6 +40,7 @@ export const BLOCKED_CODES = [
   'posture_unknown',
   'budget_exhausted',
   'goal_budget_refused',
+  'goal_budget_stopped',
   'all_items_parked',
   'item_failed',
   'ci_not_green_repeated',
@@ -137,6 +139,8 @@ export function blockedCopy(
       };
     case 'goal_budget_refused':
       return budgetRefusedCopy(detail);
+    case 'goal_budget_stopped':
+      return budgetStopCopy(detail);
     case 'all_items_parked':
       return versionStopCopy(id, detail);
     case 'item_failed': {
@@ -398,7 +402,10 @@ export interface BlockedFacts {
    * What the goal starts saw: `refused` is the budget's refusal of a goal hold (`goal_budget_refused`);
    * `{}` is a tick that started goals or had none refused, which ends it. Absent: not checked.
    */
-  budget?: { refused?: NonNullable<ActBridgeResult['budgetRefused']> };
+  budget?: {
+    refused?: NonNullable<ActBridgeResult['budgetRefused']>;
+    stopped?: ActBridgeResult['budgetStopped']; // a goal cut at its cost cap (`goal_budget_stopped`)
+  };
   /**
    * Whether the merge asked CI and CI was not green, and `blocked`: a done item that only a person can land
    * (`land_blocked`; `MissionLander`'s `LAND_STALLS`).
@@ -539,7 +546,11 @@ export class BlockedTracker {
       checks.push(['goal_needs_review', facts.goal.review !== undefined]);
     }
     const refused = facts.budget?.refused;
-    if (facts.budget !== undefined) checks.push(['goal_budget_refused', refused !== undefined]);
+    const budgetStopped = facts.budget?.stopped;
+    if (facts.budget !== undefined) {
+      checks.push(['goal_budget_refused', refused !== undefined]);
+      checks.push(['goal_budget_stopped', budgetStopped !== undefined]);
+    }
     if (facts.land !== undefined) {
       checks.push(['ci_not_green_repeated', facts.land.ciNotGreen]);
       checks.push(['land_blocked', facts.land.blocked !== undefined]);
@@ -561,6 +572,9 @@ export class BlockedTracker {
               .map((s) => s.replace(/\n/g, ' '))
               .join('\n'),
           }),
+      ...(budgetStopped === undefined
+        ? {}
+        : { goal_budget_stopped: budgetStopDetail(budgetStopped) }),
       ...(facts.achieve?.dead === undefined
         ? {}
         : { all_items_parked: versionStopDetail(mission.mode === 'yolo', facts.achieve.dead) }),

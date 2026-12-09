@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { MissionReservation, MissionStoreNoUpdate } from '@ethosagent/types';
+import type { BacklogItem, MissionReservation, MissionStoreNoUpdate } from '@ethosagent/types';
+import { isVersionVerifyItem } from '../think/version-plan';
 
 /**
  * The budget hold a mission goal spends from (Task 2.5 review F2). The bridge takes it BEFORE the
@@ -25,6 +26,18 @@ export const goalHoldFloor = (wantUsd: number): number => Math.min(GOAL_HOLD_FLO
  */
 export const sizeGoalHold = (wantUsd: number, roomUsd: number): number =>
   Math.max(goalHoldFloor(wantUsd), Math.min(wantUsd, roomUsd));
+
+/**
+ * A version's verify goal's cost ceiling and budget hold: it never codes, so only its planning turn
+ * (drafting the checks) spends. The charter's `usd_per_goal` when that is lower.
+ */
+export const VERIFY_GOAL_USD = 1;
+
+/** The cap a goal for `item` is sized from, before the budget cuts it: its estimate, a verify item's lower one. */
+export const goalWantUsd = (
+  item: Pick<BacklogItem, 'id' | 'sourceKind'>,
+  estimateUsd: number,
+): number => (isVersionVerifyItem(item) ? Math.min(VERIFY_GOAL_USD, estimateUsd) : estimateUsd);
 
 const prefixOf = (itemId: string): string => `goalhold:${itemId}:`;
 

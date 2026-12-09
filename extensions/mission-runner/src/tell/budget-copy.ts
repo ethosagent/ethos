@@ -56,3 +56,48 @@ export function budgetRefusedCopy(detail?: string): { sentence: string; fix: str
     }
   }
 }
+
+/**
+ * Words for `goal_budget_stopped` (and the feed event of the same code): a goal the runner stopped at its cost cap.
+ * `detail` is `<title>\n<bound>\n<spent>\n<cap>\n<estimate>` (`budgetStopDetail`, act/budget-stop.ts). The day limits
+ * reset at 00:00 UTC, so those are waits; the item then starts again with a fresh goal by itself, as it does once an
+ * owner raises the limit that bound. The total, one-spend and per-goal limits only the owner can change.
+ */
+export function budgetStopCopy(detail?: string): { sentence: string; fix: string } {
+  const [title = 'An item', bound = 'per_goal', ...nums] = (detail ?? '').split('\n');
+  const [spent, cap] = nums.map((n) => Number(n));
+  const had =
+    spent !== undefined && cap !== undefined && Number.isFinite(spent) && Number.isFinite(cap)
+      ? ` after ${money(spent)}, over the ${money(cap)} it could use`
+      : '';
+  const stop = `${title} stopped${had}, so its goal was cut short`;
+  const again = 'the item starts again with a fresh goal on its own';
+  const resets = `Nothing to do: ${again} when the day limit resets (00:00 UTC).`;
+  switch (bound) {
+    case 'global_day':
+      return {
+        sentence: `${stop}: that was all that was left of today's limit for all missions on this machine.`,
+        fix: `${resets} To continue sooner, raise the machine limit with ${MACHINE_LIMIT} (owner only).`,
+      };
+    case 'day':
+      return {
+        sentence: `${stop}: that was all that was left of today's limit for this mission.`,
+        fix: `${resets} To continue sooner, raise \`grant.spend.usd_per_day\` in the mission file (owner only).`,
+      };
+    case 'total':
+      return {
+        sentence: `${stop}: that was all that was left of the mission's total limit.`,
+        fix: `This is a stop, not a wait: raise \`grant.spend.usd_total\` in the mission file (owner only); ${again} then.`,
+      };
+    case 'one_off':
+      return {
+        sentence: `${stop}: that is the limit for one spend.`,
+        fix: `This is a stop, not a wait: raise \`grant.spend.one_off_max_usd\` in the mission file (owner only); ${again} then.`,
+      };
+    default:
+      return {
+        sentence: `${stop}: that is the limit for one goal.`,
+        fix: `This is a stop, not a wait: raise \`grant.spend.usd_per_goal\` in the mission file (owner only); ${again} then.`,
+      };
+  }
+}

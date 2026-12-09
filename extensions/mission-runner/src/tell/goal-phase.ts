@@ -1,4 +1,5 @@
 import type { BacklogItem, Goal, GoalEvent, GoalEventType, MissionEvent } from '@ethosagent/types';
+import { budgetStopReason } from '../act/budget-stop';
 import { diagnosesOf } from '../act/diagnose';
 import { ciFixInFlight, landableCommit } from '../act/landed';
 import { lastRedraftOf, redraftWhy } from '../act/redraft';
@@ -174,7 +175,11 @@ function runningPhase(goal: PhaseGoal, last: PhaseGoalEvent | null): ItemPhase {
     case 'needs_clarification':
       return withReason({ phase: 'blocked' }, 'the goal asked a question');
     case 'interrupted':
-      return withReason({ phase: 'blocked' }, 'the goal was interrupted; it resumes on restart');
+      // A cost-cap stop is not undone by a restart: the budget decides (`budget-stop.ts`).
+      return withReason(
+        { phase: 'blocked' },
+        budgetStopReason(goal.errorText) ?? 'the goal was interrupted; it resumes on restart',
+      );
     case 'completed':
       // A completed goal whose item is still `in_goal` waits for the mission to land it.
       return { phase: 'landing' };
