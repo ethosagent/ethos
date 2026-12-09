@@ -101,6 +101,21 @@ describe('YOLO: diagnosed before any retry', () => {
     );
   });
 
+  it('an auth item whose failing check prints 401 Unauthorized is retried as failing checks (finding 3)', async () => {
+    const gap = 'login rejects a bad token: expected 200, got 401 Unauthorized';
+    const w = await seeded(
+      'yolo',
+      new Map([['goal-1', [['complete_rejected', { score: 0.5, gaps: [gap] }]]]]),
+    );
+    await run(w);
+    fail(w, 'goal-1');
+    expect((await run(w)).goals.map((g) => g.itemId)).toEqual(['p1']);
+    expect(JSON.parse(diagnoses(w)[0]?.payloadJson ?? '{}')).toMatchObject({
+      rule: 'failing_checks',
+      action: 'retry',
+    });
+  });
+
   it("a seed block after the mission's own failed goal is retried uncounted, never handed to the owner (finding 7)", async () => {
     const w = await seeded('yolo', new Map([['goal-1', []]]));
     await run(w);

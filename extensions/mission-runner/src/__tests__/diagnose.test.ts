@@ -209,12 +209,39 @@ describe('classifyFailure: one case per rule-table row', () => {
     ['npm error getaddrinfo ENOTFOUND registry.npmjs.org', 'network'],
     ['npm error gyp ERR! cwd /work/node_modules/better-sqlite3', 'missing_tool'],
     ['401 Unauthorized: invalid api key', 'credentials'],
-  ])('the environment: %s is %s, blocked with the exact fix', (text, rule) => {
+  ])('the environment: an error %s is %s, blocked with the exact fix', (text, rule) => {
     const d = classify([
-      ['complete_rejected', { score: 1, gaps: [`Run the suite: exit code 1\n${text}`] }],
+      ['error', { error: `npm test failed: ${text}`, code: 'execution_failed' }],
     ]);
     expect(pick(d)).toMatchObject({ cause: 'environment', rule, action: 'block' });
     expect(d.fix).toMatch(/Retry$/);
+  });
+
+  // Finding 3: a check's gap or a reviewer's reason quotes the work's own output. An auth item's tests print
+  // "401 Unauthorized" by design, so that text is the item's failing checks, never the mission's credentials.
+  // Tradeoff: a check that failed because the box truly lost the network now reads as failing checks (a bounded
+  // retry, `AUTO_RETRIES`) instead of a network block.
+  it.each([
+    ['401 Unauthorized: invalid api key'],
+    ['npm error getaddrinfo ENOTFOUND registry.npmjs.org'],
+    ['connect ECONNREFUSED 127.0.0.1:5432'],
+  ])('a rejected gap quoting %s is failing checks, retried', (text) => {
+    const d = classify([
+      ['complete_rejected', { score: 0.5, gaps: [`login rejects a bad token: ${text}`] }],
+    ]);
+    expect(pick(d)).toMatchObject({ cause: 'agent_code', rule: 'failing_checks', action: 'retry' });
+  });
+
+  it("a review reason quoting a 401 is not the mission's credentials", () => {
+    const d = classify([['review_requested', { reason: 'tests expect 401 Unauthorized' }]]);
+    expect(d.rule).not.toBe('credentials');
+  });
+
+  it('a real credential error from the model provider still blocks', () => {
+    const d = classify([
+      ['error', { error: '401 Unauthorized: invalid api key', code: 'llm_error' }],
+    ]);
+    expect(pick(d)).toMatchObject({ cause: 'environment', rule: 'credentials', action: 'block' });
   });
 
   it('failing checks with gaps when the attempts ran out is the agent: retried with the gap in the fix', () => {

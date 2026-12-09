@@ -97,7 +97,7 @@ const env = (rule: string, summary: string, fix: string): Verdict => ({
   ethosBug: false,
 });
 
-/** Environment failures any text (an error or a failing check's output) can show; first match wins. */
+/** Environment failures an error signal's text can show (never a gap or review reason, `ruleFor`); first match wins. */
 const ENVIRONMENT: ReadonlyArray<[RegExp, () => Verdict]> = [
   [
     /\b401\b|unauthori[sz]ed|invalid (api )?key|incorrect api key|authentication (failed|error)|permission denied \(publickey\)|(missing|no) credentials/i,
@@ -252,8 +252,12 @@ function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
           'clear the listed files from the workspace folder or run `ethos missions preflight`, then Retry',
         );
   }
+  // Finding 3: a rejected gap or a review reason quotes the work's own output (an auth item's tests print
+  // "401 Unauthorized" by design), so only an error signal is matched against ENVIRONMENT; `environmentFix`
+  // (`failedTarget`) reads the matched signal's text, so it never takes a host from a gap either.
+  const quotesWork = s.kind === 'rejected' || s.kind === 'review';
   const credentials = ENVIRONMENT[0];
-  if (credentials?.[0].test(text)) return credentials[1]();
+  if (!quotesWork && credentials?.[0].test(text)) return credentials[1]();
   if (s.code === 'llm_error' || /Responses API stream error/.test(text)) {
     return bug(
       'provider_stream_error',
@@ -320,7 +324,9 @@ function ruleFor(s: EvidenceSignal, input: ClassifyInput): Verdict | undefined {
       ethosBug: false,
     };
   }
-  for (const [pattern, verdict] of ENVIRONMENT.slice(1)) if (pattern.test(text)) return verdict();
+  if (!quotesWork) {
+    for (const [pattern, verdict] of ENVIRONMENT.slice(1)) if (pattern.test(text)) return verdict();
+  }
   if (s.code === 'budget_exceeded') {
     return env(
       'goal_budget',
