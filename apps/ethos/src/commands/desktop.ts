@@ -464,12 +464,12 @@ async function replayDesktop(
 async function openRealOps(): Promise<DesktopOps> {
   const { join } = await import('node:path');
   const { ethosDir } = await import('@ethosagent/config');
-  const { containerNameFor, createDesktopRecorder, DockerDesktopHost, SqliteDesktopSteps } =
+  const { containerNameFor, createDesktopRecorder, createDockerDesktopHost, SqliteDesktopSteps } =
     await import('@ethosagent/wiring');
   const { getStorage } = await import('../wiring');
   const dir = ethosDir();
   const steps = new SqliteDesktopSteps(join(dir, 'sessions.db'));
-  const host = new DockerDesktopHost({ dockerBin: 'docker' });
+  const host = createDockerDesktopHost({ dockerBin: 'docker' });
   const recorder = createDesktopRecorder({
     store: steps,
     storage: getStorage(),

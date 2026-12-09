@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEgressRelay, type EgressRelay } from '../../egress';
 import { containerNameFor, DockerDesktopHost } from '../../host/docker-host';
 import type { DesktopHandle } from '../../host/types';
+import { realDockerProcess } from './real-process';
 
 const execFileAsync = promisify(execFile);
 const dockerAvailable = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
@@ -67,7 +68,11 @@ describe.skipIf(!dockerAvailable || !enabled)('proxy egress (docker)', { timeout
   beforeAll(async () => {
     const image = findImage();
     if (!image) throw new Error('no ethos-desktop image: run `ethos desktop build-image` first');
-    const host = new DockerDesktopHost({ dockerBin: 'docker', readyTimeoutMs: 60_000 });
+    const host = new DockerDesktopHost({
+      dockerBin: 'docker',
+      readyTimeoutMs: 60_000,
+      ...realDockerProcess,
+    });
     handle = await host.start({
       sessionKey,
       image,

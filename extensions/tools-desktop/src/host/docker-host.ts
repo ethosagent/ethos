@@ -3,7 +3,6 @@ import { Duplex, type Readable, type Writable } from 'node:stream';
 import type { Logger } from '@ethosagent/types';
 import { DesktopError } from '../errors';
 import { createNdjsonChannel } from './ndjson-channel';
-import { execDocker, spawnProcess } from './process';
 import type {
   DesktopChannel,
   DesktopHandle,
@@ -34,8 +33,9 @@ export interface DockerDesktopHostOptions {
   dockerBin: string;
   /** Passed as `docker -H <host>` on every call. Wiring reads it from config; this file reads no env. */
   dockerHost?: string;
-  exec?: ExecFn;
-  spawn?: SpawnFn;
+  /** Required: wiring supplies the real process plumbing (packages/wiring/src/desktop-docker-process.ts). */
+  exec: ExecFn;
+  spawn: SpawnFn;
   logger?: Logger;
   /** How long `openChannel` waits for Xvfb and desktopd to come up. Default 30 s. */
   readyTimeoutMs?: number;
@@ -126,8 +126,8 @@ export class DockerDesktopHost implements DesktopHost {
   private readonly spawn: SpawnFn;
 
   constructor(private readonly opts: DockerDesktopHostOptions) {
-    this.exec = opts.exec ?? execDocker;
-    this.spawn = opts.spawn ?? spawnProcess;
+    this.exec = opts.exec;
+    this.spawn = opts.spawn;
   }
 
   private args(argv: readonly string[]): string[] {

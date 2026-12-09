@@ -1,12 +1,10 @@
+// Test-only real process plumbing for the docker-gated ITs. Production wiring has its own copy in
+// packages/wiring/src/desktop-docker-process.ts; extensions may not import wiring, and the
+// tool-import scan skips `__tests__`.
 import { execFile, spawn } from 'node:child_process';
-import type { ExecFn, SpawnedProcess, SpawnFn } from './docker-host';
+import type { ExecFn, SpawnedProcess, SpawnFn } from '../../host/docker-host';
 
-/**
- * Real process plumbing for DockerDesktopHost. `execFile` and `spawn` take an
- * argv array, so no shell ever parses an argument, and both inherit the parent
- * environment implicitly (nothing here reads `process.env`).
- */
-export const execDocker: ExecFn = (bin, argv) =>
+const exec: ExecFn = (bin, argv) =>
   new Promise((resolve, reject) => {
     execFile(
       bin,
@@ -22,7 +20,7 @@ export const execDocker: ExecFn = (bin, argv) =>
     );
   });
 
-export const spawnProcess: SpawnFn = (bin, argv): SpawnedProcess => {
+const spawnChild: SpawnFn = (bin, argv): SpawnedProcess => {
   const child = spawn(bin, [...argv], { stdio: ['pipe', 'pipe', 'pipe'] });
   return {
     stdin: child.stdin,
@@ -37,3 +35,5 @@ export const spawnProcess: SpawnFn = (bin, argv): SpawnedProcess => {
     },
   };
 };
+
+export const realDockerProcess = { exec, spawn: spawnChild };

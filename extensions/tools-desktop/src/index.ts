@@ -6,6 +6,10 @@ export {
   containerNameFor,
   DockerDesktopHost,
   type DockerDesktopHostOptions,
+  type ExecFn,
+  type ExecResult,
+  type SpawnedProcess,
+  type SpawnFn,
 } from './host/docker-host';
 export { createNdjsonChannel, type NdjsonChannelOptions } from './host/ndjson-channel';
 export type {

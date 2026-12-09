@@ -37,6 +37,15 @@ while IFS= read -r file; do
     *tools-code/src/shim/js-shim.ts) continue ;;
   esac
 
+  # tools-desktop/src/daemon/desktopd.ts: the in-container entry point. tsup bundles it into
+  # dist/desktopd.js, which runs inside the desktop sandbox image (see
+  # extensions/tools-desktop/image/Dockerfile and DESKTOPD_PATH in host/docker-host.ts). The host
+  # agent process never loads it, so ctx.* does not exist there and node:child_process / node:fs
+  # are the only way to act. This one file only, not the daemon folder.
+  case "$file" in
+    *tools-desktop/src/daemon/desktopd.ts) continue ;;
+  esac
+
   hits=$(awk '
     /from .node:fs|from .node:child_process/ { print NR": "$0 }
   ' "$file" 2>/dev/null || true)

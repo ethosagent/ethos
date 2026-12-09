@@ -30,6 +30,7 @@ import { createTestSafety } from '../../../../../../packages/core/src/__tests__/
 import { createDesktopEvalRunner } from '../../environment';
 import { parseDesktopTask } from '../../task';
 import type { DesktopEvalPort } from '../../types';
+import { realDockerProcess } from './real-process';
 
 const dockerAvailable = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
 const enabled = process.env.ETHOS_DESKTOP_IT === '1';
@@ -196,7 +197,11 @@ describe.skipIf(!dockerAvailable || !enabled)(
         frames: Boolean(dumpDir),
       });
       const manager = createDesktopSessionManager({
-        host: new DockerDesktopHost({ dockerBin: 'docker', readyTimeoutMs: 60_000 }),
+        host: new DockerDesktopHost({
+          dockerBin: 'docker',
+          readyTimeoutMs: 60_000,
+          ...realDockerProcess,
+        }),
         image,
         variant: 'eval',
         eval: true,

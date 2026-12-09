@@ -21,10 +21,10 @@ import {
   type DesktopHost,
   type DesktopSessionManager,
   type DesktopViewRegistry,
-  DockerDesktopHost,
 } from '@ethosagent/tools-desktop';
 import type { HookRegistry, Logger, PersonalityRegistry, Storage, Tool } from '@ethosagent/types';
 import type { DangerPredicate } from './danger-predicate';
+import { createDockerDesktopHost } from './desktop-docker-process';
 import type { DisposerStack } from './disposer-stack';
 
 export interface ComposeDesktopDeps {
@@ -127,7 +127,7 @@ export function composeDesktop(deps: ComposeDesktopDeps): DesktopComposition | u
   const manager: DesktopSessionManager = createDesktopSessionManager({
     networkPolicy: policyFor,
     onEgressDecision: recordEgress,
-    host: deps.host ?? new DockerDesktopHost({ dockerBin: 'docker', logger: deps.log }),
+    host: deps.host ?? createDockerDesktopHost({ dockerBin: 'docker', logger: deps.log }),
     image: cfg.image,
     variant: cfg.variant,
     resolution: cfg.resolution,

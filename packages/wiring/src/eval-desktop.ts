@@ -27,9 +27,9 @@ import {
   createDesktopSessionManager,
   createDesktopTools,
   type DesktopHost,
-  DockerDesktopHost,
 } from '@ethosagent/tools-desktop';
 import type { Logger, Storage, Tool } from '@ethosagent/types';
+import { createDockerDesktopHost } from './desktop-docker-process';
 
 export {
   buildReport,
@@ -82,7 +82,7 @@ export async function createDesktopEvalRig(deps: DesktopEvalRigDeps): Promise<De
     logger: deps.log,
   });
   const manager = createDesktopSessionManager({
-    host: deps.host ?? new DockerDesktopHost({ dockerBin: 'docker', logger: deps.log }),
+    host: deps.host ?? createDockerDesktopHost({ dockerBin: 'docker', logger: deps.log }),
     image: deps.image,
     variant: 'eval',
     eval: true,

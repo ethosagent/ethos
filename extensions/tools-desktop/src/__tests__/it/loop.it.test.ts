@@ -20,6 +20,7 @@ import { createDesktopSessionManager, type DesktopSessionManager } from '../../m
 import { createDesktopRecorder } from '../../recorder';
 import { createDesktopTools } from '../../tools/index';
 import { MemoryStepStore } from '../helpers/rig';
+import { realDockerProcess } from './real-process';
 
 const dockerAvailable = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
 const enabled = process.env.ETHOS_DESKTOP_IT === '1';
@@ -69,7 +70,11 @@ describe.skipIf(!dockerAvailable || !enabled)(
       const image = findImage();
       if (!image) throw new Error('no ethos-desktop image: set ETHOS_DESKTOP_IMAGE');
       manager = createDesktopSessionManager({
-        host: new DockerDesktopHost({ dockerBin: 'docker', readyTimeoutMs: 60_000 }),
+        host: new DockerDesktopHost({
+          dockerBin: 'docker',
+          readyTimeoutMs: 60_000,
+          ...realDockerProcess,
+        }),
         image,
         variant: 'base',
         resolution: { width: 1280, height: 800 },

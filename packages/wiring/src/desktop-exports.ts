@@ -3,11 +3,8 @@
 // host, recorder and table the manager uses without importing the extensions (ARCHITECTURE.md Law 5,
 // archcheck l5-apps-through-wiring).
 export { SqliteDesktopSteps } from '@ethosagent/session-sqlite';
-export {
-  containerNameFor,
-  createDesktopRecorder,
-  DockerDesktopHost,
-} from '@ethosagent/tools-desktop';
+export { containerNameFor, createDesktopRecorder } from '@ethosagent/tools-desktop';
+export { createDockerDesktopHost } from './desktop-docker-process';
 
 // Desktop eval rig (plan 08 Task 8.2): `ethos eval desktop` composes through here (apps may not import
 // extensions); the suite helpers are re-exported for the same reason.
