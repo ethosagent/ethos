@@ -185,8 +185,13 @@ function runningPhase(goal: PhaseGoal, last: PhaseGoalEvent | null): ItemPhase {
       return { phase: 'landing' };
     case 'failed':
     case 'exhausted':
-    case 'cancelled':
-      return withReason({ phase: 'failed' }, goal.errorText ?? `the goal ${goal.status}`);
+    case 'cancelled': {
+      // A goal failed at its cost cap leaves its item waiting for budget, not failed (`budget-stop.ts`).
+      const capped = goal.status === 'failed' ? budgetStopReason(goal.errorText) : undefined;
+      return capped !== undefined
+        ? withReason({ phase: 'blocked' }, capped)
+        : withReason({ phase: 'failed' }, goal.errorText ?? `the goal ${goal.status}`);
+    }
     default:
       break;
   }

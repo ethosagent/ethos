@@ -222,6 +222,7 @@ export interface ActBridgeDeps {
         | 'requeueAfterSeed'
         | 'settleParkedBacklog'
         | 'settleBacklogForGoal'
+        | 'restoreBudgetStop'
       >
     >;
   briefs: MissionBriefAdoptPort;
@@ -391,6 +392,9 @@ export class ActBridge {
         mission.id,
       );
     }
+    // A goal stopped at its cost cap is told once and its item restarts once the budget allows (`budget-stop.ts`),
+    // before any failed item is diagnosed: a cap stop is a wait for budget, never a diagnosed failure.
+    out.budgetStopped = await budgetStopsOf(this.#deps, mission, charter);
     // A failed item is diagnosed before anything retries it (plan D1); under YOLO the diagnosis decides (two more
     // runs, a park as an Ethos bug, or a block), in standard mode it is an owner question (`retryFailedItems`).
     await retryFailedItems(this.#deps, mission, yolo, charter);
@@ -405,8 +409,6 @@ export class ActBridge {
         mission.id,
       );
     }
-    // A goal the runner stopped at its cost cap is told once; its item restarts once the budget allows (`budget-stop.ts`).
-    out.budgetStopped = await budgetStopsOf(this.#deps, mission, charter);
     // An item a YOLO redraft's cancel parked before such a cancel re-queued it goes back too (`releaseRedraftParks`).
     const { settleParkedBacklog } = this.#deps.machine;
     if (settleParkedBacklog !== undefined) {

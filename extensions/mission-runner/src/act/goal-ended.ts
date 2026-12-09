@@ -143,7 +143,8 @@ export function releaseEndedLinks(
     const ended = endedOf(events, item.id)
       .filter((p) => p.goal_id === item.goalId)
       .at(-1);
-    if (ended === undefined || item.goalId === null) continue;
+    // A cost-cap stop an older build failed, restored to wait for budget, is `settleBudgetStops`'s (budget-stop.ts).
+    if (ended === undefined || item.goalId === null || ended.reason === 'budget_exceeded') continue;
     const error = typeof ended.error === 'string' ? { error: ended.error } : {};
     const moved = deps.machine.requeueAfterSeed(item.goalId, {
       status: typeof ended.status === 'string' ? ended.status : 'failed',
@@ -179,7 +180,7 @@ export interface EndedGoalRow {
  * The general reconciler (audit finding 12): an item still `in_goal` whose goal the goal store already holds
  * terminal (its end notification was lost: a crash between the status write and the callback, a host with no
  * callback wired) goes through the normal goal-ended handling (`onGoalEnded`, `createOnGoalEnded`), exactly as
- * if the runner had reported it: done, failed, parked, or a seed requeue. `interrupted` is not terminal (a
+ * if the runner had reported it: done, failed, parked, a seed requeue or a budget wait. `interrupted` is not terminal (a
  * restart resumes it). A goal that ended under `HEAL_GRACE_MS` ago is left to its own notifier. Both paths
  * are idempotent: the state machine moves only an `in_goal` item and settles only a `held` hold. Returns the
  * item ids handed over. Pinned by `live-goal-reconcile.test.ts`.
@@ -235,7 +236,8 @@ const OUTCOME: Record<
 /**
  * Mission side of `GoalRunnerConfig.onGoalEnded` (bound in `composeMissions`, Task 2.5c): settles
  * the backlog item whose goal ended, `in_goal` to `done` (completed), `failed` (exhausted, failed)
- * or `parked` (cancelled). It ignores any goal that is not a mission's: the item is found through
+ * or `parked` (cancelled); a goal failed at its cost cap leaves the item `in_goal`, waiting for budget
+ * (`settleBudgetStops`). It ignores any goal that is not a mission's: the item is found through
  * the UNIQUE `goal_id` and the goal's `origin` must be `mission:<the item's mission>`. The write is
  * `MissionStateMachine.settleBacklogForGoal`, the single writer; it moves only an `in_goal` item,
  * so a second call for the same goal writes nothing. It also settles the item's budget hold
@@ -309,22 +311,29 @@ export function createOnGoalEnded(
       }
       return;
     }
-    // A goal the cost cap stopped carries its reason and text on `goal_ended`, which the report tells.
-    const capped =
-      status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)
-        ? { reason: 'budget_exceeded', error: goal.errorText }
-        : // An exhausted goal's text says why verification never ran (e.g. the work was not committed). A goal
-          // whose workspace could not be seeded (`mission_seed_failed`, e.g. `seed_folder_not_empty`) keeps its text
-          // too, so the blocked reason can name the fix (`blockedCopy` `item_failed`).
-          (status === 'exhausted' || status === 'failed') && goal.errorText
-          ? status === 'failed' && !goal.errorText.includes('mission_seed_failed')
-            ? {}
-            : { error: goal.errorText }
-          : {};
+    // A goal its cost cap stopped is no failure of the item: the item stays `in_goal` on it, a wait for budget that
+    // `settleBudgetStops` (budget-stop.ts) tells and ends with a fresh goal. Only the hold settles here, at what the
+    // goal spent. Pinned by `budget-stop-failed.test.ts`.
+    if (status === 'failed' && (goal.errorText ?? '').startsWith(COST_CAP_TEXT_PREFIX)) {
+      const hold = holdOf();
+      if (hold !== null) {
+        deps.budget.settle(hold.id, goal.costUsd ?? hold.reservedUsd, missionActor(item.missionId));
+      }
+      return;
+    }
+    // An exhausted goal's text says why verification never ran (e.g. the work was not committed). A goal whose
+    // workspace could not be seeded (`mission_seed_failed`, e.g. `seed_folder_not_empty`) keeps its text too, so the
+    // blocked reason can name the fix (`blockedCopy` `item_failed`).
+    const kept =
+      (status === 'exhausted' || status === 'failed') && goal.errorText
+        ? status === 'failed' && !goal.errorText.includes('mission_seed_failed')
+          ? {}
+          : { error: goal.errorText }
+        : {};
     deps.machine.settleBacklogForGoal(goal.id, OUTCOME[status], {
       status,
       verificationLevel,
-      extra: capped,
+      extra: kept,
     });
     const hold = holdOf();
     if (hold !== null) {

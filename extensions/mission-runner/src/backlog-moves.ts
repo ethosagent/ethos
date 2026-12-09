@@ -61,6 +61,34 @@ export function parkItem(store: MovesStore, missionId: string, itemId: string): 
 }
 
 /**
+ * A `failed` item back to `in_goal` on the goal it is still linked to, with a `goal` event
+ * `goal_budget_stop_restored` (`MissionStateMachine.restoreBudgetStop`). For an item failed by a goal stopped at its
+ * cost cap before such a stop waited for budget (`settleBudgetStops`, act/budget-stop.ts, which checks the goal).
+ * Null when no item has this goal or it is not `failed`. Pinned by `budget-stop-failed.test.ts`.
+ */
+export function restoreCapStop(
+  deps: { store: GoalEndStore; audit: Pick<MissionAudit, 'append'> },
+  goalId: string,
+  why: string,
+): BacklogItem | null {
+  const { store, audit } = deps;
+  return store.atomic(() => {
+    const item = store.findBacklogByGoalId(goalId);
+    if (item === null || item.state !== 'failed') return null;
+    audit.append({
+      missionId: item.missionId,
+      kind: 'goal',
+      actor: 'system',
+      refStore: 'goals',
+      refId: goalId,
+      ...(item.decisionEventId !== null ? { parentId: item.decisionEventId } : {}),
+      payload: { code: 'goal_budget_stop_restored', item_id: item.id, goal_id: goalId, why },
+    });
+    return store.setBacklogState(item.id, 'in_goal');
+  });
+}
+
+/**
  * `parked` to `adopted` or `failed`, for an owner or `mission:auto` only; null when not parked. The goal link is
  * kept (a question's park resumes the SAME goal) unless `clearGoal`: an item whose goal already ended must drop
  * the link, or the next goal's `linkBacklogGoal` is refused and the ended goal is reported ended again

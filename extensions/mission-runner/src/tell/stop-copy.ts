@@ -28,48 +28,60 @@ function plainRefusal(reason: string): string {
 
 /**
  * `detail` of `all_items_parked` (`BlockedTracker`): the first line is `yolo` or `standard`, then one line per dead
- * item, `<state>\t<title>\t<reason>` (`MissionVersions.achieveIfDone`'s `dead`).
+ * item, `<state>\t<title>\t<reason>\t<id>` (`MissionVersions.achieveIfDone`'s `dead`).
  */
 export function versionStopDetail(
   yolo: boolean,
-  dead: ReadonlyArray<{ title: string; state: string; reason?: string }>,
+  dead: ReadonlyArray<{ id?: string; title: string; state: string; reason?: string }>,
 ): string {
   const flat = (s: string) => s.replace(/[\t\n\r]+/g, ' ');
   return [
     yolo ? 'yolo' : 'standard',
-    ...dead.map((d) => `${d.state}\t${flat(d.title)}\t${flat(d.reason ?? '')}`),
+    ...dead.map(
+      (d) => `${d.state}\t${flat(d.title)}\t${flat(d.reason ?? '')}\t${flat(d.id ?? '')}`,
+    ),
   ].join('\n');
 }
 
 /**
- * `all_items_parked`: nothing in the version can move any more and some items ended without being done. Under YOLO
- * it is a stop at the mission's limits, said as one, never a request to edit the mission file: the mission
- * already retried, diagnosed and skipped what it could (`retryFailedItems`), and it never widens what it may touch
- * or spend. In standard mode the owner's ways forward are named.
+ * `all_items_parked`: nothing in the version can move any more and some items ended without being done. A wait for
+ * budget is never one: a goal stopped at its cost cap keeps its item `in_goal` (`budget-stop.ts`) and an item the
+ * budget refused stays `adopted`, both still moving for `achieveIfDone`. Under YOLO, when only items it turned down
+ * are left, it is a stop at the mission's limits that asks nothing of the owner and never a request to edit the
+ * mission file: it never widens what it may touch or spend. When a failed or set-aside item is left, the mission
+ * already retried and diagnosed it (`retryFailedItems`) and it waits for the owner, so the words say so and name the
+ * retry. In standard mode the owner's ways forward are named.
  */
 export function versionStopCopy(id: string, detail?: string): { sentence: string; fix: string } {
   const [mode = 'standard', ...lines] = (detail ?? '').split('\n');
-  const items = lines
-    .filter((l) => l !== '')
-    .map((l) => {
-      const [state = '', title = 'An item', reason = ''] = l.split('\t');
-      const name = `"${clip(title, 80)}"`;
-      if (state === 'failed') return `${name} failed`;
-      if (state === 'parked') return `${name} was set aside`;
-      return reason === ''
-        ? `${name} was turned down`
-        : `${name} was turned down because ${plainRefusal(reason)}`;
-    });
+  const rows = lines.filter((l) => l !== '').map((l) => l.split('\t'));
+  // The first item the owner has to act on: a failed or set-aside one (an item turned down needs nothing).
+  const owner = rows.find(([state]) => state === 'failed' || state === 'parked');
+  const items = rows.map(([state = '', title = 'An item', reason = '']) => {
+    const name = `"${clip(title, 80)}"`;
+    if (state === 'failed') return `${name} failed`;
+    if (state === 'parked') return `${name} was set aside`;
+    return reason === ''
+      ? `${name} was turned down`
+      : `${name} was turned down because ${plainRefusal(reason)}`;
+  });
   const more = items.length > LIST_MAX ? `, and ${items.length - LIST_MAX} more` : '';
   const what =
     items.length === 0
       ? 'some of its items failed or were set aside'
       : `${items.slice(0, LIST_MAX).join('; ')}${more}`;
   const sentence = `This version cannot finish: nothing else in it is still running, and ${what}.`;
+  if (mode === 'yolo' && owner !== undefined) {
+    const ref = owner[3] === undefined || owner[3] === '' ? '<item id>' : owner[3];
+    return {
+      sentence,
+      fix: `This is a stop at the mission's limits, and it needs you: the mission already retried and diagnosed what it could, and it never counts a version done with an item missing. Each item's own reason names its fix; then retry it with \`ethos missions idea ${id} ${ref} retry\`. See each item with \`ethos missions show ${id}\`.`,
+    };
+  }
   if (mode === 'yolo') {
     return {
       sentence,
-      fix: `This is a stop at the mission's limits, and it asks nothing of you: it already retried, diagnosed and skipped what it could, it never widens what it may touch or spend to take back an item it turned down, and it never counts a version done with an item missing. See each item with \`ethos missions show ${id}\`.`,
+      fix: `This is a stop at the mission's limits, and it asks nothing of you: it never widens what it may touch or spend to take back an item it turned down, and it never counts a version done with an item missing. See each item with \`ethos missions show ${id}\`.`,
     };
   }
   return {

@@ -111,16 +111,17 @@ describe('createOnGoalEnded settles the backlog item', () => {
     expect(h.store.listEvents('m1')).toHaveLength(events);
   });
 
-  it('a goal that failed on its cost cap records the reason and the text on goal_ended', () => {
+  it('a goal that failed on its cost cap leaves the item in_goal: a wait for budget (budget-stop.ts), not a failure', () => {
     const { h, ended } = linked();
     const errorText = `${COST_CAP_TEXT_PREFIX}: spent $1.32 of $1.00.`;
     ended({ id: 'g1', origin: 'mission:m1', costUsd: 1.32, errorText }, 'failed', null);
-    const p = h.store
+    expect(state(h)).toBe('in_goal');
+    const ends = h.store
       .listEvents('m1')
       .filter((e) => e.kind === 'goal')
       .map((e) => JSON.parse(e.payloadJson))
-      .find((x) => x.code === 'goal_ended');
-    expect(p).toMatchObject({ status: 'failed', reason: 'budget_exceeded', error: errorText });
+      .filter((x) => x.code === 'goal_ended');
+    expect(ends).toEqual([]);
   });
 
   it('an exhausted goal carries its errorText (e.g. the work was not committed) on goal_ended', () => {

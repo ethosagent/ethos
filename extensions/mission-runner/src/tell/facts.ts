@@ -272,15 +272,18 @@ function failedGoals(
     if (e.kind !== 'goal') continue;
     const p = payloadOf(e);
     if (p.code !== 'goal_ended' || (p.status !== 'failed' && p.item_state !== 'failed')) continue;
+    // A cost-cap stop's restart with a fresh goal: the stop was told by its `goal_budget_stopped` (budget-stop.ts).
+    if (p.budget_stop === true) continue;
     const title = titles.get(text(p.item_id) ?? '');
     const detail = text(p.error) ?? text(p.reason);
     if (p.reason === 'budget_exceeded') {
-      // The cost cap stopped it: say so and name the fix (the missions rule: every stall has one).
+      // An older build's cost-cap stop: a wait for budget now (`settleBudgetStops`), whose blocked reason names the
+      // limit that bound; that limit may be the day's, so no single cap is named here.
       const spent = /spent \$\d+(?:\.\d+)? of \$\d+(?:\.\d+)?/.exec(detail ?? '')?.[0];
       out.push(
         `${title === undefined ? 'A goal' : `The goal "${clip(title)}"`} hit its cost cap${
           spent === undefined ? '' : ` (${spent})`
-        }. To allow more per goal, raise \`grant.spend.usd_per_goal\` in the mission file (owner only).`,
+        }. The item starts again with a fresh goal once the budget allows; its blocked reason names the limit that bound.`,
       );
       continue;
     }

@@ -13,7 +13,7 @@ import type {
 } from '@ethosagent/types';
 import { z } from 'zod';
 import { isOwnerActor } from './actor';
-import { parkItem, settleItemForGoal, settleParkedItem } from './backlog-moves';
+import { parkItem, restoreCapStop, settleItemForGoal, settleParkedItem } from './backlog-moves';
 import { parkFailedItem, retryFailedItem, skipFailedItem, splitFailedItem } from './retry-item';
 import { checkReason, clip, MAX_REASON_CHARS } from './state-reason';
 import type { MissionAudit } from './tell/audit';
@@ -257,49 +257,45 @@ function validateChange(
 }
 
 /**
- * The single owner of mission state, level, mode, the pause and stop reasons and the charter columns
- * (Global constraints, single owners). It is the ONLY code that calls the store's row-update method
- * outside the store package; `single-owner.test.ts` scans every non-test source for that identifier.
- * Everyone else gets a store view WITHOUT it (`createMissionStoreView`, `store-view.ts`).
- * `commit` owns the state, level, mode, personality and reason rules (who may move, raise, resume
- * or relabel). Widening a GRANT or the spend caps is not decided here: `MissionCharterService.save`
- * enforces it (`describeWidening`), and the charter port that writes charter columns is reachable
- * only from the service (the machine's dependencies are ES-private, `private-deps.test.ts`).
+ * The single owner of mission state, level, mode, the pause and stop reasons and the charter columns (Global
+ * constraints, single owners). It is the ONLY code that calls the store's row-update method outside the store
+ * package; `single-owner.test.ts` scans every non-test source for that identifier. Everyone else gets a store view
+ * WITHOUT it (`createMissionStoreView`, `store-view.ts`). `commit` owns the state, level, mode, personality and
+ * reason rules (who may move, raise, resume or relabel). Widening a GRANT or the spend caps is not decided here:
+ * `MissionCharterService.save` enforces it (`describeWidening`), and the charter port that writes charter columns
+ * is reachable only from the service (the machine's dependencies are ES-private, `private-deps.test.ts`).
  *
- * - Table: `stopped` and `ended` are terminal and immutable (no state, level, mode or reason
- *   change, `state-machine-hardening.test.ts`; the store adds a BEFORE UPDATE trigger,
- *   `real-store.test.ts`); `draft` to `active` needs an owner actor (`isOwnerActor`) AND
- *   `expectedCharterSha256` equal to the row's (`charter_conflict`); `active` and `paused` move to
- *   each other; stopping or ending is for the owner or `system`. An illegal move throws
- *   `illegal_transition` and writes nothing.
+ * - Table: `stopped` and `ended` are terminal and immutable (no state, level, mode or reason change,
+ *   `state-machine-hardening.test.ts`; the store adds a BEFORE UPDATE trigger, `real-store.test.ts`); `draft` to
+ *   `active` needs an owner actor (`isOwnerActor`) AND `expectedCharterSha256` equal to the row's
+ *   (`charter_conflict`); `active` and `paused` move to each other; stopping or ending is for the owner or
+ *   `system`. An illegal move throws `illegal_transition` and writes nothing.
  * - Charter capability: `applyCharter` is not on this class. `createMissionStateMachine` returns
  *   `{ machine, charterPort }` and only `MissionCharterService` is handed the port
  *   (`single-owner.test.ts`, `charter-port.test.ts`). The port is compare-and-set: it carries the
  *   row SHA-256 the save read, `commit` refuses `charter_conflict` when the row differs and the
  *   store update is guarded by it. A personality change needs an owner actor in `commit`.
- * - Raises: `transition` may only LOWER the level or move `yolo` to `standard`. `applyCharter`
- *   may raise, but ONLY for an owner actor, compared with the CURRENT ROW (the row may sit below
- *   the charter after a system demote): else `owner_required` and nothing is written.
- * - Resume: leaving `paused` depends on the stored code. `missions_disabled` is resumed by
- *   `system` or an owner; every other code needs an owner actor (`mayLeave`). ANY reason-only change
- *   while paused (new code, new message, or clearing it) needs that same actor.
+ * - Raises: `transition` may only LOWER the level or move `yolo` to `standard`. `applyCharter` may raise, but ONLY
+ *   for an owner actor, compared with the CURRENT ROW (the row may sit below the charter after a system demote):
+ *   else `owner_required` and nothing is written.
+ * - Resume: leaving `paused` depends on the stored code. `missions_disabled` is resumed by `system` or an owner;
+ *   every other code needs an owner actor (`mayLeave`). ANY reason-only change while paused (new code, new
+ *   message, or clearing it) needs that same actor.
  * - Validation (actor and column types, level 0..4 integer, mode, codes, string messages cut to
  *   `MAX_REASON_CHARS`, `extra`) runs BEFORE any event is appended.
- * - Every change is ONE guarded `update` call in the same transaction as its audit events: all of
- *   them commit or none do, never a new row without its events. Events: `level_changed`
- *   and `mode_changed` whenever the level or mode changes (no raise is eventless), `state_changed`
- *   (a state move, or a pause or stop reason that changed with the state unchanged) and, whenever a
- *   charter column changes, `grant_changed` (the grant version moved) or `fyi` (sha, personality or
- *   title only), with the old and new `charterSha256`, personality and grant version. Property test:
- *   `state-machine-property.test.ts`, "N4 property: no row change without an event".
- *   The machine's keys come first; caller data is nested under `context`, capped at
- *   `MAX_EXTRA_BYTES`, and may not use `RESERVED_EXTRA` keys.
- * - ONE transaction: the row read, every check, the events and the update run inside
- *   `store.atomic` (`BEGIN IMMEDIATE`), so the row the machine decides on is the row it writes
- *   even with another process on the same db file, and a refusal or a failed write rolls the
- *   events back (`cross-process.test.ts`: owner pause vs tick pause, system resume vs owner
- *   relabel, a lost port write leaves no events). The audit must append through the same store
- *   handle (`MissionStateMachineDeps.audit`).
+ * - Every change is ONE guarded `update` call in the same transaction as its audit events: all of them commit or
+ *   none do, never a new row without its events. Events: `level_changed` and `mode_changed` whenever the level or
+ *   mode changes (no raise is eventless), `state_changed` (a state move, or a pause or stop reason that changed
+ *   with the state unchanged) and, whenever a charter column changes, `grant_changed` (the grant version moved) or
+ *   `fyi` (sha, personality or title only), with the old and new `charterSha256`, personality and grant version.
+ *   Property test: `state-machine-property.test.ts`, "N4 property: no row change without an event". The
+ *   machine's keys come first; caller data is nested under `context`, capped at `MAX_EXTRA_BYTES`, and may not
+ *   use `RESERVED_EXTRA` keys.
+ * - ONE transaction: the row read, every check, the events and the update run inside `store.atomic` (`BEGIN
+ *   IMMEDIATE`), so the row the machine decides on is the row it writes even with another process on the same db
+ *   file, and a refusal or a failed write rolls the events back (`cross-process.test.ts`: owner pause vs tick
+ *   pause, system resume vs owner relabel, a lost port write leaves no events). The audit must append through the
+ *   same store handle (`MissionStateMachineDeps.audit`).
  * - Reason text is redacted, then cut on code points, BEFORE it reaches the row or an event
  *   (`secrev3-fixes.test.ts`, SF-5).
  * Limitation: the in-memory fakes used by unit tests roll back by snapshot, not by SQL. That an
@@ -550,11 +546,10 @@ export class MissionStateMachine {
   }
 
   /**
-   * A goal that ended on a seed block (`seed_folder_diverged`, `box_unavailable`, `box_probe_failed`) never
-   * fails its item: `in_goal` back to `adopted`, the goal cleared, with a `goal_ended` event marked
-   * `requeued` (the bridge waits 10 minutes from it, and no retry is counted: `retryCounts` reads
-   * `decision` events only). Null when no item has this goal or it is not `in_goal`. Pinned by
-   * `seed-requeue.test.ts`.
+   * A goal that ended on a seed block (`seed_folder_diverged`, `box_unavailable`, `box_probe_failed`) never fails its
+   * item: `in_goal` back to `adopted`, the goal cleared, with a `goal_ended` event marked `requeued` (the bridge waits
+   * 10 minutes from it; no retry is counted: `retryCounts` reads `decision` events only). Null when no item has this
+   * goal or it is not `in_goal`. Pinned by `seed-requeue.test.ts`.
    */
   requeueAfterSeed(
     goalId: string,
@@ -564,6 +559,11 @@ export class MissionStateMachine {
       ...detail,
       extra: { ...detail.extra, requeued: true },
     });
+  }
+
+  /** A `failed` item back to `in_goal` on its goal stopped at its cost cap (`restoreCapStop`). */
+  restoreBudgetStop(goalId: string, why: string): BacklogItem | null {
+    return restoreCapStop(this.#deps, goalId, why);
   }
 
   /** Moves a mission's state, level, mode or reasons. Throws `mission_not_found` or `illegal_transition`. */

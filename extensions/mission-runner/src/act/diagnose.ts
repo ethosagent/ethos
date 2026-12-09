@@ -2,6 +2,7 @@ import type { MissionEvent } from '@ethosagent/types';
 import { payloadOf } from '../event-payload';
 import { oneLine } from '../think/model-text';
 import type { EvidenceSignal } from './diagnose-evidence';
+import { COST_CAP_TEXT_PREFIX } from './goal-ended';
 
 // Self-diagnosis (plan D1): before the mission retries a failed item it classifies why the goal failed, from
 // the goal's evidence pack (`diagnose-evidence.ts`), with deterministic rules only (no model call; the model
@@ -476,13 +477,18 @@ export function diagnosesOf(events: readonly MissionEvent[], itemId: string): St
           : (ACTIONS.find((a) => a === p.action) ?? 'block'),
       ...(typeof p.fix === 'string' ? { fix: p.fix } : {}),
       ethos_bug: p.ethos_bug === true,
-      counted: p.counted !== false,
+      // A `goal_budget` block an older build wrote on a cost-cap stop is a wait for budget (`budget-stop.ts`).
+      counted:
+        p.counted !== false && !(p.rule === 'goal_budget' && capStopExcerpt(p.evidence_excerpt)),
       ...(split !== undefined ? { split } : {}),
       ...(gaps.length > 0 ? { gaps } : {}),
     });
   }
   return out;
 }
+
+const capStopExcerpt = (v: unknown): boolean =>
+  typeof v === 'string' && v.startsWith(COST_CAP_TEXT_PREFIX);
 
 /** The diagnoses that spend the cap. */
 export const countedDiagnoses = (events: readonly MissionEvent[], itemId: string): number =>

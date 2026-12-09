@@ -1,13 +1,17 @@
-// A mission goal the goal runner stopped at its cost cap: `interrupted` with an errorText that starts "Budget limit
-// reached" (goal-runner `BUDGET_LIMIT_PREFIX`; mission-runner never imports goal-runner, so `mission-cost-cap.test.ts`
-// in wiring pins that the two match). An interrupted goal is not terminal, so `createOnGoalEnded` never sees it:
-// the item sat `in_goal` and read "resumes on restart", which a spent day budget never allows. Each `ActBridge.run`
-// calls `settleBudgetStops` first: it tells the stop once (a `goal` event `goal_budget_stopped`, which the feed and the
-// blocked reason read) and, once the budget can pay for a bigger cap than the goal had, sends the item back to
-// `adopted` for a fresh goal (a day reset, a raised machine limit or a raised `grant.spend.*`). That end is no failed
-// attempt: no `retry` decision is written, and `budgetRequeues` only keeps the next goal from deduping to this one.
-// Pinned by `__tests__/budget-stop.test.ts`. Limitation: the interrupted goal stays `interrupted` in the goal store
-// (an owner can still resume it by hand, with its old cap); the item no longer belongs to it.
+// A mission goal the goal runner stopped at its cost cap, either way the runner ends one (`isCapStop`): `interrupted`
+// with an errorText that starts "Budget limit reached" (the in-attempt check), or `failed` with "Stopped at the goal's
+// cost cap" (the cap counting earlier attempts, `COST_CAP_TEXT_PREFIX`). Mission-runner never imports goal-runner, so
+// `mission-cost-cap.test.ts` in wiring pins that both match. The item stays `in_goal` on the stopped goal
+// (`createOnGoalEnded` leaves a failed cap stop to this file), so the version reads it as waiting, never dead. Each
+// `ActBridge.run` calls `settleBudgetStops` before any failed item is diagnosed: it tells the stop once (a `goal`
+// event `goal_budget_stopped`, which the feed and the blocked reason read) and, once the budget can pay for a bigger
+// cap than the goal had, sends the item back to `adopted` for a fresh goal (a day reset, a raised machine limit or a
+// raised `grant.spend.*`). That end is no failed attempt: no `retry` decision and no diagnosis is written, and
+// `budgetRequeues` only keeps the next goal from deduping to this one. An item a failed cap stop failed before this
+// (diagnosed `goal_budget`) is restored to `in_goal` first (`MissionStateMachine.restoreBudgetStop`). Pinned by
+// `__tests__/budget-stop.test.ts` and `budget-stop-failed.test.ts`. Limitation: an interrupted goal stays
+// `interrupted` in the goal store (an owner can still resume it by hand, with its old cap); the item no longer
+// belongs to it.
 
 import type {
   BacklogItem,
@@ -24,7 +28,7 @@ import type { MissionAudit } from '../tell/audit';
 import { budgetStopCopy } from '../tell/budget-copy';
 import type { ActBridgeDeps, ActBridgeResult } from './bridge';
 import type { MissionBudget } from './budget';
-import type { EndedGoalRow } from './goal-ended';
+import { COST_CAP_TEXT_PREFIX, type EndedGoalRow } from './goal-ended';
 import { findGoalHold, goalWantUsd } from './goal-hold';
 
 /** The start of the goal runner's budget-stop `errorText`. */
@@ -50,10 +54,19 @@ export interface BudgetStop {
 
 const money = (n: number): string => `$${Number(n.toFixed(2))}`;
 
-/** The spend and cap the runner wrote: `... = $5.99 > max $5.96`, or `Budget limit reached ($6.00)` (cap only). */
+/**
+ * The spend and cap the runner wrote: `... = $5.99 > max $5.96`, `Budget limit reached ($6.00)` (cap only), or
+ * `Stopped at the goal's cost cap: spent $7.84 of $7.71.`
+ */
 export function parseBudgetStop(
   text: string | null | undefined,
 ): { spentUsd?: number; capUsd: number } | undefined {
+  if (text?.startsWith(COST_CAP_TEXT_PREFIX)) {
+    const m = /spent \$(\d+(?:\.\d+)?) of \$(\d+(?:\.\d+)?)/.exec(text);
+    return m?.[1] === undefined || m[2] === undefined
+      ? undefined
+      : { spentUsd: Number(m[1]), capUsd: Number(m[2]) };
+  }
   if (!text?.startsWith(BUDGET_LIMIT_TEXT_PREFIX)) return undefined;
   const full = /= \$([\d.]+) > max \$([\d.]+)/.exec(text);
   if (full?.[1] !== undefined && full[2] !== undefined) {
@@ -84,10 +97,20 @@ export function budgetRequeues(events: readonly MissionEvent[], itemId: string):
   }).length;
 }
 
+/** A goal the runner stopped at its cost cap: `interrupted` "Budget limit reached", or `failed` at its cost cap. */
+export function isCapStop(row: EndedGoalRow | null | undefined): boolean {
+  const text = row?.errorText ?? '';
+  return (
+    (row?.status === 'interrupted' && text.startsWith(BUDGET_LIMIT_TEXT_PREFIX)) ||
+    (row?.status === 'failed' && text.startsWith(COST_CAP_TEXT_PREFIX))
+  );
+}
+
 export interface BudgetStopDeps {
   store: Pick<MissionStoreNoUpdate, 'listBacklog' | 'listEvents' | 'listReservations'>;
   audit: Pick<MissionAudit, 'append'>;
-  machine: Pick<MissionStateMachine, 'settleBacklogForGoal'>;
+  machine: Pick<MissionStateMachine, 'settleBacklogForGoal'> &
+    Partial<Pick<MissionStateMachine, 'restoreBudgetStop'>>;
   budget: Pick<MissionBudget, 'roomLimit' | 'settle'>;
   goalWorkOf: (goalId: string) => EndedGoalRow | null | undefined;
   /** The cap a fresh goal for `item` would be sized from (`ActBridge`: the estimate, a verify item's lower one). */
@@ -95,23 +118,33 @@ export interface BudgetStopDeps {
 }
 
 /**
- * For every `in_goal` item whose goal the runner stopped at its cost cap: tell it once, and send the item back to
- * `adopted` (its hold settled at the goal's spend) when `min(estimate, budget left)` is at least `BUDGET_STOP_GAIN_USD`
- * over the stopped cap. Returns the stops still waiting. The bound is read now: `per_goal` when the goal's cap was the
- * estimate itself (the budget was no tighter by `BUDGET_STOP_GAIN_USD` or more), else the limit `roomLimit` names.
+ * For every `in_goal` item whose goal the runner stopped at its cost cap (`isCapStop`): tell it once, and send the
+ * item back to `adopted` (a held hold settled at the goal's spend) when `min(estimate, budget left)` is at least
+ * `BUDGET_STOP_GAIN_USD` over the stopped cap. Returns the stops still waiting. The bound is read now: `per_goal` when
+ * the goal's cap was the estimate itself (the budget was no tighter by `BUDGET_STOP_GAIN_USD` or more), else the
+ * limit `roomLimit` names (the mission's day, the machine's day, the total or one spend). First, a `failed` item still
+ * linked to a goal that failed at its cost cap (failed so before these stops waited) is restored to `in_goal`.
  */
 export async function settleBudgetStops(
   deps: BudgetStopDeps,
   missionId: string,
 ): Promise<BudgetStop[]> {
   const waiting: BudgetStop[] = [];
+  for (const item of deps.store.listBacklog(missionId, 'failed')) {
+    const row = item.goalId === null ? null : deps.goalWorkOf(item.goalId);
+    if (item.goalId === null || row?.status !== 'failed' || !isCapStop(row)) continue;
+    deps.machine.restoreBudgetStop?.(
+      item.goalId,
+      'its goal stopped at its cost cap, which is a wait for budget, not a failure',
+    );
+  }
   const items = deps.store.listBacklog(missionId, 'in_goal').filter((i) => i.goalId !== null);
   if (items.length === 0) return waiting;
   const events = deps.store.listEvents(missionId);
   for (const item of items) {
     const goalId = item.goalId;
     const row = goalId === null ? null : deps.goalWorkOf(goalId);
-    if (goalId === null || row?.status !== 'interrupted') continue;
+    if (goalId === null || row == null || !isCapStop(row)) continue;
     const parsed = parseBudgetStop(row.errorText);
     if (parsed === undefined) continue;
     const capUsd = row.maxCostUsd ?? parsed.capUsd;
@@ -157,7 +190,7 @@ export async function settleBudgetStops(
     }
     const hold = findGoalHold(deps.store, missionId, item.id);
     const moved = deps.machine.settleBacklogForGoal(goalId, 'adopted', {
-      status: 'interrupted',
+      status: row.status ?? 'interrupted',
       verificationLevel: (row.verificationLevel ?? null) as VerificationLevel | null,
       extra: {
         budget_stop: true,
@@ -188,14 +221,17 @@ export async function budgetStopsOf(
   charter: MissionCharter,
 ): Promise<BudgetStop | undefined> {
   const { goalWorkOf, machine, budget, estimateUsd } = deps;
-  const { settleBacklogForGoal } = machine;
+  const { settleBacklogForGoal, restoreBudgetStop } = machine;
   const { roomLimit, settle } = budget;
   if (!goalWorkOf || !settleBacklogForGoal || !roomLimit || !settle) return undefined;
   const waiting = await settleBudgetStops(
     {
       store: deps.store,
       audit: deps.audit,
-      machine: { settleBacklogForGoal: settleBacklogForGoal.bind(machine) },
+      machine: {
+        settleBacklogForGoal: settleBacklogForGoal.bind(machine),
+        ...(restoreBudgetStop ? { restoreBudgetStop: restoreBudgetStop.bind(machine) } : {}),
+      },
       budget: { roomLimit: roomLimit.bind(budget), settle: settle.bind(budget) },
       goalWorkOf,
       wantOf: (item) => goalWantUsd(item, estimateUsd(item, charter)),

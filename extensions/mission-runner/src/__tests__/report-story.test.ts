@@ -250,7 +250,7 @@ describe('report facts: refused calls and failed goals', () => {
     expect(missionReportIsEmpty(f as MissionReportFacts)).toBe(false);
   });
 
-  it('a goal stopped by its cost cap says so and names the fix, in plain words', () => {
+  it('a goal stopped by its cost cap says so and what happens next, in plain words', () => {
     const events = liveEvents().map((e) =>
       JSON.parse(e.payloadJson).code === 'goal_ended'
         ? ({
@@ -266,7 +266,9 @@ describe('report facts: refused calls and failed goals', () => {
     const f = collectMissionFacts(storeOf(events, []) as never, 'm1', SINCE, UNTIL);
     const line = (f?.observations ?? []).find((o) => o.includes(ITEM.title)) ?? '';
     expect(line).toContain('hit its cost cap (spent $1.32 of $1.00)');
-    expect(line).toContain('raise `grant.spend.usd_per_goal` in the mission file (owner only)');
+    // The limit that bound may be the day's (budget-stop-failed.test.ts): no single cap is named here.
+    expect(line).toContain('starts again with a fresh goal once the budget allows');
+    expect(line).not.toContain('usd_per_goal');
     expect(line).not.toMatch(/Aborted|failed/);
     expect(line.replace(/`[^`]*`/g, '')).not.toMatch(
       /\b(usd_per_goal|budget_exceeded|goal_ended)\b/,
