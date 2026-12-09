@@ -43,13 +43,23 @@ export const GOAL_CONTINUITY_PARAGRAPH =
   'them in order and keeps them prescriptive, adding only what is missing (exact commands, files).';
 
 /**
+ * Follows the drafting paragraph (verifier on: the planner runs commands to find the checks). Static text. A goal runs unattended, so the approval gate refuses
+ * these command forms (apps/web-api `approval-hook.ts`, the unattended branch); the planner is told the way that works.
+ */
+export const GOAL_UNATTENDED_COMMANDS_PARAGRAPH =
+  'No one is watching this goal, so commands that need a person are refused: inline interpreter eval ' +
+  '(`node -e`, `python -c`), `sh -c`, and `$(…)` or backtick command substitution. Write a script ' +
+  'file with the file-write tool and run it with a plain command (`node check.mjs`) instead.';
+
+/**
  * Appended to the planning directive when `verifierMode` is not `off`. Static
  * text (same for every goal): the prompt prefix stays cacheable, pinned by
  * packages/core/src/__tests__/prompt-prefix-stability.test.ts. The tool it
  * names is `goal_propose_checks` (extensions/tools-goals).
  */
 export const GOAL_DRAFTING_PARAGRAPH =
-  'Before you finish, call `goal_propose_checks` with executable checks that ' +
+  'You MUST call `goal_propose_checks` before you end this turn: a planning turn that ends without ' +
+  'calling it leaves the goal with no checks, and the goal cannot start. Call it with executable checks that ' +
   'would FAIL now and PASS when the goal is done, plus rubric items for what ' +
   'a script cannot check. Find the real test files and commands with your ' +
   'read-only tools; prefer a JUnit report over bare exit codes. Judge a test run by its exit ' +
@@ -107,7 +117,10 @@ export function renderGoalPrompt(goal: Goal, verifier: GoalVerifierPort | undefi
 /** The planning directive; the drafting paragraph is added only when the verifier is on. */
 export function planningDirective(verifierMode: GoalRunnerVerifierMode): string {
   const base = `${GOAL_PLANNING_DIRECTIVE}\n\n${GOAL_CONTINUITY_PARAGRAPH}`;
-  return verifierMode === 'off' ? base : `${base}\n\n${GOAL_DRAFTING_PARAGRAPH}`;
+  // Mode off stays byte-equal to the pre-drafting prompt (drafting.test.ts, "mode off: planning prompt unchanged").
+  return verifierMode === 'off'
+    ? base
+    : `${base}\n\n${GOAL_DRAFTING_PARAGRAPH}\n\n${GOAL_UNATTENDED_COMMANDS_PARAGRAPH}`;
 }
 
 /**

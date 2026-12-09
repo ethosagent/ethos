@@ -203,6 +203,13 @@ describe('GoalRunner approval park', () => {
     expect(GOAL_DRAFTING_PARAGRAPH).toContain('never a step that waits for approval');
   });
 
+  // Live: a planner whose commands were refused ended without proposing checks; the goal had nothing to lock.
+  it('tells the planner it MUST propose checks before it ends', () => {
+    expect(GOAL_DRAFTING_PARAGRAPH).toContain(
+      'You MUST call `goal_propose_checks` before you end this turn',
+    );
+  });
+
   // Live: a drafted `stdout contains "# fail 0"` rejected correct code that node 24 reported as
   // `ℹ fail 0`; checks that ran `npm install` passed a lock file CI's `npm ci` rejected. The
   // deterministic lints are goal-verifier drafted-check-lint.ts; this pins the drafter's rules.

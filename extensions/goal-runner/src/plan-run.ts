@@ -13,6 +13,7 @@ import {
 import { budgetStopEvent, budgetStopOf, costCapText, stopForBudget } from './budget-stop';
 import type { GoalRunnerConfig, GoalRunnerVerifierMode } from './config';
 import type { GoalHookEmitter } from './goal-hooks';
+import { noChecksSummary, noteRefused } from './plan-refusals';
 import {
   GOAL_AUTONOMY_DIRECTIVE,
   planningDirective,
@@ -38,6 +39,8 @@ export interface PlanStreamResult {
   planErrorCode: string | undefined;
   /** The sum of the turn's `usage` events. */
   costUsd: number;
+  /** The short names of the calls the unattended approval gate refused (`refusedLabel`), one per call. */
+  refused: string[];
 }
 
 export async function drainPlanStream(
@@ -58,6 +61,7 @@ export async function drainPlanStream(
   let costUsd = 0;
   let planError: string | undefined;
   let planErrorCode: string | undefined;
+  const refused: string[] = [];
   // Drained to the end, never `return` on `error` inside the loop: AgentLoop
   // yields `error` before its usage flush and trace close (and `done` before
   // its turn-end work), and closing the generator skips them (F07). The goal
@@ -74,6 +78,9 @@ export async function drainPlanStream(
     switch (event.type) {
       case 'text_delta':
         accumulated += event.text;
+        break;
+      case 'tool_end':
+        if (!event.ok) noteRefused(refused, event.error ?? event.result);
         break;
       case 'usage':
         costUsd += event.estimatedCostUsd;
@@ -103,7 +110,7 @@ export async function drainPlanStream(
         break;
     }
   }
-  return { planText, accumulated, planError, planErrorCode, costUsd };
+  return { planText, accumulated, planError, planErrorCode, costUsd, refused };
 }
 
 /**
@@ -124,13 +131,15 @@ export async function drainPlanStreamWithRetry(
 ): Promise<PlanStreamResult> {
   let spentUsd = 0;
   let text = '';
+  const refused: string[] = [];
   let message = prompt;
   for (let retries = 0; ; retries++) {
     const r = await drainPlanStream(deps, goal, controller, sessionKey, message, spentUsd);
     spentUsd += r.costUsd;
     deps.onSpend(spentUsd);
     text += r.accumulated;
-    const out = { ...r, accumulated: text, costUsd: spentUsd };
+    refused.push(...r.refused);
+    const out = { ...r, accumulated: text, costUsd: spentUsd, refused: [...refused] };
     if (
       r.planError === undefined ||
       controller.signal.aborted ||
@@ -220,12 +229,14 @@ export async function runPlanningPhase<C extends AbortController>(
   let planText = '';
   let accumulated = '';
   let planError: string | undefined;
+  let refused: string[] = [];
 
   try {
     ({
       planText,
       accumulated,
       planError,
+      refused,
       costUsd: planCostUsd,
     } = await drainPlanStreamWithRetry(
       {
@@ -284,6 +295,18 @@ export async function runPlanningPhase<C extends AbortController>(
   if (planCostUsd > 0)
     d.store.appendEvent(goal.id, 'usage', { source: 'plan', costUsd: planCostUsd });
   d.setStatus(controller, goal.id, 'running', { planMd: plan });
-  d.store.appendEvent(goal.id, 'plan_ready', { summary: plan.slice(0, 200) });
+  // Checks are owed but the turn saved none: say so plainly, with the refused calls, instead of a summary cut
+  // from whatever text the turn streamed (the plan itself is still `planMd`).
+  const noChecks =
+    d.verifier !== undefined &&
+    d.verifier.latestDraftRev(goal.id) === 0 &&
+    d.verifier.needsApproval(goal).outcome === 'park';
+  d.store.appendEvent(
+    goal.id,
+    'plan_ready',
+    noChecks
+      ? { summary: noChecksSummary(refused), noChecks: true, refused }
+      : { summary: plan.slice(0, 200) },
+  );
   return true;
 }
