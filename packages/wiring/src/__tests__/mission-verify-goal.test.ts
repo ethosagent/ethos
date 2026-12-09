@@ -12,6 +12,7 @@ import type { GoalRunnerConfig } from '@ethosagent/goal-runner';
 import type { AgentEvent } from '@ethosagent/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMissionActBinding, VERIFY_ONLY_ATTEMPT_TEXT } from '../mission-act-binding';
+import { activate, actRig, charterYaml } from './mission-act-rig';
 import { type GitRig, gitRig } from './mission-git-rig';
 
 type RunAttempt = NonNullable<GoalRunnerConfig['runAttempt']>;
@@ -98,6 +99,49 @@ describe('a version verify goal attempt', () => {
     expect(verifyBinding('native').binding.verifyOnly({ id: 'g1', origin: 'mission:m1' })).toBe(
       false,
     );
+  });
+
+  // The composed runtime: runnerFor answers `verify` for a vv item whatever coding agent the charter
+  // names, and isVerifyGoal (the goal runner's `verifyOnly`) names it and no other goal.
+  it('the composed runtime puts a vv item on the verify runner and names only it verifyOnly', async () => {
+    rig = gitRig();
+    const r = actRig();
+    try {
+      await activate(r, 'm1', charterYaml('m1', { level: 1 }));
+      const goal = (title: string) =>
+        r.goals.create({
+          userId: 'u',
+          personalityId: 'engineer',
+          origin: 'mission:m1',
+          title,
+          goalText: title,
+        });
+      const vv = goal('Verify v0 on main');
+      const build = goal('Build it');
+      const raw = r.rawStore();
+      for (const [id, g] of [
+        ['vv-v0-000000000000', vv],
+        ['plan-v0-000000000000', build],
+      ] as const) {
+        raw.insertBacklogItem({
+          id,
+          missionId: 'm1',
+          versionId: 'v0',
+          sourceKind: 'plan',
+          title: g.title,
+          bodyMd: g.title,
+          kind: 'code',
+          rank: 1,
+        });
+        raw.setBacklogState(id, 'in_goal', undefined, g.id);
+      }
+      expect(await r.rt.act.runnerFor(vv.id)).toEqual({ kind: 'verify' });
+      expect(await r.rt.act.runnerFor(build.id)).not.toEqual({ kind: 'verify' });
+      expect(r.binding.verifyOnly(vv)).toBe(true);
+      expect(r.binding.verifyOnly(build)).toBe(false);
+    } finally {
+      await r.dispose();
+    }
   });
 
   it('a build goal (runner native) still runs its coding turn', async () => {
