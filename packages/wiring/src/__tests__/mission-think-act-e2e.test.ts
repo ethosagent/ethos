@@ -42,9 +42,12 @@ const SPEC: VerifierSpec = {
   rubric: [],
   threshold: 0.8,
 };
+// The note is a commit on refs/notes/ci: it needs an author AND a committer. The host git env has no
+// user config, and a host whose hostname has no domain (a CI runner) cannot auto-detect one.
 const CI_HOOK =
+  'export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com\n' +
   'while read old new ref; do\n' +
-  '  GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com git notes --ref=ci add -f -m "green" "$new"\n' +
+  '  git notes --ref=ci add -f -m "green" "$new"\n' +
   'done';
 
 const PREMORTEM = {

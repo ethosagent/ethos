@@ -42,10 +42,10 @@ const SPEC: VerifierSpec = {
   rubric: [],
   threshold: 0.8,
 };
+// A note commit needs author AND committer; the host env has no git config, a CI hostname no domain.
 const CI_HOOK =
-  'while read old new ref; do\n' +
-  '  GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com git notes --ref=ci add -f -m "$CI_NOTE" "$new"\n' +
-  'done';
+  'export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com\n' +
+  'while read old new ref; do\n  git notes --ref=ci add -f -m "$CI_NOTE" "$new"\ndone';
 
 /** The mission's host staging repo, as the rig's binding derives it (`mission-act-binding.ts` stagingDirOf). */
 const stagingOf = (r: ActRig): string => join(r.dataDir, 'missions', 'm1', 'push-staging.git');

@@ -84,9 +84,12 @@ beforeEach(() => {
   installHook(
     rig.bare,
     'post-receive',
-    'while read old new ref; do\n' +
+    // The note commit needs an author AND a committer: the host git env has no user config, and a
+    // host whose hostname has no domain (a CI runner) cannot auto-detect one.
+    'export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com\n' +
+      'while read old new ref; do\n' +
       '  echo "$ref $new" >> hook-ran\n' +
-      '  GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com git notes --ref=ci add -f -m green "$new"\n' +
+      '  git notes --ref=ci add -f -m green "$new"\n' +
       'done',
   );
 });
