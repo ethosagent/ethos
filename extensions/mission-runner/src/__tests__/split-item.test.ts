@@ -164,7 +164,7 @@ describe('standard mode: a model split is an owner question with the split recom
 describe('a version verify item is never split', () => {
   it('splitItem refuses it and writes nothing', () => {
     const verify: BacklogItem = {
-      id: versionVerifyItemId('v0', 'a'.repeat(64)),
+      id: versionVerifyItemId('m1', 'v0', 'a'.repeat(64)),
       missionId: 'm1',
       versionId: 'v0',
       milestoneId: null,

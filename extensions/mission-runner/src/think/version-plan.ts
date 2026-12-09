@@ -117,23 +117,43 @@ export function checkVersionPlan(
   return { ok: true, items: items.map((i) => ({ ...i, covers: [...i.covers] })) };
 }
 
-/** Deterministic, so a second host derives the same row: the spec hash, the position and the title. */
+/**
+ * THE builder of a planner item id, `<prefix><versionId>-<sha12>`. `backlog_items.id` is one primary key
+ * across EVERY mission, so the hash covers the mission id: two missions with the same version id and
+ * done-when (the same spec hash) derive different ids. Ids written before the mission id was hashed stay
+ * as they are; nothing recomputes an id to find a stored row (the planner only writes when its version
+ * has no plan item, or no verify item; `isVersionVerifyItem` reads the prefix). Pinned by
+ * `version-plan.test.ts` ("two missions with the same version and done-when").
+ */
+const missionItemId = (
+  prefix: string,
+  missionId: string,
+  versionId: string,
+  material: string,
+): string => `${prefix}${versionId}-${sha256(`${missionId}\n${material}`).slice(0, 12)}`;
+
+/** Deterministic, so a second host derives the same row: the mission, the spec hash, the position and the title. */
 export const planItemId = (
+  missionId: string,
   versionId: string,
   specSha256: string,
   index: number,
   title: string,
-): string => `plan-${versionId}-${sha256(`${specSha256}\n${index}\n${title}`).slice(0, 12)}`;
+): string => missionItemId('plan-', missionId, versionId, `${specSha256}\n${index}\n${title}`);
 
 /** The id prefix of a version's verify item (`versionVerifyItemId`). */
 const VERIFY_PREFIX = 'vv-';
 
 /**
- * The id of the version's one verify item (plan C1): deterministic from the version and its spec hash, so a
- * second host derives the same row. Prefix `vv-`, which no other item id has (`planItemId` is `plan-`).
+ * The id of the version's one verify item (plan C1): deterministic from the mission, the version and its
+ * spec hash, so a second host derives the same row. Prefix `vv-`, which no other item id has (`planItemId`
+ * is `plan-`).
  */
-export const versionVerifyItemId = (versionId: string, specSha256: string): string =>
-  `${VERIFY_PREFIX}${versionId}-${sha256(specSha256).slice(0, 12)}`;
+export const versionVerifyItemId = (
+  missionId: string,
+  versionId: string,
+  specSha256: string,
+): string => missionItemId(VERIFY_PREFIX, missionId, versionId, specSha256);
 
 /** THE test for a version's verify item: a `plan` item whose id is a `versionVerifyItemId`. */
 export const isVersionVerifyItem = (item: Pick<BacklogItem, 'id' | 'sourceKind'>): boolean =>
@@ -373,11 +393,11 @@ export class MissionPlanner {
     const rows = [
       ...plan.map((p, index) => ({
         ...p,
-        id: planItemId(version.versionId, specSha256, index, p.title),
+        id: planItemId(mission.id, version.versionId, specSha256, index, p.title),
         role: undefined,
       })),
       {
-        id: versionVerifyItemId(version.versionId, specSha256),
+        id: versionVerifyItemId(mission.id, version.versionId, specSha256),
         title: `Verify ${version.versionId} on main`,
         bodyMd: versionVerifyBody(version.doneWhenMd, verify.northStar, verify.checks),
         kind: 'code' as const,
@@ -389,17 +409,23 @@ export class MissionPlanner {
       rows.forEach((p, index) => {
         const { id } = p;
         if (!store.listBacklog(mission.id).some((i) => i.id === id)) {
-          store.insertBacklogItem({
-            id,
-            missionId: mission.id,
-            versionId: version.versionId,
-            sourceKind: 'plan',
-            sourceRef: version.versionId,
-            title: p.title,
-            bodyMd: p.bodyMd,
-            kind: p.kind,
-            rank: base + index + 1,
-          });
+          try {
+            store.insertBacklogItem({
+              id,
+              missionId: mission.id,
+              versionId: version.versionId,
+              sourceKind: 'plan',
+              sourceRef: version.versionId,
+              title: p.title,
+              bodyMd: p.bodyMd,
+              kind: p.kind,
+              rank: base + index + 1,
+            });
+          } catch (err) {
+            // The tick's blocked line shows this message: name the item a store constraint refused.
+            const why = err instanceof Error ? err.message : String(err);
+            throw new Error(`saving plan item ${id} failed: ${why}`, { cause: err });
+          }
         }
         if (!store.hasEvent(mission.id, 'backlog_item', id)) {
           audit.append({

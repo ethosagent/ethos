@@ -97,13 +97,21 @@ describe('checkVersionPlan: limits and reasons', () => {
 });
 
 describe('planItemId', () => {
-  it('is deterministic and moves with the spec, the position and the title', () => {
-    const a = planItemId('v0', 's1', 0, 'x');
-    expect(planItemId('v0', 's1', 0, 'x')).toBe(a);
+  it('is deterministic and moves with the mission, the spec, the position and the title', () => {
+    const a = planItemId('m1', 'v0', 's1', 0, 'x');
+    expect(planItemId('m1', 'v0', 's1', 0, 'x')).toBe(a);
     expect(a).toMatch(/^plan-v0-[0-9a-f]{12}$/);
-    expect(planItemId('v0', 's2', 0, 'x')).not.toBe(a);
-    expect(planItemId('v0', 's1', 1, 'x')).not.toBe(a);
-    expect(planItemId('v0', 's1', 0, 'y')).not.toBe(a);
+    expect(planItemId('m2', 'v0', 's1', 0, 'x')).not.toBe(a);
+    expect(planItemId('m1', 'v0', 's2', 0, 'x')).not.toBe(a);
+    expect(planItemId('m1', 'v0', 's1', 1, 'x')).not.toBe(a);
+    expect(planItemId('m1', 'v0', 's1', 0, 'y')).not.toBe(a);
+  });
+
+  it('the verify item id moves with the mission too, and keeps its vv- prefix', () => {
+    const a = versionVerifyItemId('m1', 'v0', 's1');
+    expect(versionVerifyItemId('m1', 'v0', 's1')).toBe(a);
+    expect(a).toMatch(/^vv-v0-[0-9a-f]{12}$/);
+    expect(versionVerifyItemId('m2', 'v0', 's1')).not.toBe(a);
   });
 });
 
@@ -241,7 +249,7 @@ describe('the version verify item', () => {
     expect(items.filter(isVersionVerifyItem)).toEqual([last]);
     const spec = w.h.store.listVersions('m1').find((v) => v.versionId === 'v0')?.specSha256 ?? '';
     expect(last).toMatchObject({
-      id: versionVerifyItemId('v0', spec),
+      id: versionVerifyItemId('m1', 'v0', spec),
       title: 'Verify v0 on main',
       kind: 'code',
       sourceKind: 'plan',
@@ -308,5 +316,121 @@ describe('the version verify item', () => {
     expect(isVersionVerifyItem({ id: 'vv-v0-abc', sourceKind: 'plan' })).toBe(true);
     expect(isVersionVerifyItem({ id: 'vv-v0-abc', sourceKind: 'brief' })).toBe(false);
     expect(isVersionVerifyItem({ id: 'plan-v0-abc', sourceKind: 'plan' })).toBe(false);
+  });
+});
+
+// `backlog_items.id` is one key across every mission: two missions with the same version id and
+// done-when once derived the same plan and verify ids, and the second mission's save threw
+// `UNIQUE constraint failed: backlog_items.id` on every retry. The id hash covers the mission id.
+describe('two missions with the same version and done-when', () => {
+  /** A second active yolo mission `m2` in the same store, its v0 locked on m1's exact spec. */
+  function secondMission(w: ReturnType<typeof planner>['w']) {
+    const sha = 'b'.repeat(64);
+    w.h.store.insertMission({
+      id: 'm2',
+      personalityId: 'engineer',
+      title: 'Habit Coach 2',
+      charterPath: 'missions/m2/charter.yaml',
+      charterSha256: sha,
+      level: 1,
+      mode: 'yolo',
+      traceId: 'trace-m2',
+    });
+    w.h.machine.transition('m2', { state: 'active', expectedCharterSha256: sha }, 'web:admin');
+    const v0 = w.h.store.getVersion('m1', 'v0');
+    if (v0 === null || v0.specJson === null || v0.specSha256 === null) throw new Error('no v0');
+    w.h.store.insertVersion({
+      missionId: 'm2',
+      versionId: 'v0',
+      ordinal: v0.ordinal,
+      title: v0.title,
+      doneWhenMd: v0.doneWhenMd,
+    });
+    w.h.store.lockVersionSpec('m2', 'v0', { specJson: v0.specJson, specSha256: v0.specSha256 });
+    const m2 = w.h.store.getMission('m2');
+    if (m2 === null) throw new Error('no m2');
+    return m2;
+  }
+
+  const planOf = (w: ReturnType<typeof planner>['w'], missionId: string) =>
+    w.h.store
+      .listBacklog(missionId)
+      .filter((i) => i.sourceKind === 'plan')
+      .sort((a, b) => a.rank - b.rank);
+
+  const adoptAll = (w: ReturnType<typeof planner>['w'], missionId: string) => {
+    for (const i of planOf(w, missionId)) {
+      w.h.machine.adoptByMission(missionId, i.id, 'mission:auto');
+    }
+    return planOf(w, missionId).map((i) => i.state);
+  };
+
+  it('both plan the same answer and adopt it, with no UNIQUE error', async () => {
+    const llm = scripted([{ items: [item('first'), item('second')] }]);
+    const { w, p, lockV0 } = planner(llm.port);
+    await lockV0();
+    expect(await p.ensure(w.h.mission())).toBe('planned');
+    const m2 = secondMission(w);
+    expect(await p.ensure(m2)).toBe('planned');
+    const one = planOf(w, 'm1');
+    const two = planOf(w, 'm2');
+    expect(two.map((i) => i.title)).toEqual(one.map((i) => i.title));
+    expect(two.filter(isVersionVerifyItem)).toHaveLength(1);
+    expect(two.map((i) => i.id).filter((id) => one.some((o) => o.id === id))).toEqual([]);
+    expect(adoptAll(w, 'm1')).toEqual(['adopted', 'adopted', 'adopted']);
+    expect(adoptAll(w, 'm2')).toEqual(['adopted', 'adopted', 'adopted']);
+  });
+
+  it('both write the fallback "Build v0" plus the verify item', async () => {
+    const { w, p, lockV0 } = planner(undefined);
+    await lockV0();
+    expect(await p.ensure(w.h.mission())).toBe('fallback');
+    const m2 = secondMission(w);
+    expect(await p.ensure(m2)).toBe('fallback');
+    for (const id of ['m1', 'm2']) {
+      expect(planOf(w, id).map((i) => [i.title, isVersionVerifyItem(i)])).toEqual([
+        ['Build v0', false],
+        ['Verify v0 on main', true],
+      ]);
+      expect(adoptAll(w, id)).toEqual(['adopted', 'adopted']);
+    }
+  });
+
+  it('a store refusal names the item id it could not save', async () => {
+    const { w, p, lockV0 } = planner(undefined);
+    await lockV0();
+    secondMission(w);
+    const spec = w.h.store.getVersion('m1', 'v0')?.specSha256 ?? '';
+    const taken = versionVerifyItemId('m1', 'v0', spec);
+    w.h.store.insertBacklogItem({
+      id: taken,
+      missionId: 'm2',
+      sourceKind: 'owner',
+      title: 'squatter',
+      bodyMd: '',
+      kind: 'other',
+      rank: 1,
+    });
+    await expect(p.ensure(w.h.mission())).rejects.toThrow(
+      `saving plan item ${taken} failed: UNIQUE constraint failed: backlog_items.id`,
+    );
+    // The transaction rolled back: no half plan.
+    expect(planOf(w, 'm1')).toEqual([]);
+  });
+
+  it('re-planning the same version in the same mission adds nothing', async () => {
+    const llm = scripted([{ items: [item('first')] }]);
+    const { w, p, lockV0 } = planner(llm.port);
+    await lockV0();
+    expect(await p.ensure(w.h.mission())).toBe('planned');
+    const before = planOf(w, 'm1').map((i) => i.id);
+    expect(await p.ensure(w.h.mission())).toBe('exists');
+    // A fresh planner (a second host, a restart) derives the same ids and writes nothing more.
+    const again = new MissionPlanner({ llm: llm.port, store: w.h.view, audit: w.h.audit });
+    expect(await again.ensure(w.h.mission())).toBe('exists');
+    expect(llm.calls).toHaveLength(1);
+    expect(planOf(w, 'm1').map((i) => i.id)).toEqual(before);
+    const events = w.h.store.listEvents('m1').filter((e) => e.kind === 'backlog_item');
+    expect(events).toHaveLength(before.length);
   });
 });
