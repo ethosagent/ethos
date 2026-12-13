@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQLiteSessionStore } from '@ethosagent/session-sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,16 +10,18 @@ import {
   makeStubPersonalityRegistry,
 } from '../test-helpers';
 
-const healthPath = join(homedir(), '.ethos', 'gateway-health.json');
-
+// `/healthz` reads the heartbeat at `<dataDir>/gateway-health.json` (the state
+// dir every host passes as `dataDir`), so each test owns a temp dir and never
+// touches the real ~/.ethos.
 describe('GET /healthz — gateway heartbeat', () => {
   let dir: string;
+  let healthPath: string;
   let store: SQLiteSessionStore;
   let app: ReturnType<typeof createWebApi>['app'];
-  let savedContent: string | null = null;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(homedir(), '.ethos', 'test-webapi-'));
+    dir = await mkdtemp(join(tmpdir(), 'test-webapi-'));
+    healthPath = join(dir, 'gateway-health.json');
     store = new SQLiteSessionStore(':memory:');
     app = createWebApi({
       dataDir: dir,
@@ -29,25 +31,11 @@ describe('GET /healthz — gateway heartbeat', () => {
       personalities: makeStubPersonalityRegistry(),
       chatDefaults: { model: 'claude-test', provider: 'anthropic' },
     }).app;
-
-    // Preserve any existing heartbeat file so we can restore after tests.
-    try {
-      const { readFile } = await import('node:fs/promises');
-      savedContent = await readFile(healthPath, 'utf-8');
-    } catch {
-      savedContent = null;
-    }
   });
 
   afterEach(async () => {
     store.close();
     await rm(dir, { recursive: true, force: true });
-    // Restore or clean up the heartbeat file.
-    if (savedContent !== null) {
-      await writeFile(healthPath, savedContent, 'utf-8');
-    } else {
-      await rm(healthPath, { force: true }).catch(() => {});
-    }
   });
 
   it('returns 200 + ok when heartbeat is fresh and all adapters ok', async () => {
@@ -57,7 +45,6 @@ describe('GET /healthz — gateway heartbeat', () => {
       updatedAt: new Date().toISOString(),
       adapters: [{ name: 'telegram:bot-1', ok: true }],
     };
-    await mkdir(join(homedir(), '.ethos'), { recursive: true });
     await writeFile(healthPath, JSON.stringify(hb), 'utf-8');
 
     const res = await app.request('/healthz');
@@ -84,7 +71,6 @@ describe('GET /healthz — gateway heartbeat', () => {
       updatedAt: staleDate,
       adapters: [{ name: 'telegram:bot-1', ok: true }],
     };
-    await mkdir(join(homedir(), '.ethos'), { recursive: true });
     await writeFile(healthPath, JSON.stringify(hb), 'utf-8');
 
     const res = await app.request('/healthz');
@@ -98,8 +84,6 @@ describe('GET /healthz — gateway heartbeat', () => {
   });
 
   it('returns 503 + degraded when heartbeat file is missing', async () => {
-    await rm(healthPath, { force: true }).catch(() => {});
-
     const res = await app.request('/healthz');
     expect(res.status).toBe(503);
     const body = (await res.json()) as Record<string, unknown>;
@@ -122,7 +106,6 @@ describe('GET /healthz — gateway heartbeat', () => {
       updatedAt: 'not-a-date',
       adapters: [{ name: 'telegram:bot-1', ok: true }],
     };
-    await mkdir(join(homedir(), '.ethos'), { recursive: true });
     await writeFile(healthPath, JSON.stringify(hb), 'utf-8');
 
     const res = await app.request('/healthz');
@@ -143,7 +126,6 @@ describe('GET /healthz — gateway heartbeat', () => {
       updatedAt: new Date().toISOString(),
       adapters: [],
     };
-    await mkdir(join(homedir(), '.ethos'), { recursive: true });
     await writeFile(healthPath, JSON.stringify(hb), 'utf-8');
 
     const res = await app.request('/healthz');
@@ -166,7 +148,6 @@ describe('GET /healthz — gateway heartbeat', () => {
         { name: 'slack:app-1', ok: false },
       ],
     };
-    await mkdir(join(homedir(), '.ethos'), { recursive: true });
     await writeFile(healthPath, JSON.stringify(hb), 'utf-8');
 
     const res = await app.request('/healthz');

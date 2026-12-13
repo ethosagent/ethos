@@ -2252,6 +2252,7 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
       ...share.routeModules,
     ],
     storage,
+    dataDir: opts.dataDir,
     secrets,
   });
 

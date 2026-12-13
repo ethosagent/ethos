@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SecretsResolver, Storage } from '@ethosagent/types';
 import { Hono } from 'hono';
@@ -76,6 +75,11 @@ export interface CreateRoutesOptions {
   webBaseUrl?: string;
   /** Storage abstraction for reading ~/.ethos/ files (gateway heartbeat). */
   storage?: Storage;
+  /** The ethos state dir (`createWebApi`'s `dataDir`, `ethosDir()` in every
+   *  host, so it honours `ETHOS_STATE_DIR`). `/healthz` reads the gateway
+   *  heartbeat at `<dataDir>/gateway-health.json`, where the gateway writes it
+   *  and where `ethos status` / `ethos doctor` read it. */
+  dataDir: string;
   /** Secret store — used to persist Codex OAuth tokens from the device-auth flow. */
   secrets: SecretsResolver;
   /** Protocol route modules (A2A, Phase 3) mounted via the explicit, reviewable
@@ -277,7 +281,7 @@ export function createRoutes(opts: CreateRoutesOptions): Hono {
   // adapter health alongside the serve process's own uptime.
   app.get('/healthz', async (c) => {
     const uptime = process.uptime();
-    const healthPath = join(homedir(), '.ethos', 'gateway-health.json');
+    const healthPath = join(opts.dataDir, 'gateway-health.json');
 
     let gatewayBlock: {
       status: 'ok' | 'down' | 'stale';
