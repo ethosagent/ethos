@@ -22,7 +22,7 @@
 // everything the gap was made of is the real thing.
 
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EthosConfig } from '@ethosagent/config';
 import type { AgentLoop } from '@ethosagent/core';
@@ -125,7 +125,7 @@ describe('the channel digest reaches the web notifications feed under `boot`', (
   let unsubscribe: () => void;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(homedir(), '.ethos', 'test-boot-digest-'));
+    dir = await mkdtemp(join(tmpdir(), 'test-boot-digest-'));
     store = new SQLiteSessionStore(':memory:');
     web = createWebApi({
       dataDir: dir,
@@ -251,7 +251,7 @@ describe('a digest broadcast to a feed nobody is listening to', () => {
   beforeEach(async () => {
     // No `chatService.send` here, unlike the suite above: this is the state a
     // 6am cron actually fires into.
-    dir = await mkdtemp(join(homedir(), '.ethos', 'test-boot-digest-recipients-'));
+    dir = await mkdtemp(join(tmpdir(), 'test-boot-digest-recipients-'));
     store = new SQLiteSessionStore(':memory:');
     web = createWebApi({
       dataDir: dir,
