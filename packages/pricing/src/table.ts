@@ -463,7 +463,7 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // 2026-09-28. Azure's `DeepSeek-V4-Flash` deployment has no row either: the
   // Azure Foundry DeepSeek pricing page renders its rates client-side, so no
   // official number was readable. All four report `basis: 'unknown'`; pinned in
-  // the resolved-id collision guard in __tests__/pricing.test.ts.
+  // the resolved-id collision guard in __tests__/rate-collision.test.ts.
 
   // ── TypeSafe Jev (a decision provider, not a chat model) ──────────────────
   //
