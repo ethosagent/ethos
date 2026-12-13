@@ -2129,12 +2129,11 @@ function assembleWebApi(opts: CreateWebApiOptions, disposers: DisposerStack): Cr
     disposers.push('memory-captured listener', offCaptured);
   }
 
-  // Every loop turns run on — the main one, a team loop (D4), or the loop
-  // onboarding boots later (`bindAgentLoop`) — gets the same per-loop web hooks
-  // through this ONE function: its notification router, session key ↔ id tracking
-  // (clarify + run hand-back need it), its clarify presenter, and the web
-  // approval hook. Called above for a ready main loop (a hoisted declaration),
-  // from the team registry's `onCreate`, and from `bindAgentLoop`.
+  // Every loop turns run on — the main one, a team loop (D4), or the loop onboarding boots later
+  // (`bindAgentLoop`) — gets the same per-loop web hooks through this ONE function: its
+  // notification router, session key ↔ id tracking (clarify + run hand-back need it), its clarify
+  // presenter, and the web approval hook. Called above for a ready main loop (a hoisted
+  // declaration), from the team registry's `onCreate`, and from `bindAgentLoop`.
   //
   // A team loop brings its own `dangerPredicate` (over its own registries); one
   // without falls back to the main predicate, which asks (`manual`) for sessions
