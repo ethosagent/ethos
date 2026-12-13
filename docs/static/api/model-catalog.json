@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-05T14:12:27.052Z",
+  "updatedAt": "2026-12-13T17:25:09.815Z",
   "providers": {
     "anthropic": {
       "models": [
@@ -155,8 +155,13 @@
     "openai-compat": {
       "models": [
         {
-          "id": "gpt-6.2-astra",
+          "id": "gpt-6.3-astra",
           "label": "top reasoning",
+          "contextWindow": 1050000
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "label": "prior gen, top reasoning",
           "contextWindow": 1050000
         },
         {

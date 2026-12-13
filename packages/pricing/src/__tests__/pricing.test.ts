@@ -267,6 +267,7 @@ describe('estimateCost — whole-request tier break', () => {
 describe('findRate — current-generation rows', () => {
   const PINNED: ReadonlyArray<{ id: string; prefix: string; input: number; output: number }> = [
     // OpenAI
+    { id: 'gpt-6.3-astra', prefix: 'gpt-6.3-astra', input: 8, output: 40 },
     { id: 'gpt-6.2-astra', prefix: 'gpt-6.2-astra', input: 8, output: 40 },
     { id: 'gpt-6.2-sol', prefix: 'gpt-6.2-sol', input: 2, output: 10 },
     { id: 'gpt-6.1-sol', prefix: 'gpt-6.1-sol', input: 2, output: 10 },
@@ -607,6 +608,7 @@ describe('findRate — resolved-id collision guard', () => {
     { id: 'anthropic/claude-haiku-5.5', prefix: 'claude-haiku-5-5' },
     { id: 'openai/gpt-6.2-sol', prefix: 'gpt-6.2-sol' },
     { id: 'openai/gpt-6.2-astra', prefix: 'gpt-6.2-astra' },
+    { id: 'openai/gpt-6.3-astra', prefix: 'gpt-6.3-astra' },
     { id: 'google/gemini-4-hydrogen', prefix: 'gemini-4-hydrogen' },
     { id: 'google/gemini-4-carbon', prefix: 'gemini-4-carbon' },
     { id: 'deepseek/deepseek-v4.1-flash-1017', prefix: null },

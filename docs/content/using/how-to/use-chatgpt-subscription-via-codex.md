@@ -84,7 +84,8 @@ Codex picks its own default model; its docs use `gpt-6.2-sol` for everyday codin
 | Model | Use for |
 |---|---|
 | `gpt-6.2-sol` | Everyday coding, editing, drafting plans |
-| `gpt-6.2-astra` | Demanding projects: cross-service bugs, research |
+| `gpt-6.3-astra` | Most capable: demanding coding, visual design, analysis |
+| `gpt-6.2-astra` | Prior generation: cross-service bugs, research |
 | `gpt-6.1-sol` | Complex work at lower cost, long-running tasks |
 | `gpt-6.1-terra` | Fast and efficient (needs Codex CLI 0.159.0 or later) |
 | `gpt-6-luna` | Focused, high-volume work |

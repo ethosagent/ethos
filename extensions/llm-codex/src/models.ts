@@ -6,9 +6,12 @@ export const CODEX_DISCOVERY_TIMEOUT_MS = 10_000;
 export const CODEX_DISCOVERY_CACHE_TTL_MS = 60 * 60 * 1_000;
 
 /** The static roster used when discovery fails — the six models
- *  https://learn.chatgpt.com/docs/models recommends (2026-12-05). The gpt-5.6
- *  rows are left out: Sol and Terra left the Codex picker on 2026-12-02. */
+ *  https://learn.chatgpt.com/docs/models recommends (2026-12-05), plus
+ *  gpt-6.3-astra (2026-12-13, per learn.chatgpt.com/docs/whats-new/gpt-63-astra).
+ *  The gpt-5.6 rows are left out: Sol and Terra left the Codex picker on
+ *  2026-12-02. */
 export const CODEX_FALLBACK_MODELS = [
+  'gpt-6.3-astra',
   'gpt-6.2-astra',
   'gpt-6.2-sol',
   'gpt-6-astra',

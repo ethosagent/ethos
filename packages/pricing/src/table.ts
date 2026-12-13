@@ -205,6 +205,12 @@ export const MODEL_PRICING: readonly ModelRate[] = [
   // `gpt-5.4-nano` for the same reason: both are live OpenAI models (not in the
   // model catalog), both contain `gpt-5.4`, and neither bills at the base 5.4
   // rate — they stay unknown until they get their own row.
+  // gpt-6.3-astra added 2026-12-13 from the same page: 8/40, cached input 0.40
+  // (0.05x), same short-context rates as gpt-6.2-astra. The page lists 16/60,
+  // cached 0.80 above 272K input tokens; it still does not say whether the whole
+  // request reprices, so the row stays flat like its siblings. Sits above
+  // gpt-6.2-astra only for readability; neither id contains the other.
+  { prefix: 'gpt-6.3-astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 0 },
   { prefix: 'gpt-6.2-astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 0 },
   { prefix: 'gpt-6.2-sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
   { prefix: 'gpt-6.1-sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },

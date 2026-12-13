@@ -175,16 +175,22 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     retiresOn: '2027-01-22',
   },
   // OpenAI — source: https://developers.openai.com/api/docs/models and
-  // /api/docs/deprecations (re-verified 2026-12-05: flagship gpt-6.2-astra /
-  // gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna, 1.05M context each). The page
-  // says to start with gpt-6.2-astra; the default stays on the balanced Sol
+  // /api/docs/deprecations (re-verified 2026-12-05; gpt-6.3-astra added
+  // 2026-12-13 from the models page: 1.05M context, 128K max output, $8/$40).
+  // The page says to start with Astra; the default stays on the balanced Sol
   // tier (gpt-6.2-sol), as it was for gpt-6-sol. gpt-5.3-codex retires
   // 2027-04-01 (deprecations page, notice 2026-10-01); no other row here is
   // deprecated on the API.
   {
     providerId: 'openai',
-    modelId: 'gpt-6.2-astra',
+    modelId: 'gpt-6.3-astra',
     label: 'top reasoning',
+    contextWindow: 1_050_000,
+  },
+  {
+    providerId: 'openai',
+    modelId: 'gpt-6.2-astra',
+    label: 'prior gen, top reasoning',
     contextWindow: 1_050_000,
   },
   {
@@ -852,11 +858,21 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   // config example. gpt-5.6-sol and gpt-5.6-terra left the Codex picker for
   // most users on 2026-12-02, and from 2026-12-23 an affected thread's next
   // message switches to gpt-6.2-sol / gpt-6.1-terra. gpt-5.5 retired from
-  // Codex on 2026-10-14 and is gone.
+  // Codex on 2026-10-14 and is gone. gpt-6.3-astra added 2026-12-13 (rolling
+  // out in Codex per learn.chatgpt.com/docs/whats-new/gpt-63-astra); that page
+  // names no plans, and Codex's default window is 272K, raisable to 872K via
+  // model_context_window — the row keeps the family's nominal 1.05M like its
+  // siblings.
+  {
+    providerId: 'codex',
+    modelId: 'gpt-6.3-astra',
+    label: 'most capable',
+    contextWindow: 1_050_000,
+  },
   {
     providerId: 'codex',
     modelId: 'gpt-6.2-astra',
-    label: 'most capable',
+    label: 'prior gen, most capable',
     contextWindow: 1_050_000,
   },
   {
