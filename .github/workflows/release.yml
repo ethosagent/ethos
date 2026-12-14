@@ -24,7 +24,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60   # full pnpm check on one runner takes ~25-30 min; 20 timed out the v1.1.0 release (2026-12-13)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
